@@ -1,0 +1,10 @@
+{
+  "profiles": {
+    "PicoStart (Package)": {
+      "commandName": "MsixPackage"
+    },
+    "PicoStart (Unpackaged)": {
+      "commandName": "Project"
+    }
+  }
+}
