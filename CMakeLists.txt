@@ -9,6 +9,7 @@ add_executable(PicoStart WIN32
   src/main.cpp
   src/platform/logger.cpp
   src/settings/settings.cpp
+  src/PicoStart.rc
 )
 
 target_include_directories(PicoStart PRIVATE
