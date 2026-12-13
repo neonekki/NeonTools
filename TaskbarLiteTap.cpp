@@ -169,6 +169,7 @@ static HandleList g_taskbarControls;
 static HandleList g_taskbarFills;
 static HandleList g_taskbarStrokes;
 static HandleList g_previewFills;
+static HandleList g_previewBorders;
 
 static void Remember(IXamlDiagnostics* diag, HandleList& list, InstanceHandle h)
 {
@@ -377,6 +378,18 @@ class Tap final : public IObjectWithSite, public IVisualTreeServiceCallback2
         b->put_Background(brush.Get());       // null restores the transparent default
     }
 
+    // The Border is its own element in the tree, so style it the moment it appears rather than
+    // relying on walking the fill's parents back to it: the ancestry of template-built elements
+    // is not always complete by the time the flyout's fill shows up.
+    void StylePreviewBorder(InstanceHandle h, const Settings& s)
+    {
+        if (s.previewMode == kPreviewColor)
+            PaintPreviewBorder(h, s.previewColor,
+                               (BYTE)((s.previewOpacity * 255) / 100));
+        else
+            PaintPreviewBorder(h, 0, 0);
+    }
+
     void StylePreviewFill(InstanceHandle h, const Settings& s)
     {
         if (s.previewMode == kPreviewClear)
@@ -388,12 +401,12 @@ class Tap final : public IObjectWithSite, public IVisualTreeServiceCallback2
         else if (s.previewMode == kPreviewColor)
         {
             SetOpacity(h, 0.0);               // hide the shell's acrylic fill
+            // The border usually arrived as its own element already; this walk is only a fallback
+            // for a flyout whose ancestry happens to be complete.
             InstanceHandle border = FindPreviewBorder(h);
             if (border)
                 PaintPreviewBorder(border, s.previewColor,
                                    (BYTE)((s.previewOpacity * 255) / 100));
-            else
-                TapLog("[tap] preview: colour border not found");
         }
         else
         {
@@ -472,6 +485,7 @@ public:
         for (int i = 0; i < g_taskbarFills.n; i++) StyleTaskbarFill(g_taskbarFills.h[i], s);
         for (int i = 0; i < g_taskbarStrokes.n; i++) StyleTaskbarStroke(g_taskbarStrokes.h[i], s);
         for (int i = 0; i < g_previewFills.n; i++) StylePreviewFill(g_previewFills.h[i], s);
+        for (int i = 0; i < g_previewBorders.n; i++) StylePreviewBorder(g_previewBorders.h[i], s);
 
         TapLog("[tap] settings re-applied: taskbar %s, separator %s, preview %s",
                s.taskbarOpacity == 0 ? "clear" : "coloured",
@@ -496,9 +510,20 @@ public:
         const bool isRectangle = wcsstr(el.Type, L"Rectangle") != nullptr;
         const bool isFill = isRectangle && wcscmp(el.Name, L"BackgroundFill") == 0;
         const bool isStroke = isRectangle && wcscmp(el.Name, L"BackgroundStroke") == 0;
-        if (!isControl && !isFill && !isStroke) return S_OK;
+        const bool isPreviewBorder = wcsstr(el.Type, L"Border") != nullptr &&
+                                     wcscmp(el.Name, L"HoverFlyoutBackground") == 0;
+        if (!isControl && !isFill && !isStroke && !isPreviewBorder) return S_OK;
 
         const Settings s = ReadSettings();
+
+        if (isPreviewBorder)
+        {
+            Remember(m_diag.Get(), g_previewBorders, el.Handle);
+            StylePreviewBorder(el.Handle, s);
+            TapLog("[tap] preview border seen (%s)",
+                   s.previewMode == kPreviewColor ? "colour" : "plain");
+            return S_OK;
+        }
         const bool taskbar = isControl || UnderTaskbarBackground(el.Handle);
         if (!taskbar && AncestorIs(el.Handle, L"BackgroundControl", true))
             TapLog("[tap] fill under BackgroundControl without a RootGrid ancestor: preview");
