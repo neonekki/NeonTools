@@ -19,3 +19,5 @@ Setup/TaskbarLiteSetup/
 Setup/TaskbarLite.*/
 Setup/ClearTas.*/
 Setup/obj/
+
+dist/
