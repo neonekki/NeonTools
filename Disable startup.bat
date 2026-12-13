@@ -21,7 +21,7 @@ if errorlevel 1 (
 )
 
 echo.
-echo TaskbarLite will no longer start with Windows.
-echo The taskbar keeps its current look until explorer restarts.
+echo TaskbarLite will no longer start with Windows, and any full-mode tray
+echo app is stopped. The taskbar keeps its current look until explorer restarts.
 echo.
 pause

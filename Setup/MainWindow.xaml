@@ -42,7 +42,7 @@
                 <StackPanel Spacing="5" Margin="0,2,0,0">
                     <TextBlock Text="Make the taskbar yours" FontSize="30" FontWeight="SemiBold" />
                     <TextBlock
-                        Text="Choose how the Windows 11 taskbar and its hover previews look. Changes apply immediately, and nothing stays running in the background."
+                        Text="Choose how the Windows 11 taskbar and its hover previews look. Changes apply immediately; pick how the look should stay applied below."
                         TextWrapping="Wrap"
                         MaxWidth="580"
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
@@ -380,6 +380,55 @@
                     </StackPanel>
                 </Border>
 
+                <!-- Run mode card -->
+                <Border
+                    CornerRadius="12"
+                    Padding="22,18,22,20"
+                    BorderThickness="1"
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                    <StackPanel Spacing="14">
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <Border
+                                Width="34"
+                                Height="34"
+                                CornerRadius="9"
+                                Background="{ThemeResource AccentFillColorSecondaryBrush}">
+                                <FontIcon Glyph="&#xE945;" FontSize="15" Foreground="White" />
+                            </Border>
+                            <StackPanel Spacing="1" VerticalAlignment="Center">
+                                <TextBlock Text="Run mode" FontSize="16" FontWeight="SemiBold" />
+                                <TextBlock
+                                    Text="How TaskbarLite keeps the look applied after Explorer restarts."
+                                    FontSize="12"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                        </StackPanel>
+
+                        <RadioButton
+                            x:Name="ModeLite"
+                            Content="Lite"
+                            Checked="OnModeChanged" />
+
+                        <TextBlock Margin="28,-6,0,0"
+                            Text="Applies the look once and exits. Nothing stays running, but an Explorer restart clears the look until you run it again."
+                            TextWrapping="Wrap"
+                            FontSize="12"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+
+                        <RadioButton
+                            x:Name="ModeFull"
+                            Content="Full"
+                            Checked="OnModeChanged" />
+
+                        <TextBlock Margin="28,-6,0,0"
+                            Text="Keeps a small notification-area app running that restores the look automatically after an Explorer restart. Right-click its icon for setup, apply, mode switching or exit."
+                            TextWrapping="Wrap"
+                            FontSize="12"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+                </Border>
+
                 <Border
                     CornerRadius="12"
                     Padding="22,16,22,16"
@@ -406,7 +455,8 @@
             Padding="30,13,30,15">
             <Grid MaxWidth="640">
                 <TextBlock
-                    Text="No tray icon. No background service."
+                    x:Name="FooterNote"
+                    Text="Lite mode: nothing stays running."
                     VerticalAlignment="Center"
                     FontSize="12"
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}" />

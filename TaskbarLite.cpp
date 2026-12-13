@@ -1,5 +1,5 @@
-// TaskbarLite.exe - applies the chosen taskbar look once, then exits. Run it again after an
-// explorer restart.
+// TaskbarLite.exe - applies the chosen taskbar look and either exits (lite mode) or stays in the
+// notification area and keeps it applied (full mode).
 //
 // Windows 11 draws the taskbar in XAML, so two things are needed:
 //
@@ -10,27 +10,34 @@
 //     WH_CALLWNDPROC hook; from inside explorer it attaches to XAML diagnostics and styles the
 //     taskbar and the hover-preview background. See TaskbarLiteTap.cpp.
 //
-// Nothing stays resident except the TAP inside explorer, which only reacts to visual-tree
-// events - no timers, no polling, no extra process.
+// Lite mode (default): apply, inject the TAP, exit. The only resident code is the event-driven
+// TAP inside explorer - no timer, no polling, no extra process.
+//
+// Full mode: a hidden window plus a notification-area icon stays alive and re-applies the look
+// whenever Explorer restarts (the shell broadcasts "TaskbarCreated"). It uses no polling; the
+// only timer is a short retry after a failed attach. Right-click the icon for setup, apply,
+// mode switching or exit.
 //
 // The menu lives in TaskbarLiteSetup.exe (WinUI 3) when it is installed; this exe asks it once
 // on the first run and otherwise only applies settings. The small built-in dialog stays as a
 // fallback, so the tool still works as just these two files.
 //
-// Startup: the login entry is HKCU\...\CurrentVersion\Run -> "TaskbarLite.exe" --startup.
-// So the exe runs once per login, applies the look and exits; --startup also tells it never to
-// open the menu on its own.
+// Startup: the login entry is HKCU\...\CurrentVersion\Run -> "TaskbarLite.exe" --background in
+// full mode, or "TaskbarLite.exe" --startup in lite mode.
 //
 //   TaskbarLite.exe                        apply now; open the menu the first time
 //   TaskbarLite.exe --setup                show the menu
+//   TaskbarLite.exe --mode lite|full       choose the run mode
+//   TaskbarLite.exe --background           run the resident notification-area app
+//   TaskbarLite.exe --stop-background      stop the resident app
 //   TaskbarLite.exe --preview <style>      clear | default | RRGGBB
 //   TaskbarLite.exe --preview-opacity <0-100>
 //   TaskbarLite.exe --taskbar <colour>     clear | RRGGBB
 //   TaskbarLite.exe --opacity <0-100>      taskbar background opacity
 //   TaskbarLite.exe --separator <on|off>   keep (on) or remove (off) the top separator line
 //   TaskbarLite.exe --install              apply and confirm (used by "Enable startup.bat")
-//   TaskbarLite.exe --uninstall            remove the login entry
-//   TaskbarLite.exe --startup              what the login entry runs: apply, never ask
+//   TaskbarLite.exe --uninstall            stop the tray app and remove the login entry
+//   TaskbarLite.exe --startup              what the login entry runs in lite mode
 //
 // Writes a short log to %TEMP%\TaskbarLite.log so a failure can be diagnosed.
 
@@ -61,12 +68,29 @@
 static const DWORD kColorNone = 0xFFFFFFFE;   // DWMWA_COLOR_NONE
 static const wchar_t* kReadyEventName = L"Local\\TaskbarLiteTapReady";
 
+// The resident full-mode app.
+static const wchar_t* kBackgroundClass = L"TaskbarLiteBackground";
+static const wchar_t* kBackgroundMutex = L"Local\\TaskbarLiteBackground";
+static const UINT kTrayCallback = WM_APP + 1;
+static const UINT kTrayReload = WM_APP + 2;
+static const UINT_PTR kRetryTimer = 1;
+static const UINT_PTR kTrayTimer = 2;
+static const UINT kTrayId = 1;
+static UINT g_taskbarCreated = 0;
+
 // Hover-preview backgrounds (shared with TaskbarLiteTap.cpp through the registry).
 enum
 {
     kPreviewClear = 0,     // see-through
     kPreviewGray = 1,      // Windows' own grey, left untouched
     kPreviewColor = 2      // solid colour painted on the flyout background border
+};
+
+// Run modes.
+enum
+{
+    kModeLite = 0,         // apply, inject, exit
+    kModeFull = 1          // stay in the notification area
 };
 
 struct ACCENT_POLICY { int State; int Flags; unsigned Color; int Anim; };
@@ -105,6 +129,7 @@ struct Config
     DWORD previewMode = kPreviewGray;
     DWORD previewColor = 0x000000;
     DWORD previewOpacity = 100;
+    DWORD backgroundMode = kModeLite;
     bool  exists = false;              // false until the menu (or a flag) has been used
 };
 
@@ -131,6 +156,7 @@ static Config ReadConfig()
     if (ReadDword(L"RemoveSeparator", &v)) c.removeSeparator = v != 0;
     if (ReadDword(L"PreviewColor", &v)) c.previewColor = v & 0xFFFFFF;
     if (ReadDword(L"PreviewOpacity", &v)) c.previewOpacity = v > 100 ? 100 : v;
+    if (ReadDword(L"BackgroundMode", &v)) c.backgroundMode = v ? kModeFull : kModeLite;
 
     // Old versions only knew Clear and Default; unknown values map to Windows' grey.
     if (c.previewMode != kPreviewClear && c.previewMode != kPreviewColor)
@@ -148,6 +174,7 @@ static bool WriteConfig(const Config& c)
     const DWORD sep = c.removeSeparator ? 1u : 0u;
     const DWORD mode = c.previewMode == kPreviewClear || c.previewMode == kPreviewColor
                            ? c.previewMode : kPreviewGray;
+    const DWORD bg = c.backgroundMode == kModeFull ? 1u : 0u;
     bool ok = true;
     ok = RegSetValueExW(key, L"TaskbarColor", 0, REG_DWORD, (const BYTE*)&c.taskbarColor, sizeof(DWORD)) == ERROR_SUCCESS && ok;
     ok = RegSetValueExW(key, L"TaskbarOpacity", 0, REG_DWORD, (const BYTE*)&c.taskbarOpacity, sizeof(DWORD)) == ERROR_SUCCESS && ok;
@@ -155,6 +182,7 @@ static bool WriteConfig(const Config& c)
     ok = RegSetValueExW(key, L"PreviewMode", 0, REG_DWORD, (const BYTE*)&mode, sizeof(DWORD)) == ERROR_SUCCESS && ok;
     ok = RegSetValueExW(key, L"PreviewColor", 0, REG_DWORD, (const BYTE*)&c.previewColor, sizeof(DWORD)) == ERROR_SUCCESS && ok;
     ok = RegSetValueExW(key, L"PreviewOpacity", 0, REG_DWORD, (const BYTE*)&c.previewOpacity, sizeof(DWORD)) == ERROR_SUCCESS && ok;
+    ok = RegSetValueExW(key, L"BackgroundMode", 0, REG_DWORD, (const BYTE*)&bg, sizeof(DWORD)) == ERROR_SUCCESS && ok;
     RegCloseKey(key);
     return ok;
 }
@@ -177,6 +205,11 @@ static void DescribePreview(const Config& c, wchar_t* out, size_t cch)
                      (unsigned)(c.previewColor & 0xFFFFFFu), (unsigned)c.previewOpacity);
     else
         wcscpy_s(out, cch, L"Windows default");
+}
+
+static const wchar_t* DescribeMode(DWORD mode)
+{
+    return mode == kModeFull ? L"full (notification-area app)" : L"lite (apply and exit)";
 }
 
 // --- command line -------------------------------------------------------------------------------
@@ -277,6 +310,21 @@ static int ParsePreviewArg(LPCWSTR cmd, DWORD* mode, DWORD* color)
         }
         return -1;
     }
+    return 0;
+}
+
+// 0 = not given, 1 = parsed, -1 = bad value. Accepts --mode lite|full, --lite and --full.
+static int ParseModeArg(LPCWSTR cmd, DWORD* mode)
+{
+    wchar_t token[16];
+    if (ValueAfter(cmd, L"--mode", token, _countof(token)))
+    {
+        if (_wcsicmp(token, L"lite") == 0) { *mode = kModeLite; return 1; }
+        if (_wcsicmp(token, L"full") == 0) { *mode = kModeFull; return 1; }
+        return -1;
+    }
+    if (HasArg(cmd, L"--full")) { *mode = kModeFull; return 1; }
+    if (HasArg(cmd, L"--lite")) { *mode = kModeLite; return 1; }
     return 0;
 }
 
@@ -390,6 +438,8 @@ static INT_PTR CALLBACK SetupProc(HWND dlg, UINT msg, WPARAM wp, LPARAM)
         SetOpacityEdit(dlg, IDC_PREVIEW_OPACITY_EDIT, g_cfg.previewOpacity);
 
         CheckDlgButton(dlg, IDC_STARTUP, g_startup ? BST_CHECKED : BST_UNCHECKED);
+        CheckRadioButton(dlg, IDC_MODE_LITE, IDC_FULL_MODE,
+                         g_cfg.backgroundMode == kModeFull ? IDC_FULL_MODE : IDC_MODE_LITE);
         return TRUE;
     }
 
@@ -513,6 +563,8 @@ static INT_PTR CALLBACK SetupProc(HWND dlg, UINT msg, WPARAM wp, LPARAM)
                               : kPreviewGray;
             g_cfg.previewColor = previewColor & 0xFFFFFF;
             g_cfg.previewOpacity = previewOpacity;
+            g_cfg.backgroundMode = IsDlgButtonChecked(dlg, IDC_FULL_MODE) == BST_CHECKED
+                                       ? kModeFull : kModeLite;
             g_startup = IsDlgButtonChecked(dlg, IDC_STARTUP) == BST_CHECKED;
             EndDialog(dlg, IDOK);
             return TRUE;
@@ -568,6 +620,97 @@ static void ApplyWindowLevel(HWND* bars, int count, bool removeSeparator)
     }
 }
 
+// Loads the TAP once per process; the hook is installed again after every Explorer restart.
+static HMODULE g_tapMod = nullptr;
+
+static bool LoadTap()
+{
+    if (g_tapMod) return true;
+
+    wchar_t dll[MAX_PATH];
+    DWORD n = GetModuleFileNameW(nullptr, dll, MAX_PATH);
+    if (!n || n >= MAX_PATH) { Log("GetModuleFileName failed"); return false; }
+    wchar_t* slash = wcsrchr(dll, L'\\');
+    if (!slash) return false;
+    slash[1] = 0;
+    if (wcscat_s(dll, MAX_PATH, L"TaskbarLiteTap.dll") != 0) return false;
+
+    g_tapMod = LoadLibraryExW(dll, nullptr,
+                              LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+    if (!g_tapMod)
+    {
+        Log("LoadLibrary(TaskbarLiteTap.dll) failed (%lu)", GetLastError());
+        return false;
+    }
+    if (!GetProcAddress(g_tapMod, "TapHookProc"))
+    {
+        Log("TapHookProc missing in TaskbarLiteTap.dll");
+        return false;
+    }
+    return true;
+}
+
+// Applies window-level transparency, then injects/refreshes the TAP. Safe to call repeatedly.
+static bool ApplyLook(const Config& cfg, bool waitForTaskbar)
+{
+    HWND tray = FindWindowW(L"Shell_TrayWnd", nullptr);
+    int waited = 0;
+    if (!tray && waitForTaskbar)
+    {
+        while (!(tray = FindWindowW(L"Shell_TrayWnd", nullptr)) && waited < 60)
+        {
+            Sleep(500);
+            waited++;
+        }
+        if (!tray) { Log("taskbar never appeared"); return false; }
+        Sleep(4000);   // fresh login: let the taskbar XAML finish loading
+    }
+    if (!tray) { Log("taskbar not found"); return false; }
+
+    HWND bars[16];
+    const int barCount = CollectTaskbars(bars, 16);
+    Log("taskbars: %d", barCount);
+    ApplyWindowLevel(bars, barCount, cfg.removeSeparator);
+
+    if (!LoadTap()) return false;
+    auto hookProc = (HOOKPROC)GetProcAddress(g_tapMod, "TapHookProc");
+    if (!hookProc) return false;
+
+    HANDLE ready = CreateEventW(nullptr, FALSE /*auto-reset*/, FALSE, kReadyEventName);
+    if (!ready) { Log("CreateEvent failed (%lu)", GetLastError()); return false; }
+    while (WaitForSingleObject(ready, 0) == WAIT_OBJECT_0) {}   // drain a stale signal
+
+    DWORD pid = 0;
+    const DWORD tid = GetWindowThreadProcessId(tray, &pid);
+    Log("explorer pid %lu tid %lu", pid, tid);
+
+    HHOOK hook = SetWindowsHookExW(WH_CALLWNDPROC, hookProc, g_tapMod, tid);
+    if (!hook)
+    {
+        Log("SetWindowsHookEx failed (%lu)", GetLastError());
+        CloseHandle(ready);
+        return false;
+    }
+
+    // A sent message makes explorer run the hook, which loads the DLL and attaches there.
+    bool ok = false;
+    for (int i = 0; i < 40 && !ok; i++)
+    {
+        DWORD_PTR res = 0;
+        SendMessageTimeoutW(tray, WM_NULL, 0, 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, 2000, &res);
+        if (WaitForSingleObject(ready, 700) == WAIT_OBJECT_0) ok = true;
+    }
+
+    // The TAP pins the DLL in explorer; the hook has done its job either way.
+    UnhookWindowsHookEx(hook);
+    CloseHandle(ready);
+
+    // Re-apply the window level once more: attaching can make the shell touch its own accent.
+    ApplyWindowLevel(bars, barCount, cfg.removeSeparator);
+    Log(ok ? "tap attached" : "tap did NOT attach");
+    return ok;
+}
+
 // --- login entry (HKCU, no admin needed) --------------------------------------------------------
 static const wchar_t* kRunKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 static const wchar_t* kRunValue = L"TaskbarLite";
@@ -589,15 +732,15 @@ static bool HasRunEntry()
            ReadRunEntry(kLegacyRunValue, existing, _countof(existing));
 }
 
-static bool EnsureRunEntry(void)
+static bool EnsureRunEntry(DWORD backgroundMode)
 {
     wchar_t exe[MAX_PATH];
     DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH);
     if (!n || n >= MAX_PATH) return false;
 
-    // --startup: the exe then applies and exits, it never opens the menu at login.
-    wchar_t quoted[MAX_PATH + 32];
-    if (swprintf_s(quoted, L"\"%s\" --startup", exe) < 0) return false;
+    const wchar_t* suffix = backgroundMode == kModeFull ? L"--background" : L"--startup";
+    wchar_t quoted[MAX_PATH + 40];
+    if (swprintf_s(quoted, L"\"%s\" %s", exe, suffix) < 0) return false;
 
     wchar_t existing[MAX_PATH + 32] = {};
     if (ReadRunEntry(kRunValue, existing, _countof(existing)) && wcscmp(existing, quoted) == 0)
@@ -619,11 +762,365 @@ static bool EnsureRunEntry(void)
     return true;
 }
 
-static bool RemoveRunEntry(void)
+static bool RemoveRunEntry()
 {
     const LONG rc = RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, kRunValue);
     RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, kLegacyRunValue);
     return rc == ERROR_SUCCESS || rc == ERROR_FILE_NOT_FOUND;
+}
+
+// --- full mode: notification-area app -----------------------------------------------------------
+static HICON g_trayIcon = nullptr;
+static bool g_trayAdded = false;
+static Config g_bgCfg;
+
+static void TrayAdd(HWND hwnd)
+{
+    if (g_trayAdded)
+    {
+        NOTIFYICONDATAW del = {};
+        del.cbSize = sizeof(del);
+        del.hWnd = hwnd;
+        del.uID = kTrayId;
+        Shell_NotifyIconW(NIM_DELETE, &del);
+        g_trayAdded = false;
+    }
+
+    if (!g_trayIcon) g_trayIcon = LoadIconW(nullptr, IDI_APPLICATION);
+
+    NOTIFYICONDATAW nid = {};
+    nid.cbSize = sizeof(nid);
+    nid.hWnd = hwnd;
+    nid.uID = kTrayId;
+    nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+    nid.uCallbackMessage = kTrayCallback;
+    nid.hIcon = g_trayIcon;
+    wcscpy_s(nid.szTip, L"TaskbarLite - full mode");
+    g_trayAdded = Shell_NotifyIconW(NIM_ADD, &nid) != FALSE;
+    if (!g_trayAdded) Log("[bg] tray icon could not be added (%lu)", GetLastError());
+}
+
+static void TrayUpdate(HWND hwnd, const Config& cfg)
+{
+    if (!g_trayAdded) return;
+
+    NOTIFYICONDATAW nid = {};
+    nid.cbSize = sizeof(nid);
+    nid.hWnd = hwnd;
+    nid.uID = kTrayId;
+    nid.uFlags = NIF_TIP;
+    wcscpy_s(nid.szTip, cfg.backgroundMode == kModeFull
+                           ? L"TaskbarLite - full mode"
+                           : L"TaskbarLite - lite mode");
+    Shell_NotifyIconW(NIM_MODIFY, &nid);
+}
+
+static void TrayRemove(HWND hwnd)
+{
+    if (!g_trayAdded) return;
+    NOTIFYICONDATAW nid = {};
+    nid.cbSize = sizeof(nid);
+    nid.hWnd = hwnd;
+    nid.uID = kTrayId;
+    Shell_NotifyIconW(NIM_DELETE, &nid);
+    g_trayAdded = false;
+}
+
+// The WinUI setup app, when it ships next to this exe.
+static bool LaunchSetupApp()
+{
+    wchar_t exe[MAX_PATH];
+    DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    if (!n || n >= MAX_PATH) return false;
+
+    wchar_t* slash = wcsrchr(exe, L'\\');
+    if (!slash) return false;
+    slash[1] = 0;
+    if (wcscat_s(exe, MAX_PATH, L"TaskbarLiteSetup.exe") != 0) return false;
+    if (GetFileAttributesW(exe) == INVALID_FILE_ATTRIBUTES) return false;
+
+    const HINSTANCE r = ShellExecuteW(nullptr, L"open", exe, nullptr, nullptr, SW_SHOWNORMAL);
+    return (INT_PTR)r > 32;
+}
+
+static void OpenSetup()
+{
+    if (LaunchSetupApp()) return;
+
+    wchar_t exe[MAX_PATH];
+    if (!GetModuleFileNameW(nullptr, exe, MAX_PATH)) return;
+    ShellExecuteW(nullptr, L"open", exe, L"--setup", nullptr, SW_SHOWNORMAL);
+}
+
+static bool StartBackgroundProcess()
+{
+    wchar_t exe[MAX_PATH];
+    DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    if (!n || n >= MAX_PATH) return false;
+
+    wchar_t cmdline[MAX_PATH + 32];
+    if (swprintf_s(cmdline, L"\"%s\" --background", exe) < 0) return false;
+
+    STARTUPINFOW si = { sizeof(si) };
+    PROCESS_INFORMATION pi = {};
+    if (!CreateProcessW(exe, cmdline, nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+                        nullptr, nullptr, &si, &pi))
+    {
+        Log("[bg] could not start the tray app (%lu)", GetLastError());
+        return false;
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return true;
+}
+
+static bool StopBackgroundInstance()
+{
+    HWND hwnd = FindWindowW(kBackgroundClass, nullptr);
+    if (!hwnd) return false;
+
+    PostMessageW(hwnd, WM_CLOSE, 0, 0);
+    for (int i = 0; i < 30; i++)
+    {
+        if (!IsWindow(hwnd)) return true;
+        Sleep(100);
+    }
+    return !IsWindow(hwnd);
+}
+
+enum
+{
+    IDM_OPEN_SETUP = 1,
+    IDM_APPLY,
+    IDM_LITE,
+    IDM_FULL,
+    IDM_EXIT
+};
+
+static void TrayMenu(HWND hwnd)
+{
+    POINT pt = {};
+    GetCursorPos(&pt);
+
+    HMENU menu = CreatePopupMenu();
+    if (!menu) return;
+
+    AppendMenuW(menu, MF_STRING, IDM_OPEN_SETUP, L"Open setup");
+    AppendMenuW(menu, MF_STRING, IDM_APPLY, L"Apply now");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING | (g_bgCfg.backgroundMode == kModeLite ? MF_CHECKED : 0),
+                IDM_LITE, L"Lite mode (apply and exit)");
+    AppendMenuW(menu, MF_STRING | (g_bgCfg.backgroundMode == kModeFull ? MF_CHECKED : 0),
+                IDM_FULL, L"Full mode (stay in tray)");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, IDM_EXIT, L"Exit for now");
+
+    SetForegroundWindow(hwnd);
+    const int cmd = (int)TrackPopupMenu(menu,
+                                        TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
+                                        pt.x, pt.y, 0, hwnd, nullptr);
+    PostMessageW(hwnd, WM_NULL, 0, 0);
+    DestroyMenu(menu);
+
+    switch (cmd)
+    {
+    case IDM_OPEN_SETUP:
+        OpenSetup();
+        break;
+
+    case IDM_APPLY:
+        g_bgCfg = ReadConfig();
+        if (!ApplyLook(g_bgCfg, false)) SetTimer(hwnd, kRetryTimer, 3000, nullptr);
+        TrayUpdate(hwnd, g_bgCfg);
+        break;
+
+    case IDM_LITE:
+        g_bgCfg.backgroundMode = kModeLite;
+        WriteConfig(g_bgCfg);
+        if (HasRunEntry()) EnsureRunEntry(kModeLite);
+        Log("[bg] switched to lite mode");
+        DestroyWindow(hwnd);
+        break;
+
+    case IDM_FULL:
+        g_bgCfg.backgroundMode = kModeFull;
+        WriteConfig(g_bgCfg);
+        if (HasRunEntry()) EnsureRunEntry(kModeFull);
+        if (!ApplyLook(g_bgCfg, false)) SetTimer(hwnd, kRetryTimer, 3000, nullptr);
+        TrayUpdate(hwnd, g_bgCfg);
+        break;
+
+    case IDM_EXIT:
+        DestroyWindow(hwnd);
+        break;
+    }
+}
+
+static LRESULT CALLBACK BackgroundProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+{
+    switch (msg)
+    {
+    case WM_CREATE:
+        TrayAdd(hwnd);
+        if (!g_trayAdded) SetTimer(hwnd, kTrayTimer, 1000, nullptr);
+        return 0;
+
+    case WM_TIMER:
+        if (wp == kRetryTimer)
+        {
+            if (ApplyLook(g_bgCfg, false)) KillTimer(hwnd, kRetryTimer);
+            return 0;
+        }
+        if (wp == kTrayTimer)
+        {
+            TrayAdd(hwnd);
+            if (g_trayAdded) KillTimer(hwnd, kTrayTimer);
+            return 0;
+        }
+        break;
+
+    case WM_CLOSE:
+        DestroyWindow(hwnd);
+        return 0;
+
+    case WM_DESTROY:
+        KillTimer(hwnd, kRetryTimer);
+        KillTimer(hwnd, kTrayTimer);
+        TrayRemove(hwnd);
+        PostQuitMessage(0);
+        return 0;
+
+    default:
+        if (g_taskbarCreated && msg == g_taskbarCreated)
+        {
+            Log("[bg] Explorer restarted - re-applying");
+            Sleep(1200);                  // let the new taskbar XAML come up
+            TrayAdd(hwnd);
+            if (!g_trayAdded) SetTimer(hwnd, kTrayTimer, 1000, nullptr);
+
+            g_bgCfg = ReadConfig();
+            if (g_bgCfg.backgroundMode != kModeFull)
+            {
+                Log("[bg] mode is now lite - exiting");
+                DestroyWindow(hwnd);
+                return 0;
+            }
+            if (!ApplyLook(g_bgCfg, true)) SetTimer(hwnd, kRetryTimer, 3000, nullptr);
+            TrayUpdate(hwnd, g_bgCfg);
+            return 0;
+        }
+        break;
+    }
+
+    if (msg == kTrayCallback)
+    {
+        switch (LOWORD(lp))
+        {
+        case WM_LBUTTONUP:
+        case WM_LBUTTONDBLCLK:
+            OpenSetup();
+            return 0;
+        case WM_RBUTTONUP:
+        case WM_CONTEXTMENU:
+            TrayMenu(hwnd);
+            return 0;
+        }
+        return 0;
+    }
+
+    if (msg == kTrayReload)
+    {
+        g_bgCfg = ReadConfig();
+        if (g_bgCfg.backgroundMode != kModeFull)
+        {
+            Log("[bg] mode changed to lite - exiting");
+            DestroyWindow(hwnd);
+            return 0;
+        }
+        if (!ApplyLook(g_bgCfg, false)) SetTimer(hwnd, kRetryTimer, 3000, nullptr);
+        TrayUpdate(hwnd, g_bgCfg);
+        return 0;
+    }
+
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+static int RunBackground(HINSTANCE inst)
+{
+    HANDLE mutex = CreateMutexW(nullptr, TRUE, kBackgroundMutex);
+    if (!mutex)
+    {
+        Log("[bg] CreateMutex failed (%lu)", GetLastError());
+        return 1;
+    }
+
+    if (GetLastError() == ERROR_ALREADY_EXISTS)
+    {
+        // Another tray app is already running: ask it to reload the registry settings.
+        HWND existing = nullptr;
+        for (int i = 0; i < 20 && !existing; i++)
+        {
+            existing = FindWindowW(kBackgroundClass, nullptr);
+            if (!existing) Sleep(100);
+        }
+        if (existing) PostMessageW(existing, kTrayReload, 0, 0);
+        else Log("[bg] another instance owns the mutex but no window was found");
+        CloseHandle(mutex);
+        return 0;
+    }
+
+    g_taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
+
+    WNDCLASSEXW wc = { sizeof(wc) };
+    wc.lpfnWndProc = BackgroundProc;
+    wc.hInstance = inst;
+    wc.lpszClassName = kBackgroundClass;
+    wc.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    if (!RegisterClassExW(&wc))
+    {
+        Log("[bg] RegisterClassEx failed (%lu)", GetLastError());
+        CloseHandle(mutex);
+        return 1;
+    }
+
+    // A hidden top-level window (not message-only) so it receives the TaskbarCreated broadcast.
+    HWND hwnd = CreateWindowExW(0, kBackgroundClass, L"TaskbarLite", WS_POPUP,
+                                0, 0, 0, 0, nullptr, nullptr, inst, nullptr);
+    if (!hwnd)
+    {
+        Log("[bg] CreateWindowEx failed (%lu)", GetLastError());
+        CloseHandle(mutex);
+        return 1;
+    }
+
+    g_bgCfg = ReadConfig();
+    if (g_bgCfg.backgroundMode != kModeFull)
+    {
+        // Someone (setup, a shortcut) started the tray app while lite mode is selected: do not
+        // override the user's choice, just go away again.
+        Log("[bg] mode is lite - not starting");
+        DestroyWindow(hwnd);
+        ReleaseMutex(mutex);
+        CloseHandle(mutex);
+        return 0;
+    }
+    if (HasRunEntry()) EnsureRunEntry(kModeFull);
+
+    Log("[bg] started (pid %lu)", GetCurrentProcessId());
+    if (!ApplyLook(g_bgCfg, true)) SetTimer(hwnd, kRetryTimer, 3000, nullptr);
+    TrayUpdate(hwnd, g_bgCfg);
+
+    MSG msg;
+    while (GetMessageW(&msg, nullptr, 0, 0) > 0)
+    {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+
+    ReleaseMutex(mutex);
+    CloseHandle(mutex);
+    return 0;
 }
 
 // --- user feedback ------------------------------------------------------------------------------
@@ -659,38 +1156,43 @@ static void ClearLog(void)
     DeleteFileW(path);
 }
 
-// The WinUI setup app, when it ships next to this exe.
-static bool LaunchSetupApp(void)
-{
-    wchar_t exe[MAX_PATH];
-    DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH);
-    if (!n || n >= MAX_PATH) return false;
-
-    wchar_t* slash = wcsrchr(exe, L'\\');
-    if (!slash) return false;
-    slash[1] = 0;
-    if (wcscat_s(exe, MAX_PATH, L"TaskbarLiteSetup.exe") != 0) return false;
-    if (GetFileAttributesW(exe) == INVALID_FILE_ATTRIBUTES) return false;
-
-    const HINSTANCE r = ShellExecuteW(nullptr, L"open", exe, nullptr, nullptr, SW_SHOWNORMAL);
-    return (INT_PTR)r > 32;
-}
-
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmdLine, int)
 {
     const bool uninstall = HasArg(cmdLine, L"--uninstall");
     const bool setupWanted = HasArg(cmdLine, L"--setup");
     const bool confirm = HasArg(cmdLine, L"--install");
     const bool startupRun = HasArg(cmdLine, L"--startup");
+    const bool background = HasArg(cmdLine, L"--background");
+    const bool stopBackground = HasArg(cmdLine, L"--stop-background");
 
-    if (uninstall || confirm || setupWanted) SetupFeedback();
+    if (uninstall || confirm || setupWanted || stopBackground) SetupFeedback();
+
+    if (stopBackground)
+    {
+        const bool wasRunning = FindWindowW(kBackgroundClass, nullptr) != nullptr;
+        StopBackgroundInstance();
+        Log("---- stop background: %s", wasRunning ? "stopped" : "not running");
+        Feedback(wasRunning ? L"TaskbarLite tray app stopped."
+                            : L"TaskbarLite is not running in the tray.",
+                 false);
+        return 0;
+    }
+
+    if (background)
+    {
+        Log("---- background start (pid %lu)", GetCurrentProcessId());
+        return RunBackground(inst);
+    }
 
     if (uninstall)
     {
+        const bool stopped = StopBackgroundInstance();
         const bool ok = RemoveRunEntry();
-        Log("---- uninstall: %s", ok ? "login entry removed" : "could not remove login entry");
-        Feedback(ok ? L"Startup entry removed. TaskbarLite no longer starts with Windows.\r\n"
-                      L"The current taskbar look stays until explorer restarts."
+        Log("---- uninstall: %s%s", ok ? "login entry removed" : "could not remove login entry",
+            stopped ? ", tray app stopped" : "");
+        Feedback(ok ? L"Startup entry removed and the tray app stopped.\r\n"
+                      L"TaskbarLite no longer starts with Windows.\r\n"
+                      L"The current taskbar look stays until Explorer restarts."
                     : L"Could not remove the startup entry.",
                  !ok);
         return ok ? 0 : 1;
@@ -704,9 +1206,13 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmdLine, int)
     bool dirty = false;
     bool anyCli = false;
 
-    const int cli = ParsePreviewArg(cmdLine, &cfg.previewMode, &cfg.previewColor);
-    if (cli < 0) Log("ignoring --preview: use clear, default or a 6-digit hex colour");
-    else if (cli > 0) anyCli = dirty = true;
+    const int cliMode = ParseModeArg(cmdLine, &cfg.backgroundMode);
+    if (cliMode < 0) Log("ignoring --mode: use lite or full");
+    else if (cliMode > 0) anyCli = dirty = true;
+
+    const int cliPreview = ParsePreviewArg(cmdLine, &cfg.previewMode, &cfg.previewColor);
+    if (cliPreview < 0) Log("ignoring --preview: use clear, default or a 6-digit hex colour");
+    else if (cliPreview > 0) anyCli = dirty = true;
 
     wchar_t token[32];
     if (ValueAfter(cmdLine, L"--preview-opacity", token, _countof(token)))
@@ -768,98 +1274,56 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmdLine, int)
         }
         cfg = g_cfg;
         dirty = true;
-        Log("setup: taskbar %lu%% #%06X, separator %s, preview %lu #%06X %lu%%",
+        Log("setup: taskbar %lu%% #%06X, separator %s, preview %lu #%06X %lu%%, mode %s",
             (unsigned)cfg.taskbarOpacity, (unsigned)cfg.taskbarColor,
             cfg.removeSeparator ? "removed" : "kept", (unsigned)cfg.previewMode,
-            (unsigned)cfg.previewColor, (unsigned)cfg.previewOpacity);
+            (unsigned)cfg.previewColor, (unsigned)cfg.previewOpacity, DescribeMode(cfg.backgroundMode));
     }
 
     if (dirty) Log("settings %s", WriteConfig(cfg) ? "stored" : "NOT stored");
 
-    // Wait for the taskbar (max ~30 s) - at login explorer may not be ready yet.
-    HWND tray = nullptr;
-    int waited = 0;
-    while (!(tray = FindWindowW(L"Shell_TrayWnd", nullptr)) && waited < 60)
-    {
-        Sleep(500);
-        waited++;
-    }
-    if (!tray) { Log("taskbar never appeared"); return 1; }
-    if (waited) Sleep(4000);   // fresh login: let the taskbar XAML finish loading
-
-    HWND bars[16];
-    int barCount = CollectTaskbars(bars, 16);
-    Log("taskbars: %d", barCount);
-    ApplyWindowLevel(bars, barCount, cfg.removeSeparator);
-
-    // --- stage the TAP ---------------------------------------------------------------
-    wchar_t dll[MAX_PATH];
-    DWORD n = GetModuleFileNameW(nullptr, dll, MAX_PATH);
-    if (!n || n >= MAX_PATH) { Log("GetModuleFileName failed"); return 1; }
-    wchar_t* slash = wcsrchr(dll, L'\\');
-    if (!slash) return 1;
-    slash[1] = 0;
-    if (wcscat_s(dll, MAX_PATH, L"TaskbarLiteTap.dll") != 0) return 1;
-    if (GetFileAttributesW(dll) == INVALID_FILE_ATTRIBUTES)
-    {
-        Log("TaskbarLiteTap.dll not found next to exe");
-        return 2;
-    }
-
-    HMODULE tapMod = LoadLibraryExW(dll, nullptr,
-                                    LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
-    if (!tapMod) { Log("LoadLibrary(TaskbarLiteTap.dll) failed (%lu)", GetLastError()); return 2; }
-    auto hookProc = (HOOKPROC)GetProcAddress(tapMod, "TapHookProc");
-    if (!hookProc) { Log("TapHookProc missing in TaskbarLiteTap.dll"); return 2; }
-
-    HANDLE ready = CreateEventW(nullptr, FALSE /*auto-reset*/, FALSE, kReadyEventName);
-    if (!ready) { Log("CreateEvent failed (%lu)", GetLastError()); return 2; }
-    while (WaitForSingleObject(ready, 0) == WAIT_OBJECT_0) {}   // drain a stale signal
-
-    DWORD pid = 0;
-    const DWORD tid = GetWindowThreadProcessId(tray, &pid);
-    Log("explorer pid %lu tid %lu", pid, tid);
-
-    HHOOK hook = SetWindowsHookExW(WH_CALLWNDPROC, hookProc, tapMod, tid);
-    if (!hook) { Log("SetWindowsHookEx failed (%lu)", GetLastError()); return 2; }
-
-    // A sent message makes explorer run the hook, which loads the DLL and attaches there.
-    bool ok = false;
-    for (int i = 0; i < 40 && !ok; i++)
-    {
-        DWORD_PTR res = 0;
-        SendMessageTimeoutW(tray, WM_NULL, 0, 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, 2000, &res);
-        if (WaitForSingleObject(ready, 700) == WAIT_OBJECT_0) ok = true;
-    }
-    Log(ok ? "tap attached" : "tap did NOT attach");
-
-    // InitializeXamlDiagnosticsEx pins the DLL in explorer forever, so the hook is no longer
-    // needed once we are attached. Leave it in place on failure so the log stays honest.
-    if (ok) UnhookWindowsHookEx(hook);
-
-    // Re-apply the window level once more: attaching can make the shell touch its own accent.
-    ApplyWindowLevel(bars, barCount, cfg.removeSeparator);
-
-    CloseHandle(ready);
-
-    // Register for the next login (or remove the entry if the menu turned it off).
-    const bool startup = g_startup ? EnsureRunEntry() : RemoveRunEntry();
+    const bool startup = g_startup ? EnsureRunEntry(cfg.backgroundMode) : RemoveRunEntry();
     Log("login entry: %s", g_startup ? (startup ? "ok" : "could not write it")
                                      : (startup ? "removed" : "could not remove"));
 
+    bool applied = false;
+    bool trayStarted = false;
+
+    if (cfg.backgroundMode == kModeFull)
+    {
+        // The resident app applies the look (or asks an existing instance to reload).
+        trayStarted = StartBackgroundProcess();
+        if (!trayStarted) applied = ApplyLook(cfg, true);
+        Log("mode: full, tray app %s", trayStarted ? "started" : "could not start");
+    }
+    else
+    {
+        StopBackgroundInstance();
+        applied = ApplyLook(cfg, true);
+        Log("mode: lite, apply %s", applied ? "ok" : "failed");
+    }
+
+    const bool ok = cfg.backgroundMode == kModeFull ? (trayStarted || applied) : applied;
+
     if (confirm)
     {
-        wchar_t taskbar[64], preview[64], msg[600];
+        wchar_t taskbar[64], preview[80], msg[800];
         DescribeTaskbar(cfg, taskbar, _countof(taskbar));
         DescribePreview(cfg, preview, _countof(preview));
 
-        _snwprintf_s(msg, _countof(msg), _TRUNCATE, L"%ls%ls%ls%ls%ls",
-                     ok && startup
-                         ? L"Applied, and enabled at startup.\r\n"
-                           L"TaskbarLite runs once at every login, applies the look and exits -\r\n"
-                           L"no extra process stays in the background.\r\n\r\n"
-                         : L"Applied, but something failed - see \r\n"
-                           L"%TEMP%\\TaskbarLite.log\r\n\r\n",
+        const wchar_t* intro = !(ok && startup)
+            ? L"Applied, but something failed - see \r\n%TEMP%\\TaskbarLite.log\r\n\r\n"
+            : cfg.backgroundMode == kModeFull
+                ? L"Applied, and enabled at startup.\r\n"
+                  L"Full mode keeps a small icon in the notification area so the look comes back\r\n"
+                  L"automatically after Explorer restarts. Right-click it to open setup or exit.\r\n\r\n"
+                : L"Applied, and enabled at startup.\r\n"
+                  L"TaskbarLite runs once at every login, applies the look and exits -\r\n"
+                  L"no extra process stays in the background.\r\n\r\n";
+
+        _snwprintf_s(msg, _countof(msg), _TRUNCATE, L"%ls%ls%ls%ls%ls%ls%ls",
+                     intro,
+                     L"Run mode: ", DescribeMode(cfg.backgroundMode), L"\r\n",
                      L"Taskbar background: ", taskbar, L"\r\nHover preview: ", preview);
         Feedback(msg, !(ok && startup));
     }

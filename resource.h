@@ -24,5 +24,8 @@
 #define IDC_PREVIEW_OPACITY_LABEL 1023
 #define IDC_PREVIEW_OPACITY_EDIT  1024
 #define IDC_PREVIEW_OPACITY_SUFFIX 1025
+#define IDC_MODE_GROUP          1026
+#define IDC_FULL_MODE           1027
+#define IDC_MODE_LITE           1028
 
 #endif

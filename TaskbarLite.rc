@@ -1,7 +1,7 @@
 #include <windows.h>
 #include "resource.h"
 
-IDD_SETUP DIALOGEX 0, 0, 264, 320
+IDD_SETUP DIALOGEX 0, 0, 264, 356
 STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_CAPTION | WS_SYSMENU
 EXSTYLE WS_EX_DLGMODALFRAME
 CAPTION "TaskbarLite"
@@ -36,11 +36,17 @@ BEGIN
     EDITTEXT        IDC_PREVIEW_OPACITY_EDIT, 66, 196, 34, 14, ES_NUMBER | ES_AUTOHSCROLL
     LTEXT           "%  (000000 at 100% is solid black)", IDC_PREVIEW_OPACITY_SUFFIX, 104, 198, 140, 11
 
-    CONTROL         "Start TaskbarLite with Windows", IDC_STARTUP, "Button",
-                    BS_AUTOCHECKBOX | WS_GROUP | WS_TABSTOP, 12, 240, 240, 11
-    LTEXT           "Apply changes immediately. Nothing is left running in the background.",
-                    -1, 12, 258, 240, 20
+    GROUPBOX        "Run mode", IDC_MODE_GROUP, 12, 240, 240, 46
+    CONTROL         "Lite - apply once and exit (no tray icon)", IDC_MODE_LITE, "Button",
+                    BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP, 24, 254, 216, 11
+    CONTROL         "Full - keep a tray app so Explorer restarts are handled", IDC_FULL_MODE, "Button",
+                    BS_AUTORADIOBUTTON, 24, 268, 216, 11
 
-    DEFPUSHBUTTON   "Apply", IDOK, 150, 294, 48, 16
-    PUSHBUTTON      "Cancel", IDCANCEL, 202, 294, 50, 16
+    CONTROL         "Start TaskbarLite with Windows", IDC_STARTUP, "Button",
+                    BS_AUTOCHECKBOX | WS_GROUP | WS_TABSTOP, 12, 292, 240, 11
+    LTEXT           "Apply changes immediately. Lite mode leaves nothing running; full mode keeps one tray app.",
+                    -1, 12, 308, 240, 20
+
+    DEFPUSHBUTTON   "Apply", IDOK, 150, 332, 48, 16
+    PUSHBUTTON      "Cancel", IDCANCEL, 202, 332, 50, 16
 END

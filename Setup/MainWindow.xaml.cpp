@@ -34,6 +34,9 @@ namespace winrt::TaskbarLiteSetup::implementation
         const DWORD kPreviewGray = 1;
         const DWORD kPreviewColor = 2;
 
+        const DWORD kModeLite = 0;
+        const DWORD kModeFull = 1;
+
         void Log(const char* fmt, ...)
         {
             char buf[600];
@@ -102,7 +105,7 @@ namespace winrt::TaskbarLiteSetup::implementation
             return RunValueExists(kRunValue) || RunValueExists(kLegacyRunValue);
         }
 
-        bool SetRunAtLogin(bool on)
+        bool SetRunAtLogin(bool on, DWORD mode)
         {
             if (!on)
             {
@@ -111,7 +114,8 @@ namespace winrt::TaskbarLiteSetup::implementation
                 return rc == ERROR_SUCCESS || rc == ERROR_FILE_NOT_FOUND;
             }
 
-            const std::wstring command = L"\"" + ModuleDir() + L"TaskbarLite.exe\" --startup";
+            const wchar_t* suffix = mode == kModeFull ? L" --background" : L" --startup";
+            const std::wstring command = L"\"" + ModuleDir() + L"TaskbarLite.exe\"" + suffix;
             HKEY key = nullptr;
             if (RegCreateKeyExW(HKEY_CURRENT_USER, kRunKey, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr) != ERROR_SUCCESS)
                 return false;
@@ -231,6 +235,7 @@ namespace winrt::TaskbarLiteSetup::implementation
         const DWORD savedPreviewMode = ReadDword(L"PreviewMode", kPreviewGray);
         const DWORD savedPreviewColour = ReadDword(L"PreviewColor", 0x000000) & 0xFFFFFF;
         const DWORD savedPreviewOpacity = ReadDword(L"PreviewOpacity", 100);
+        const DWORD savedMode = ReadDword(L"BackgroundMode", kModeLite);
 
         TaskbarClear().IsChecked(savedOpacity == 0);
         TaskbarColourOption().IsChecked(savedOpacity > 0);
@@ -248,6 +253,9 @@ namespace winrt::TaskbarLiteSetup::implementation
         PreviewOpacity().Value(savedPreviewOpacity <= 100 ? savedPreviewOpacity : 100);
         PreviewColourBox().Visibility(savedPreviewMode == kPreviewColor ? Visibility::Visible : Visibility::Collapsed);
 
+        ModeLite().IsChecked(savedMode != kModeFull);
+        ModeFull().IsChecked(savedMode == kModeFull);
+
         Startup().IsOn(RunAtLogin());
 
         UpdateSwatches();
@@ -255,9 +263,10 @@ namespace winrt::TaskbarLiteSetup::implementation
         UpdatePreview();
         m_loading = false;
 
-        Log("window shown: #%06X at %lu%%, separator %s, preview %lu #%06X %lu%%", (unsigned)savedColour,
-            (unsigned)savedOpacity, savedSeparatorRemoved ? "removed" : "kept", (unsigned)savedPreviewMode,
-            (unsigned)savedPreviewColour, (unsigned)savedPreviewOpacity);
+        Log("window shown: #%06X at %lu%%, separator %s, preview %lu #%06X %lu%%, mode %s",
+            (unsigned)savedColour, (unsigned)savedOpacity, savedSeparatorRemoved ? "removed" : "kept",
+            (unsigned)savedPreviewMode, (unsigned)savedPreviewColour, (unsigned)savedPreviewOpacity,
+            savedMode == kModeFull ? "full" : "lite");
     }
 
     void MainWindow::UpdateSwatches()
@@ -323,6 +332,20 @@ namespace winrt::TaskbarLiteSetup::implementation
         PreviewModeText().Text(label);
     }
 
+    void MainWindow::UpdateFooter()
+    {
+        if (!FooterNote()) return;
+        FooterNote().Text(ModeFull().IsChecked().GetBoolean()
+                              ? L"Full mode: one small tray app keeps the look applied."
+                              : L"Lite mode: nothing stays running.");
+    }
+
+    void MainWindow::OnModeChanged(IInspectable const&, RoutedEventArgs const&)
+    {
+        if (!ModeFull() || m_loading) return;
+        UpdateFooter();
+    }
+
     void MainWindow::OnTaskbarModeChanged(IInspectable const&, RoutedEventArgs const&)
     {
         if (!ColourBox()) return;
@@ -371,7 +394,8 @@ namespace winrt::TaskbarLiteSetup::implementation
     {
         if (!Startup() || m_loading) return;
         const bool on = Startup().IsOn();
-        Log("startup: %s", SetRunAtLogin(on) ? (on ? "on" : "off") : "FAILED");
+        const DWORD mode = ModeFull().IsChecked().GetBoolean() ? kModeFull : kModeLite;
+        Log("startup: %s", SetRunAtLogin(on, mode) ? (on ? "on" : "off") : "FAILED");
     }
 
     void MainWindow::OnApply(IInspectable const&, RoutedEventArgs const&)
@@ -393,11 +417,15 @@ namespace winrt::TaskbarLiteSetup::implementation
         WriteDword(L"PreviewColor", RgbOf(PreviewColourPicker().Color()));
         WriteDword(L"PreviewOpacity", static_cast<DWORD>(PreviewOpacity().Value() + 0.5));
 
-        const bool startupOk = SetRunAtLogin(Startup().IsOn());
-        Log("apply: #%06X at %lu%%, separator %s, preview %lu #%06X %lu%%, startup %s",
+        const DWORD mode = ModeFull().IsChecked().GetBoolean() ? kModeFull : kModeLite;
+        WriteDword(L"BackgroundMode", mode);
+
+        const bool startupOk = SetRunAtLogin(Startup().IsOn(), mode);
+        Log("apply: #%06X at %lu%%, separator %s, preview %lu #%06X %lu%%, mode %s, startup %s",
             (unsigned)rgb, (unsigned)alpha, Separator().IsOn() ? "removed" : "kept",
             (unsigned)previewMode, (unsigned)ReadDword(L"PreviewColor", 0),
-            (unsigned)ReadDword(L"PreviewOpacity", 100), startupOk ? "ok" : "FAILED");
+            (unsigned)ReadDword(L"PreviewOpacity", 100), mode == kModeFull ? "full" : "lite",
+            startupOk ? "ok" : "FAILED");
 
         ApplyNow();
         Close();
