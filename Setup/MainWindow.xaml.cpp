@@ -1,8 +1,8 @@
-// ClearTaskbarSetup.exe - the WinUI 3 (Fluent) setup window.
+// TaskbarLiteSetup.exe - the WinUI 3 (Fluent) setup window.
 //
-// It writes the same HKCU\Software\ClearTaskbar values tap.cpp reads and then hands off to
-// ClearTaskbar.exe, which is the piece that actually touches the shell. It leaves a short log in
-// %TEMP%\ClearTaskbarSetup.log so a failure can be diagnosed without a debugger.
+// It writes the same HKCU\Software\TaskbarLite values TaskbarLiteTap.cpp reads and then hands
+// off to TaskbarLite.exe, which is the piece that actually touches the shell. It leaves a short
+// log in %TEMP%\TaskbarLiteSetup.log so a failure can be diagnosed without a debugger.
 
 #include "pch.h"
 #include "MainWindow.xaml.h"
@@ -20,16 +20,19 @@ using namespace Microsoft::UI::Xaml;
 using namespace Microsoft::UI::Xaml::Controls;
 using namespace Microsoft::UI::Xaml::Media;
 
-namespace winrt::ClearTaskbarSetup::implementation
+namespace winrt::TaskbarLiteSetup::implementation
 {
     namespace
     {
-        const wchar_t* kCfgKey = L"Software\\ClearTaskbar";
+        const wchar_t* kCfgKey = L"Software\\TaskbarLite";
+        const wchar_t* kLegacyCfgKey = L"Software\\ClearTaskbar";
         const wchar_t* kRunKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-        const wchar_t* kRunValue = L"ClearTaskbar";
+        const wchar_t* kRunValue = L"TaskbarLite";
+        const wchar_t* kLegacyRunValue = L"ClearTaskbar";
 
         const DWORD kPreviewClear = 0;
         const DWORD kPreviewGray = 1;
+        const DWORD kPreviewColor = 2;
 
         void Log(const char* fmt, ...)
         {
@@ -41,7 +44,7 @@ namespace winrt::ClearTaskbarSetup::implementation
 
             wchar_t path[MAX_PATH];
             if (!GetTempPathW(MAX_PATH, path)) return;
-            if (wcscat_s(path, MAX_PATH, L"ClearTaskbarSetup.log") != 0) return;
+            if (wcscat_s(path, MAX_PATH, L"TaskbarLiteSetup.log") != 0) return;
             HANDLE f = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
                                    OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
             if (f == INVALID_HANDLE_VALUE) return;
@@ -51,12 +54,20 @@ namespace winrt::ClearTaskbarSetup::implementation
             CloseHandle(f);
         }
 
-        DWORD ReadDword(const wchar_t* name, DWORD fallback)
+        DWORD ReadDwordKey(const wchar_t* key, const wchar_t* name)
         {
             DWORD value = 0, size = sizeof(value), type = 0;
-            if (RegGetValueW(HKEY_CURRENT_USER, kCfgKey, name, RRF_RT_REG_DWORD, &type, &value, &size) != ERROR_SUCCESS)
-                return fallback;
-            return value;
+            if (RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_DWORD, &type, &value, &size) == ERROR_SUCCESS)
+                return value;
+            return 0xFFFFFFFF;      // sentinel: not present
+        }
+
+        DWORD ReadDword(const wchar_t* name, DWORD fallback)
+        {
+            const DWORD value = ReadDwordKey(kCfgKey, name);
+            if (value != 0xFFFFFFFF) return value;
+            const DWORD legacy = ReadDwordKey(kLegacyCfgKey, name);
+            return legacy != 0xFFFFFFFF ? legacy : fallback;
         }
 
         bool WriteDword(const wchar_t* name, DWORD value)
@@ -67,6 +78,13 @@ namespace winrt::ClearTaskbarSetup::implementation
             const LONG rc = RegSetValueExW(key, name, 0, REG_DWORD, reinterpret_cast<const BYTE*>(&value), sizeof(value));
             RegCloseKey(key);
             return rc == ERROR_SUCCESS;
+        }
+
+        bool RunValueExists(const wchar_t* name)
+        {
+            wchar_t value[MAX_PATH + 32] = {};
+            DWORD size = sizeof(value), type = 0;
+            return RegGetValueW(HKEY_CURRENT_USER, kRunKey, name, RRF_RT_REG_SZ, &type, value, &size) == ERROR_SUCCESS;
         }
 
         std::wstring ModuleDir()
@@ -81,9 +99,7 @@ namespace winrt::ClearTaskbarSetup::implementation
 
         bool RunAtLogin()
         {
-            wchar_t value[MAX_PATH + 32] = {};
-            DWORD size = sizeof(value), type = 0;
-            return RegGetValueW(HKEY_CURRENT_USER, kRunKey, kRunValue, RRF_RT_REG_SZ, &type, value, &size) == ERROR_SUCCESS;
+            return RunValueExists(kRunValue) || RunValueExists(kLegacyRunValue);
         }
 
         bool SetRunAtLogin(bool on)
@@ -91,10 +107,11 @@ namespace winrt::ClearTaskbarSetup::implementation
             if (!on)
             {
                 const LONG rc = RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, kRunValue);
+                RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, kLegacyRunValue);
                 return rc == ERROR_SUCCESS || rc == ERROR_FILE_NOT_FOUND;
             }
 
-            const std::wstring command = L"\"" + ModuleDir() + L"ClearTaskbar.exe\" --startup";
+            const std::wstring command = L"\"" + ModuleDir() + L"TaskbarLite.exe\" --startup";
             HKEY key = nullptr;
             if (RegCreateKeyExW(HKEY_CURRENT_USER, kRunKey, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr) != ERROR_SUCCESS)
                 return false;
@@ -102,26 +119,29 @@ namespace winrt::ClearTaskbarSetup::implementation
                                            reinterpret_cast<const BYTE*>(command.c_str()),
                                            static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t)));
             RegCloseKey(key);
-            return rc == ERROR_SUCCESS;
+            if (rc != ERROR_SUCCESS) return false;
+
+            RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, kLegacyRunValue);
+            return true;
         }
 
         // Applies what was just written, without a console window.
         void ApplyNow()
         {
-            const std::wstring exe = ModuleDir() + L"ClearTaskbar.exe";
+            const std::wstring exe = ModuleDir() + L"TaskbarLite.exe";
             STARTUPINFOW si = { sizeof(si) };
             PROCESS_INFORMATION pi = {};
             std::wstring cmdline = L"\"" + exe + L"\" --startup";
             if (CreateProcessW(exe.c_str(), cmdline.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
                                nullptr, nullptr, &si, &pi))
             {
-                WaitForSingleObject(pi.hProcess, 25000);
+                WaitForSingleObject(pi.hProcess, 30000);
                 CloseHandle(pi.hThread);
                 CloseHandle(pi.hProcess);
             }
             else
             {
-                Log("ClearTaskbar.exe did not start (%lu)", GetLastError());
+                Log("TaskbarLite.exe did not start (%lu)", GetLastError());
             }
         }
 
@@ -130,14 +150,28 @@ namespace winrt::ClearTaskbarSetup::implementation
             return (static_cast<DWORD>(c.R) << 16) | (static_cast<DWORD>(c.G) << 8) | c.B;
         }
 
-        Windows::UI::Color ColorOf(DWORD rgb)
+        Windows::UI::Color ColorOf(DWORD rgb, BYTE alpha)
         {
             Windows::UI::Color c;
-            c.A = 255;
+            c.A = alpha;
             c.R = static_cast<uint8_t>((rgb >> 16) & 0xFF);
             c.G = static_cast<uint8_t>((rgb >> 8) & 0xFF);
             c.B = static_cast<uint8_t>(rgb & 0xFF);
             return c;
+        }
+
+        SolidColorBrush BrushOf(DWORD rgb, BYTE alpha)
+        {
+            SolidColorBrush brush;
+            brush.Color(ColorOf(rgb, alpha));
+            return brush;
+        }
+
+        std::wstring HexOf(DWORD rgb)
+        {
+            wchar_t text[8];
+            swprintf_s(text, L"#%06X", static_cast<unsigned>(rgb & 0xFFFFFF));
+            return text;
         }
     }
 
@@ -146,11 +180,26 @@ namespace winrt::ClearTaskbarSetup::implementation
         Log("---- setup start");
         InitializeComponent();
 
-        // Dark mode: force the caption/title bar to dark.
+        // Modern edge-to-edge title bar: our header row is the drag region.
+        try
+        {
+            ExtendsContentIntoTitleBar(true);
+            SetTitleBar(TitleBarArea());
+        }
+        catch (...)
+        {
+            Log("custom title bar unavailable");
+        }
+
         try
         {
             if (auto tb = AppWindow().TitleBar())
+            {
                 tb.PreferredTheme(Microsoft::UI::Windowing::TitleBarTheme::Dark);
+                const auto transparent = Microsoft::UI::Colors::Transparent();
+                tb.ButtonBackgroundColor(transparent);
+                tb.ButtonInactiveBackgroundColor(transparent);
+            }
         }
         catch (...)
         {
@@ -166,10 +215,9 @@ namespace winrt::ClearTaskbarSetup::implementation
             Log("mica backdrop unavailable");
         }
 
-        // Roughly fitting size for the cards above; the ScrollViewer handles the rest.
         try
         {
-            this->AppWindow().Resize({ 560, 760 });
+            this->AppWindow().Resize({ 660, 880 });
         }
         catch (...)
         {
@@ -180,59 +228,176 @@ namespace winrt::ClearTaskbarSetup::implementation
         const DWORD savedColour = ReadDword(L"TaskbarColor", 0x000000) & 0xFFFFFF;
         const DWORD savedOpacity = ReadDword(L"TaskbarOpacity", 0);
         const bool savedSeparatorRemoved = ReadDword(L"RemoveSeparator", 1) != 0;
-        const DWORD savedPreview = ReadDword(L"PreviewMode", kPreviewGray);
+        const DWORD savedPreviewMode = ReadDword(L"PreviewMode", kPreviewGray);
+        const DWORD savedPreviewColour = ReadDword(L"PreviewColor", 0x000000) & 0xFFFFFF;
+        const DWORD savedPreviewOpacity = ReadDword(L"PreviewOpacity", 100);
 
         TaskbarClear().IsChecked(savedOpacity == 0);
-        TaskbarColour().IsChecked(savedOpacity > 0);
+        TaskbarColourOption().IsChecked(savedOpacity > 0);
 
-        Colour().Color(ColorOf(savedColour));
+        TaskbarColourPicker().Color(ColorOf(savedColour, 255));
         Opacity().Value(savedOpacity == 0 ? 60 : savedOpacity);
-        OpacityLabel().Text(L"Opacity: " + std::to_wstring(static_cast<int>(Opacity().Value())) + L"%");
         ColourBox().Visibility(savedOpacity > 0 ? Visibility::Visible : Visibility::Collapsed);
 
         Separator().IsOn(savedSeparatorRemoved);
 
-        PreviewClear().IsChecked(savedPreview == kPreviewClear);
-        PreviewGray().IsChecked(savedPreview != kPreviewClear);
+        PreviewClear().IsChecked(savedPreviewMode == kPreviewClear);
+        PreviewGray().IsChecked(savedPreviewMode == kPreviewGray);
+        PreviewColourOption().IsChecked(savedPreviewMode == kPreviewColor);
+        PreviewColourPicker().Color(ColorOf(savedPreviewColour, 255));
+        PreviewOpacity().Value(savedPreviewOpacity <= 100 ? savedPreviewOpacity : 100);
+        PreviewColourBox().Visibility(savedPreviewMode == kPreviewColor ? Visibility::Visible : Visibility::Collapsed);
 
         Startup().IsOn(RunAtLogin());
 
-        Log("window shown: #%06X at %lu%%, separator %s, preview %lu", (unsigned)savedColour,
-            (unsigned)savedOpacity, savedSeparatorRemoved ? "removed" : "kept", (unsigned)savedPreview);
+        UpdateSwatches();
+        UpdateLabels();
+        UpdatePreview();
+        m_loading = false;
+
+        Log("window shown: #%06X at %lu%%, separator %s, preview %lu #%06X %lu%%", (unsigned)savedColour,
+            (unsigned)savedOpacity, savedSeparatorRemoved ? "removed" : "kept", (unsigned)savedPreviewMode,
+            (unsigned)savedPreviewColour, (unsigned)savedPreviewOpacity);
+    }
+
+    void MainWindow::UpdateSwatches()
+    {
+        if (!TaskbarSwatch()) return;
+
+        const DWORD taskbar = RgbOf(TaskbarColourPicker().Color());
+        TaskbarSwatch().Background(BrushOf(taskbar, 255));
+        TaskbarHex().Text(HexOf(taskbar));
+
+        const DWORD preview = RgbOf(PreviewColourPicker().Color());
+        PreviewSwatch().Background(BrushOf(preview, 255));
+        PreviewHex().Text(HexOf(preview));
+    }
+
+    void MainWindow::UpdateLabels()
+    {
+        if (!OpacityValue()) return;
+        OpacityValue().Text(std::to_wstring(static_cast<int>(Opacity().Value() + 0.5)) + L"%");
+        PreviewOpacityValue().Text(std::to_wstring(static_cast<int>(PreviewOpacity().Value() + 0.5)) + L"%");
+    }
+
+    void MainWindow::UpdatePreview()
+    {
+        if (!PreviewPopup()) return;
+
+        // Taskbar strip.
+        const bool solid = TaskbarColourOption().IsChecked().GetBoolean();
+        const DWORD taskbarRgb = RgbOf(TaskbarColourPicker().Color());
+        const BYTE taskbarAlpha = solid
+            ? static_cast<BYTE>(Opacity().Value() * 255.0 / 100.0 + 0.5)
+            : 0;
+        if (taskbarAlpha)
+            PreviewTaskbar().Background(BrushOf(taskbarRgb, taskbarAlpha));
+        else
+            PreviewTaskbar().Background(Brush{ nullptr });
+        PreviewSeparator().Visibility(Separator().IsOn() ? Visibility::Collapsed : Visibility::Visible);
+
+        // Hover popup.
+        const bool clear = PreviewClear().IsChecked().GetBoolean();
+        const bool gray = PreviewGray().IsChecked().GetBoolean();
+        DWORD rgb = 0x2B2B2B;
+        BYTE alpha = 0;
+        std::wstring label = L"Clear (see-through)";
+
+        if (gray)
+        {
+            rgb = 0x2B2B2B;
+            alpha = 170;
+            label = L"Windows default";
+        }
+        else if (!clear)
+        {
+            rgb = RgbOf(PreviewColourPicker().Color());
+            alpha = static_cast<BYTE>(PreviewOpacity().Value() * 255.0 / 100.0 + 0.5);
+            label = HexOf(rgb) + L"  ·  " + std::to_wstring(static_cast<int>(PreviewOpacity().Value() + 0.5)) + L"%";
+        }
+
+        if (alpha)
+            PreviewPopup().Background(BrushOf(rgb, alpha));
+        else
+            PreviewPopup().Background(Brush{ nullptr });
+        PreviewModeText().Text(label);
     }
 
     void MainWindow::OnTaskbarModeChanged(IInspectable const&, RoutedEventArgs const&)
     {
         if (!ColourBox()) return;
-        const bool solid = TaskbarColour().IsChecked().GetBoolean();
+        const bool solid = TaskbarColourOption().IsChecked().GetBoolean();
         ColourBox().Visibility(solid ? Visibility::Visible : Visibility::Collapsed);
+        if (!m_loading) UpdatePreview();
+    }
+
+    void MainWindow::OnTaskbarColourChanged(IInspectable const&, ColorChangedEventArgs const&)
+    {
+        if (m_loading) return;
+        UpdateSwatches();
+        UpdatePreview();
     }
 
     void MainWindow::OnOpacityChanged(IInspectable const&, Primitives::RangeBaseValueChangedEventArgs const&)
     {
-        if (!OpacityLabel()) return;
-        OpacityLabel().Text(L"Opacity: " + std::to_wstring(static_cast<int>(Opacity().Value())) + L"%");
+        if (m_loading) return;
+        UpdateLabels();
+        UpdatePreview();
+    }
+
+    void MainWindow::OnPreviewModeChanged(IInspectable const&, RoutedEventArgs const&)
+    {
+        if (!PreviewColourBox()) return;
+        const bool colour = PreviewColourOption().IsChecked().GetBoolean();
+        PreviewColourBox().Visibility(colour ? Visibility::Visible : Visibility::Collapsed);
+        if (!m_loading) UpdatePreview();
+    }
+
+    void MainWindow::OnPreviewColourChanged(IInspectable const&, ColorChangedEventArgs const&)
+    {
+        if (m_loading) return;
+        UpdateSwatches();
+        UpdatePreview();
+    }
+
+    void MainWindow::OnPreviewOpacityChanged(IInspectable const&, Primitives::RangeBaseValueChangedEventArgs const&)
+    {
+        if (m_loading) return;
+        UpdateLabels();
+        UpdatePreview();
     }
 
     void MainWindow::OnStartupToggled(IInspectable const&, RoutedEventArgs const&)
     {
-        if (!Startup()) return;
+        if (!Startup() || m_loading) return;
         const bool on = Startup().IsOn();
         Log("startup: %s", SetRunAtLogin(on) ? (on ? "on" : "off") : "FAILED");
     }
 
     void MainWindow::OnApply(IInspectable const&, RoutedEventArgs const&)
     {
-        const bool solid = TaskbarColour().IsChecked().GetBoolean();
-        const DWORD rgb = RgbOf(Colour().Color());
-        const DWORD alpha = solid ? static_cast<DWORD>(Opacity().Value()) : 0;
+        if (m_loading) return;
+
+        const bool solid = TaskbarColourOption().IsChecked().GetBoolean();
+        const DWORD rgb = RgbOf(TaskbarColourPicker().Color());
+        const DWORD alpha = solid ? static_cast<DWORD>(Opacity().Value() + 0.5) : 0;
+
+        const bool previewClear = PreviewClear().IsChecked().GetBoolean();
+        const bool previewColour = PreviewColourOption().IsChecked().GetBoolean();
+        const DWORD previewMode = previewClear ? kPreviewClear : previewColour ? kPreviewColor : kPreviewGray;
 
         WriteDword(L"TaskbarColor", rgb);
         WriteDword(L"TaskbarOpacity", alpha);
         WriteDword(L"RemoveSeparator", Separator().IsOn() ? 1u : 0u);
-        WriteDword(L"PreviewMode", PreviewClear().IsChecked().GetBoolean() ? kPreviewClear : kPreviewGray);
-        Log("apply: #%06X at %lu%%, separator %s, preview %lu", (unsigned)rgb, (unsigned)alpha,
-            Separator().IsOn() ? "removed" : "kept", (unsigned)ReadDword(L"PreviewMode", 99));
+        WriteDword(L"PreviewMode", previewMode);
+        WriteDword(L"PreviewColor", RgbOf(PreviewColourPicker().Color()));
+        WriteDword(L"PreviewOpacity", static_cast<DWORD>(PreviewOpacity().Value() + 0.5));
+
+        const bool startupOk = SetRunAtLogin(Startup().IsOn());
+        Log("apply: #%06X at %lu%%, separator %s, preview %lu #%06X %lu%%, startup %s",
+            (unsigned)rgb, (unsigned)alpha, Separator().IsOn() ? "removed" : "kept",
+            (unsigned)previewMode, (unsigned)ReadDword(L"PreviewColor", 0),
+            (unsigned)ReadDword(L"PreviewOpacity", 100), startupOk ? "ok" : "FAILED");
 
         ApplyNow();
         Close();

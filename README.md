@@ -1,53 +1,46 @@
-# ClearTaskbar
+# TaskbarLite
 
 A small Windows 11 utility for the taskbar: make it **fully see-through** (or give it a colour
 and opacity), remove the **1px separator line** along its top edge, and style the background of
-the window that pops up when you hover a taskbar button.
+the window that pops up when you hover a taskbar button - including solid black or any other
+colour you like.
 
 Windows 11 has no setting for any of this. The taskbar is drawn by XAML and paints its own opaque
-background plus a border, so ClearTaskbar styles both layers it is painted on, applies the result,
+background plus a border, so TaskbarLite styles both layers it is painted on, applies the result,
 and exits. There is no tray icon, no service, and no extra process left running.
+
+Formerly **ClearTaskbar**. The old name and settings are picked up automatically.
 
 ## What it does
 
 - **Taskbar background:** fully clear, or a solid colour at any opacity - on every monitor.
 - **Top separator line:** removed (both the XAML stroke and the 1px window border), or kept, as
   you prefer.
-- **Hover preview window:** clear, or left at Windows' own grey. The previews themselves keep
-  working exactly as before.
+- **Hover preview window:** clear, Windows' own grey, or a custom colour with its own opacity.
+  `000000` at 100% gives a solid black popup; lower opacity keeps it tinted and see-through.
 - **Exit behaviour:** applies once and terminates; it is registered to run once per login, so it
   costs nothing while you work.
 
 ## First run: the setup window
 
-Run `ClearTaskbar.exe` (or `ClearTaskbarSetup.exe`) the first time and a small dark WinUI 3 window
-appears:
+Run `TaskbarLite.exe` (or `TaskbarLiteSetup.exe`) the first time and a modern dark WinUI 3 window
+appears, with a live preview of the taskbar and a hover popup at the top:
 
-```
-Taskbar background
-  ( ) Fully clear (see-through)
-  ( ) Colour: [colour picker]    Opacity: [slider] %
-  [x] Remove the top separator line
+- **Taskbar background** - fully clear or a colour, with a swatch/colour picker and an opacity
+  slider. The separator line can be removed independently.
+- **Hover preview background** - clear, Windows default, or a custom colour with its own opacity.
+- **Start TaskbarLite with Windows** - reflects the real login entry, so unchecking it removes it.
 
-Hover preview background
-  ( ) Clear (see-through)   ( ) Windows default (grey)
-
-[ ] Start ClearTaskbar with Windows
-                                     [ Apply ]  [ Cancel ]
-```
-
-Press **Apply** and the look is applied immediately. The checkbox reflects whether ClearTaskbar is
-actually registered to start with Windows, so unchecking it really removes the login entry and it
-stays unchecked next time. The menu only opens on its own while nothing has been configured yet;
-after that a plain run of the exe just applies and exits. `--setup` (or running `ClearTaskbarSetup.exe`)
-reopens it at any time.
+Press **Apply** and the look is applied immediately. The menu only opens on its own while nothing
+has been configured yet; after that a plain run of the exe just applies and exits. `--setup` (or
+running `TaskbarLiteSetup.exe`) reopens it at any time.
 
 ## How it works
 
 The taskbar is a normal Win32 window (`Shell_TrayWnd`, plus `Shell_SecondaryTrayWnd` per extra
 monitor) whose client area is a XAML island. Styling it therefore takes two steps.
 
-### 1. Window level (`ClearTaskbar.exe`)
+### 1. Window level (`TaskbarLite.exe`)
 
 For every taskbar window:
 
@@ -57,7 +50,7 @@ For every taskbar window:
 - `DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE)` when the separator line is
   set to be removed - that 1px DWM border is what is left of it once the XAML stroke is gone.
 
-### 2. XAML level (`taptb.dll`, inside `explorer.exe`)
+### 2. XAML level (`TaskbarLiteTap.dll`, inside `explorer.exe`)
 
 The taskbar's visual tree on current builds is:
 
@@ -70,8 +63,8 @@ Taskbar.TaskbarFrame
          └─ Rectangle#BackgroundStroke   <- the top separator line
 ```
 
-`taptb.dll` attaches to **XAML diagnostics** (the same interface Visual Studio's Live Visual
-Tree uses), subscribes to visual-tree changes, then:
+`TaskbarLiteTap.dll` attaches to **XAML diagnostics** (the same interface Visual Studio's Live
+Visual Tree uses), subscribes to visual-tree changes, then:
 
 - `BackgroundFill`: at 0% opacity the fill is hidden (fully clear); above that it gets a solid
   `SolidColorBrush` in the chosen colour with that opacity as its alpha.
@@ -86,26 +79,33 @@ re-applied instead of relying on a timer.
 That popup reuses the same element names one level deeper:
 
 ```
-Taskbar.TaskbarBackground#HoverFlyoutBackgroundControl > Grid > Rectangle#BackgroundFill
+Taskbar.FlyoutFrame
+└─ Canvas#HoverFlyoutCanvas
+   └─ Grid#HoverFlyoutGrid
+      ├─ Border#HoverFlyoutBackgroundShadowReceiver
+      └─ Border#HoverFlyoutBackground       <- this is the layer TaskbarLite paints
+         └─ Taskbar.TaskbarBackground#HoverFlyoutBackgroundControl
+            └─ Grid
+               └─ Rectangle#BackgroundFill  <- an AcrylicBrush the shell applies
 ```
 
-The TAP tells the two apart by walking the parent chain for a `*Flyout*` name. The chain comes
-from the `ParentChildRelation` the diagnostics API reports with every element, because
-`FrameworkElement.Parent` is null for elements created inside templates - that is what made
-earlier versions clear the preview fill by mistake. Those links live in a fixed-size
-open-addressing table (4096 slots, bounded probe), and the walk plus the registry read only
-happen for the handful of `Background*` elements rather than for every element in the tree.
-The preview fill then gets:
+The visible grey comes from the **AcrylicBrush on `Rectangle#BackgroundFill`**, and the shell
+re-applies that brush after the element is added - which is why writing to the fill itself never
+stuck. The writable layer is the `Border#HoverFlyoutBackground` around it: the shell never sets
+that border's background, so TaskbarLite hides the acrylic fill and paints the border instead.
 
 | Style | What happens |
 | --- | --- |
-| Clear | `Opacity = 0` |
-| Windows default | nothing is touched, the shell paints its own grey |
+| Clear | fill hidden, border tint cleared |
+| Windows default | fill restored, border tint cleared |
+| Custom colour | fill hidden, border painted with the chosen colour and opacity |
 
-Recolouring the popup was tried and dropped: setting the fill and its parent containers reports
-success, but the grey the popup actually paints comes from layers that are not exposed through
-the diagnostics tree, so the popup kept its own colour. Clear works because opacity on the named
-fill is what makes it see-through.
+The TAP tells taskbar and preview elements apart by walking the parent chain for a
+`BackgroundControl` + `RootGrid` pair. The chain comes from the `ParentChildRelation` the
+diagnostics API reports with every element, because `FrameworkElement.Parent` is null for elements
+created inside templates. Those links live in a fixed-size open-addressing table (4096 slots,
+bounded probe), and the walk plus the registry read only happen for the handful of `Background*`
+elements rather than for every element in the tree.
 
 Settings are re-read whenever a preview appears, so a change shows up on the next hover.
 
@@ -115,8 +115,8 @@ Settings are re-read whenever a preview appears, so a change shows up on the nex
 (`ERROR_NOT_FOUND`) when it is called by an external process targeting explorer. The sequence
 used here:
 
-1. `ClearTaskbar.exe` installs a `WH_CALLWNDPROC` hook into explorer's taskbar thread, which
-   makes Windows load `taptb.dll` into `explorer.exe`.
+1. `TaskbarLite.exe` installs a `WH_CALLWNDPROC` hook into explorer's taskbar thread, which
+   makes Windows load `TaskbarLiteTap.dll` into `explorer.exe`.
 2. A sent message (`WM_NULL`) fires the hook on that thread - the thread that owns the taskbar's
    XAML objects.
 3. From inside, the DLL calls
@@ -130,51 +130,57 @@ exits immediately after.
 
 ### Overhead
 
-After startup the only resident code is `taptb.dll` inside `explorer.exe`: an event-driven
-visual-tree callback with no timers, no polling, no IPC, and no separate process or service.
-`ClearTaskbar.exe` itself lives for a second or two per login.
+After startup the only resident code is `TaskbarLiteTap.dll` inside `explorer.exe`: an
+event-driven visual-tree callback with no timers, no polling, no IPC, and no separate process or
+service. `TaskbarLite.exe` itself lives for a second or two per login.
 
 ## Files
 
 | File | Purpose |
 | --- | --- |
-| `ClearTaskbar.cpp` | Host: setup menu, window-level transparency, hook-based loading of the DLL, login entry, logging |
-| `tap.cpp` | `taptb.dll`: the XAML diagnostics TAP that styles the taskbar and the preview fill |
-| `Setup/` | WinUI 3 setup app (`ClearTaskbarSetup.exe`): the primary setup window (dark, fluent) |
+| `TaskbarLite.cpp` | Host: setup menu, window-level transparency, hook-based loading of the DLL, login entry, logging |
+| `TaskbarLiteTap.cpp` | `TaskbarLiteTap.dll`: the XAML diagnostics TAP that styles the taskbar and the hover preview |
+| `Setup/` | WinUI 3 setup app (`TaskbarLiteSetup.exe`): the primary setup window |
 | `Enable startup.bat` / `Disable startup.bat` | Add or remove the login entry without the menu |
+| `build.bat` | Builds the host and the TAP with MSVC |
 | `.gitignore` | Keeps build output out of the repo |
 
 ## Command line
 
 ```
-ClearTaskbar.exe                          apply now; open the menu the first time
-ClearTaskbar.exe --setup                  show the setup menu
-ClearTaskbar.exe --taskbar clear          taskbar fully see-through
-ClearTaskbar.exe --taskbar 202020         taskbar in a solid colour
-ClearTaskbar.exe --opacity 60             opacity of that colour, 0-100
-ClearTaskbar.exe --separator off          remove the top separator line (default)
-ClearTaskbar.exe --separator on           keep the top separator line
-ClearTaskbar.exe --preview clear          hover preview see-through
-ClearTaskbar.exe --preview default        hover preview left at Windows' grey
-ClearTaskbar.exe --install                apply and confirm (used by "Enable startup.bat")
-ClearTaskbar.exe --uninstall              remove the login entry
-ClearTaskbar.exe --startup                what the login entry runs: apply, never ask
+TaskbarLite.exe                          apply now; open the menu the first time
+TaskbarLite.exe --setup                  show the setup menu
+TaskbarLite.exe --taskbar clear          taskbar fully see-through
+TaskbarLite.exe --taskbar 202020         taskbar in a solid colour
+TaskbarLite.exe --opacity 60             opacity of that colour, 0-100
+TaskbarLite.exe --separator off          remove the top separator line (default)
+TaskbarLite.exe --separator on           keep the top separator line
+TaskbarLite.exe --preview clear          hover preview see-through
+TaskbarLite.exe --preview default        hover preview left at Windows' grey
+TaskbarLite.exe --preview 000000         hover preview solid black
+TaskbarLite.exe --preview 1E1E2E         hover preview in another colour
+TaskbarLite.exe --preview-opacity 80     opacity of that preview colour, 0-100
+TaskbarLite.exe --install                apply and confirm (used by "Enable startup.bat")
+TaskbarLite.exe --uninstall              remove the login entry
+TaskbarLite.exe --startup                what the login entry runs: apply, never ask
 ```
 
-Settings live in `HKCU\Software\ClearTaskbar` (`TaskbarColor`, `TaskbarOpacity`,
-`RemoveSeparator`, `PreviewMode`; an old `PreviewColor` value is ignored) and the login entry is a plain per-user value in
-`HKCU\Software\Microsoft\Windows\CurrentVersion\Run` - no admin rights, no service, no scheduled
-task. The entry is rewritten automatically if the folder moves, and `--startup` means a login
-never pops the menu up.
+Settings live in `HKCU\Software\TaskbarLite` (`TaskbarColor`, `TaskbarOpacity`,
+`RemoveSeparator`, `PreviewMode`, `PreviewColor`, `PreviewOpacity`). On first run, values are
+read from the old `HKCU\Software\ClearTaskbar` key and rewritten under the new name. The login
+entry is a plain per-user value in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` - no
+admin rights, no service, no scheduled task. The entry is rewritten automatically if the folder
+moves, `--startup` means a login never pops the menu up, and the old `ClearTaskbar` login value is
+removed when the new one is written.
 
-A short log is written to `%TEMP%\ClearTaskbar.log` on every run.
+A short log is written to `%TEMP%\TaskbarLite.log` on every run.
 
 ## Download
 
 Grab the zip from the [latest release](https://github.com/neonekki/ClearTaskbar/releases/latest)
-and extract it - `ClearTaskbar.exe`, `taptb.dll` and `ClearTaskbarSetup.exe` must stay in the same
-folder. `ClearTaskbarSetup.exe` is the primary setup window (run it directly, or run
-`ClearTaskbar.exe` / `ClearTaskbar.exe --setup` to open it).
+and extract it - `TaskbarLite.exe`, `TaskbarLiteTap.dll` and `TaskbarLiteSetup.exe` must stay in
+the same folder. `TaskbarLiteSetup.exe` is the primary setup window (run it directly, or run
+`TaskbarLite.exe` / `TaskbarLite.exe --setup` to open it).
 
 ## Build
 
@@ -182,15 +188,15 @@ The setup window is a WinUI 3 app built with MSBuild (Visual Studio with the "Wi
 development" workload + "C++ WinUI app development tools"):
 
 ```bat
-msbuild Setup\ClearTaskbarSetup.vcxproj -restore -p:Configuration=Release -p:Platform=x64
+msbuild Setup\TaskbarLiteSetup.vcxproj -restore -p:Configuration=Release -p:Platform=x64
 ```
 
-The engine and its TAP are built with MSVC from a developer prompt:
+The engine and its TAP are built with MSVC from a developer prompt, or just run `build.bat`:
 
 ```bat
-rc /nologo /fo ClearTaskbar.res ClearTaskbar.rc
-cl /nologo /O1 /MT /GS- /EHsc /LD tap.cpp /Fe:taptb.dll /link /NODEFAULTLIB:MSVCRT user32.lib advapi32.lib RuntimeObject.lib WindowsApp.lib
-cl /nologo /O1 /MT /GS- /EHsc ClearTaskbar.cpp ClearTaskbar.res /Fe:ClearTaskbar.exe /link /SUBSYSTEM:WINDOWS user32.lib dwmapi.lib advapi32.lib comdlg32.lib uxtheme.lib gdi32.lib shell32.lib
+rc /nologo /fo TaskbarLite.res TaskbarLite.rc
+cl /nologo /O1 /MT /GS- /EHsc /LD TaskbarLiteTap.cpp /Fe:TaskbarLiteTap.dll /link /NODEFAULTLIB:MSVCRT user32.lib advapi32.lib RuntimeObject.lib WindowsApp.lib
+cl /nologo /O1 /MT /GS- /EHsc TaskbarLite.cpp TaskbarLite.res /Fe:TaskbarLite.exe /link /SUBSYSTEM:WINDOWS user32.lib dwmapi.lib advapi32.lib comdlg32.lib uxtheme.lib gdi32.lib shell32.lib
 del *.obj *.lib *.exp *.res
 ```
 

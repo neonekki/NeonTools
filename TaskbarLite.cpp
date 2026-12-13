@@ -1,4 +1,4 @@
-// ClearTaskbar.exe - applies the chosen taskbar look once, then exits. Run it again after an
+// TaskbarLite.exe - applies the chosen taskbar look once, then exits. Run it again after an
 // explorer restart.
 //
 // Windows 11 draws the taskbar in XAML, so two things are needed:
@@ -6,32 +6,33 @@
 //  1) Window level: SetWindowCompositionAttribute -> transparent accent, so the taskbar window
 //     itself is per-pixel transparent (without it the cleared XAML area can paint opaque), plus
 //     DWMWA_BORDER_COLOR = none for the 1px frame border when the separator line is removed.
-//  2) XAML level: taptb.dll (next to this exe) is loaded into explorer with a WH_CALLWNDPROC
-//     hook; from inside explorer it attaches to XAML diagnostics and styles the taskbar and the
-//     hover-preview background. See tap.cpp.
+//  2) XAML level: TaskbarLiteTap.dll (next to this exe) is loaded into explorer with a
+//     WH_CALLWNDPROC hook; from inside explorer it attaches to XAML diagnostics and styles the
+//     taskbar and the hover-preview background. See TaskbarLiteTap.cpp.
 //
 // Nothing stays resident except the TAP inside explorer, which only reacts to visual-tree
 // events - no timers, no polling, no extra process.
 //
-// The menu lives in ClearTaskbarSetup.exe (WinUI 3) when it is installed; this exe asks it once
+// The menu lives in TaskbarLiteSetup.exe (WinUI 3) when it is installed; this exe asks it once
 // on the first run and otherwise only applies settings. The small built-in dialog stays as a
 // fallback, so the tool still works as just these two files.
 //
-// Startup: the login entry is HKCU\...\CurrentVersion\Run -> "ClearTaskbar.exe" --startup.
+// Startup: the login entry is HKCU\...\CurrentVersion\Run -> "TaskbarLite.exe" --startup.
 // So the exe runs once per login, applies the look and exits; --startup also tells it never to
 // open the menu on its own.
 //
-//   ClearTaskbar.exe                        apply now; open the menu the first time
-//   ClearTaskbar.exe --setup                show the menu
-//   ClearTaskbar.exe --preview <style>      clear | default
-//   ClearTaskbar.exe --taskbar <colour>     clear | RRGGBB
-//   ClearTaskbar.exe --opacity <0-100>      taskbar background opacity
-//   ClearTaskbar.exe --separator <on|off>   keep (on) or remove (off) the top separator line
-//   ClearTaskbar.exe --install              apply and confirm (used by "Enable startup.bat")
-//   ClearTaskbar.exe --uninstall            remove the login entry
-//   ClearTaskbar.exe --startup              what the login entry runs: apply, never ask
+//   TaskbarLite.exe                        apply now; open the menu the first time
+//   TaskbarLite.exe --setup                show the menu
+//   TaskbarLite.exe --preview <style>      clear | default | RRGGBB
+//   TaskbarLite.exe --preview-opacity <0-100>
+//   TaskbarLite.exe --taskbar <colour>     clear | RRGGBB
+//   TaskbarLite.exe --opacity <0-100>      taskbar background opacity
+//   TaskbarLite.exe --separator <on|off>   keep (on) or remove (off) the top separator line
+//   TaskbarLite.exe --install              apply and confirm (used by "Enable startup.bat")
+//   TaskbarLite.exe --uninstall            remove the login entry
+//   TaskbarLite.exe --startup              what the login entry runs: apply, never ask
 //
-// Writes a short log to %TEMP%\ClearTaskbar.log so a failure can be diagnosed.
+// Writes a short log to %TEMP%\TaskbarLite.log so a failure can be diagnosed.
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -58,13 +59,14 @@
 #define DWMWA_USE_IMMERSIVE_DARK_MODE 20
 #endif
 static const DWORD kColorNone = 0xFFFFFFFE;   // DWMWA_COLOR_NONE
-static const wchar_t* kReadyEventName = L"Local\\ClearTaskbarTapReady";
+static const wchar_t* kReadyEventName = L"Local\\TaskbarLiteTapReady";
 
-// Hover-preview backgrounds (shared with tap.cpp through the registry).
+// Hover-preview backgrounds (shared with TaskbarLiteTap.cpp through the registry).
 enum
 {
     kPreviewClear = 0,     // see-through
-    kPreviewGray = 1       // Windows' own grey, left untouched
+    kPreviewGray = 1,      // Windows' own grey, left untouched
+    kPreviewColor = 2      // solid colour painted on the flyout background border
 };
 
 struct ACCENT_POLICY { int State; int Flags; unsigned Color; int Anim; };
@@ -81,7 +83,7 @@ static void Log(const char* fmt, ...)
 
     wchar_t path[MAX_PATH];
     if (!GetTempPathW(MAX_PATH, path)) return;
-    if (wcscat_s(path, MAX_PATH, L"ClearTaskbar.log") != 0) return;
+    if (wcscat_s(path, MAX_PATH, L"TaskbarLite.log") != 0) return;
     HANDLE f = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
                            OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) return;
@@ -91,8 +93,9 @@ static void Log(const char* fmt, ...)
     CloseHandle(f);
 }
 
-// --- settings (HKCU\Software\ClearTaskbar) ------------------------------------------------------
-static const wchar_t* kCfgKey = L"Software\\ClearTaskbar";
+// --- settings (HKCU\Software\TaskbarLite) -------------------------------------------------------
+static const wchar_t* kCfgKey = L"Software\\TaskbarLite";
+static const wchar_t* kLegacyCfgKey = L"Software\\ClearTaskbar";   // settings from the old name
 
 struct Config
 {
@@ -100,26 +103,38 @@ struct Config
     DWORD taskbarOpacity = 0;          // percent; 0 = fully clear
     bool  removeSeparator = true;
     DWORD previewMode = kPreviewGray;
+    DWORD previewColor = 0x000000;
+    DWORD previewOpacity = 100;
     bool  exists = false;              // false until the menu (or a flag) has been used
 };
 
-static bool ReadDword(const wchar_t* key, const wchar_t* name, DWORD* out)
+static bool ReadDwordKey(const wchar_t* key, const wchar_t* name, DWORD* out)
 {
     DWORD size = sizeof(*out), type = 0;
     return RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_DWORD, &type, out, &size) == ERROR_SUCCESS;
 }
 
+// The new location wins; anything still only in the old one is honoured and then rewritten.
+static bool ReadDword(const wchar_t* name, DWORD* out)
+{
+    return ReadDwordKey(kCfgKey, name, out) || ReadDwordKey(kLegacyCfgKey, name, out);
+}
+
 static Config ReadConfig()
 {
     Config c;
-    c.exists = ReadDword(kCfgKey, L"PreviewMode", &c.previewMode);
+    c.exists = ReadDword(L"PreviewMode", &c.previewMode);
 
     DWORD v = 0;
-    if (ReadDword(kCfgKey, L"TaskbarColor", &v)) c.taskbarColor = v & 0xFFFFFF;
-    if (ReadDword(kCfgKey, L"TaskbarOpacity", &v)) c.taskbarOpacity = v > 100 ? 100 : v;
-    if (ReadDword(kCfgKey, L"RemoveSeparator", &v)) c.removeSeparator = v != 0;
+    if (ReadDword(L"TaskbarColor", &v)) c.taskbarColor = v & 0xFFFFFF;
+    if (ReadDword(L"TaskbarOpacity", &v)) c.taskbarOpacity = v > 100 ? 100 : v;
+    if (ReadDword(L"RemoveSeparator", &v)) c.removeSeparator = v != 0;
+    if (ReadDword(L"PreviewColor", &v)) c.previewColor = v & 0xFFFFFF;
+    if (ReadDword(L"PreviewOpacity", &v)) c.previewOpacity = v > 100 ? 100 : v;
 
-    if (c.previewMode != kPreviewClear) c.previewMode = kPreviewGray;   // old values map to grey
+    // Old versions only knew Clear and Default; unknown values map to Windows' grey.
+    if (c.previewMode != kPreviewClear && c.previewMode != kPreviewColor)
+        c.previewMode = kPreviewGray;
     return c;
 }
 
@@ -131,12 +146,15 @@ static bool WriteConfig(const Config& c)
         return false;
 
     const DWORD sep = c.removeSeparator ? 1u : 0u;
-    const DWORD mode = c.previewMode == kPreviewClear ? kPreviewClear : kPreviewGray;
+    const DWORD mode = c.previewMode == kPreviewClear || c.previewMode == kPreviewColor
+                           ? c.previewMode : kPreviewGray;
     bool ok = true;
     ok = RegSetValueExW(key, L"TaskbarColor", 0, REG_DWORD, (const BYTE*)&c.taskbarColor, sizeof(DWORD)) == ERROR_SUCCESS && ok;
     ok = RegSetValueExW(key, L"TaskbarOpacity", 0, REG_DWORD, (const BYTE*)&c.taskbarOpacity, sizeof(DWORD)) == ERROR_SUCCESS && ok;
     ok = RegSetValueExW(key, L"RemoveSeparator", 0, REG_DWORD, (const BYTE*)&sep, sizeof(DWORD)) == ERROR_SUCCESS && ok;
     ok = RegSetValueExW(key, L"PreviewMode", 0, REG_DWORD, (const BYTE*)&mode, sizeof(DWORD)) == ERROR_SUCCESS && ok;
+    ok = RegSetValueExW(key, L"PreviewColor", 0, REG_DWORD, (const BYTE*)&c.previewColor, sizeof(DWORD)) == ERROR_SUCCESS && ok;
+    ok = RegSetValueExW(key, L"PreviewOpacity", 0, REG_DWORD, (const BYTE*)&c.previewOpacity, sizeof(DWORD)) == ERROR_SUCCESS && ok;
     RegCloseKey(key);
     return ok;
 }
@@ -150,9 +168,15 @@ static void DescribeTaskbar(const Config& c, wchar_t* out, size_t cch)
                      (unsigned)(c.taskbarColor & 0xFFFFFFu), (unsigned)c.taskbarOpacity);
 }
 
-static const wchar_t* DescribePreview(const Config& c)
+static void DescribePreview(const Config& c, wchar_t* out, size_t cch)
 {
-    return c.previewMode == kPreviewClear ? L"clear (see-through)" : L"Windows default";
+    if (c.previewMode == kPreviewClear)
+        wcscpy_s(out, cch, L"clear (see-through)");
+    else if (c.previewMode == kPreviewColor)
+        _snwprintf_s(out, cch, _TRUNCATE, L"#%06X at %lu%%",
+                     (unsigned)(c.previewColor & 0xFFFFFFu), (unsigned)c.previewOpacity);
+    else
+        wcscpy_s(out, cch, L"Windows default");
 }
 
 // --- command line -------------------------------------------------------------------------------
@@ -205,8 +229,9 @@ static bool ParseHex(const wchar_t* token, DWORD* rgb)
     return true;
 }
 
-// 0 = not given, 1 = parsed, -1 = bad value. Accepts --preview and --preview-color.
-static int ParsePreviewArg(LPCWSTR cmd, DWORD* mode)
+// 0 = not given, 1 = parsed, -1 = bad value. Accepts --preview and --preview-color, plus a
+// 6-digit hex colour on either of them.
+static int ParsePreviewArg(LPCWSTR cmd, DWORD* mode, DWORD* color)
 {
     const wchar_t* p = cmd;
     while (p && *p)
@@ -242,12 +267,20 @@ static int ParsePreviewArg(LPCWSTR cmd, DWORD* mode)
             *mode = kPreviewGray;
             return 1;
         }
+
+        DWORD rgb = 0;
+        if (ParseHex(token, &rgb))
+        {
+            *mode = kPreviewColor;
+            *color = rgb;
+            return 1;
+        }
         return -1;
     }
     return 0;
 }
 
-// --- built-in menu (fallback when ClearTaskbarSetup.exe is not installed) ------------------------
+// --- built-in menu (fallback when TaskbarLiteSetup.exe is not installed) ------------------------
 static Config g_cfg;
 static bool g_startup = true;
 
@@ -306,6 +339,34 @@ static bool ReadColourEdit(HWND dlg, int id, DWORD* rgb)
     return ParseHex(hex, rgb);
 }
 
+static bool ReadOpacityEdit(HWND dlg, int id, DWORD* out)
+{
+    wchar_t buf[16] = {};
+    GetDlgItemTextW(dlg, id, buf, _countof(buf));
+    wchar_t* end = nullptr;
+    const unsigned long v = wcstoul(buf, &end, 10);
+    if (!end || *end || buf[0] == 0 || v > 100) return false;
+    *out = (DWORD)v;
+    return true;
+}
+
+static void SetOpacityEdit(HWND dlg, int id, DWORD value)
+{
+    wchar_t buf[16];
+    _snwprintf_s(buf, _countof(buf), _TRUNCATE, L"%lu", (unsigned)value);
+    SetDlgItemTextW(dlg, id, buf);
+}
+
+static COLORREF ToColorRef(DWORD rgb)
+{
+    return RGB((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
+}
+
+static DWORD FromColorRef(COLORREF c)
+{
+    return ((DWORD)GetRValue(c) << 16) | ((DWORD)GetGValue(c) << 8) | (DWORD)GetBValue(c);
+}
+
 static INT_PTR CALLBACK SetupProc(HWND dlg, UINT msg, WPARAM wp, LPARAM)
 {
     switch (msg)
@@ -318,14 +379,16 @@ static INT_PTR CALLBACK SetupProc(HWND dlg, UINT msg, WPARAM wp, LPARAM)
         CheckRadioButton(dlg, IDC_TASKBAR_CLEAR, IDC_TASKBAR_COLOR,
                          solid ? IDC_TASKBAR_COLOR : IDC_TASKBAR_CLEAR);
         SetColourEdit(dlg, IDC_TASKBAR_COLOR_EDIT, g_cfg.taskbarColor);
-        {
-            wchar_t buf[8];
-            _snwprintf_s(buf, _countof(buf), _TRUNCATE, L"%lu", (unsigned)g_cfg.taskbarOpacity);
-            SetDlgItemTextW(dlg, IDC_OPACITY_EDIT, buf);
-        }
+        SetOpacityEdit(dlg, IDC_OPACITY_EDIT, g_cfg.taskbarOpacity);
         CheckDlgButton(dlg, IDC_SEPARATOR, g_cfg.removeSeparator ? BST_CHECKED : BST_UNCHECKED);
-        CheckRadioButton(dlg, IDC_PREVIEW_CLEAR, IDC_PREVIEW_GRAY,
-                         g_cfg.previewMode == kPreviewClear ? IDC_PREVIEW_CLEAR : IDC_PREVIEW_GRAY);
+
+        const int preview = g_cfg.previewMode == kPreviewClear ? IDC_PREVIEW_CLEAR
+                          : g_cfg.previewMode == kPreviewColor ? IDC_PREVIEW_COLOR
+                          : IDC_PREVIEW_GRAY;
+        CheckRadioButton(dlg, IDC_PREVIEW_CLEAR, IDC_PREVIEW_COLOR, preview);
+        SetColourEdit(dlg, IDC_PREVIEW_COLOR_EDIT, g_cfg.previewColor);
+        SetOpacityEdit(dlg, IDC_PREVIEW_OPACITY_EDIT, g_cfg.previewOpacity);
+
         CheckDlgButton(dlg, IDC_STARTUP, g_startup ? BST_CHECKED : BST_UNCHECKED);
         return TRUE;
     }
@@ -367,16 +430,36 @@ static INT_PTR CALLBACK SetupProc(HWND dlg, UINT msg, WPARAM wp, LPARAM)
             CHOOSECOLORW cc = {};
             cc.lStructSize = sizeof(cc);
             cc.hwndOwner = dlg;
-            cc.rgbResult = RGB((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
+            cc.rgbResult = ToColorRef(rgb);
             cc.lpCustColors = custom;
             cc.Flags = CC_FULLOPEN | CC_RGBINIT;
             if (ChooseColorW(&cc))
             {
-                g_cfg.taskbarColor = ((DWORD)GetRValue(cc.rgbResult) << 16) |
-                                     ((DWORD)GetGValue(cc.rgbResult) << 8) |
-                                     (DWORD)GetBValue(cc.rgbResult);
+                g_cfg.taskbarColor = FromColorRef(cc.rgbResult);
                 SetColourEdit(dlg, IDC_TASKBAR_COLOR_EDIT, g_cfg.taskbarColor);
                 CheckRadioButton(dlg, IDC_TASKBAR_CLEAR, IDC_TASKBAR_COLOR, IDC_TASKBAR_COLOR);
+            }
+            return TRUE;
+        }
+
+        case IDC_PREVIEW_COLOR_PICK:
+        {
+            if (HIWORD(wp) != BN_CLICKED) return TRUE;
+            DWORD rgb = g_cfg.previewColor;
+            ReadColourEdit(dlg, IDC_PREVIEW_COLOR_EDIT, &rgb);
+
+            COLORREF custom[16] = {};
+            CHOOSECOLORW cc = {};
+            cc.lStructSize = sizeof(cc);
+            cc.hwndOwner = dlg;
+            cc.rgbResult = ToColorRef(rgb);
+            cc.lpCustColors = custom;
+            cc.Flags = CC_FULLOPEN | CC_RGBINIT;
+            if (ChooseColorW(&cc))
+            {
+                g_cfg.previewColor = FromColorRef(cc.rgbResult);
+                SetColourEdit(dlg, IDC_PREVIEW_COLOR_EDIT, g_cfg.previewColor);
+                CheckRadioButton(dlg, IDC_PREVIEW_CLEAR, IDC_PREVIEW_COLOR, IDC_PREVIEW_COLOR);
             }
             return TRUE;
         }
@@ -392,28 +475,44 @@ static INT_PTR CALLBACK SetupProc(HWND dlg, UINT msg, WPARAM wp, LPARAM)
                 if (!ReadColourEdit(dlg, IDC_TASKBAR_COLOR_EDIT, &taskbarColor))
                 {
                     MessageBoxW(dlg, L"Enter a 6-digit hex colour for the taskbar, for example 101010.",
-                                L"ClearTaskbar", MB_OK | MB_ICONWARNING);
+                                L"TaskbarLite", MB_OK | MB_ICONWARNING);
                     return TRUE;
                 }
-
-                wchar_t buf[16] = {};
-                GetDlgItemTextW(dlg, IDC_OPACITY_EDIT, buf, _countof(buf));
-                wchar_t* end = nullptr;
-                const unsigned long v = wcstoul(buf, &end, 10);
-                if (!end || *end || buf[0] == 0 || v > 100)
+                if (!ReadOpacityEdit(dlg, IDC_OPACITY_EDIT, &opacity))
                 {
-                    MessageBoxW(dlg, L"Opacity must be a whole number from 0 to 100.",
-                                L"ClearTaskbar", MB_OK | MB_ICONWARNING);
+                    MessageBoxW(dlg, L"Taskbar opacity must be a whole number from 0 to 100.",
+                                L"TaskbarLite", MB_OK | MB_ICONWARNING);
                     return TRUE;
                 }
-                opacity = v;
+            }
+
+            const bool wantPreviewColor = IsDlgButtonChecked(dlg, IDC_PREVIEW_COLOR) == BST_CHECKED;
+            DWORD previewColor = g_cfg.previewColor;
+            DWORD previewOpacity = g_cfg.previewOpacity;
+            if (wantPreviewColor)
+            {
+                if (!ReadColourEdit(dlg, IDC_PREVIEW_COLOR_EDIT, &previewColor))
+                {
+                    MessageBoxW(dlg, L"Enter a 6-digit hex colour for the hover preview, for example 000000.",
+                                L"TaskbarLite", MB_OK | MB_ICONWARNING);
+                    return TRUE;
+                }
+                if (!ReadOpacityEdit(dlg, IDC_PREVIEW_OPACITY_EDIT, &previewOpacity))
+                {
+                    MessageBoxW(dlg, L"Hover preview opacity must be a whole number from 0 to 100.",
+                                L"TaskbarLite", MB_OK | MB_ICONWARNING);
+                    return TRUE;
+                }
             }
 
             g_cfg.taskbarColor = taskbarColor & 0xFFFFFF;
             g_cfg.taskbarOpacity = opacity;
             g_cfg.removeSeparator = IsDlgButtonChecked(dlg, IDC_SEPARATOR) == BST_CHECKED;
-            g_cfg.previewMode = IsDlgButtonChecked(dlg, IDC_PREVIEW_CLEAR) == BST_CHECKED
-                                    ? kPreviewClear : kPreviewGray;
+            g_cfg.previewMode = IsDlgButtonChecked(dlg, IDC_PREVIEW_CLEAR) == BST_CHECKED ? kPreviewClear
+                              : wantPreviewColor ? kPreviewColor
+                              : kPreviewGray;
+            g_cfg.previewColor = previewColor & 0xFFFFFF;
+            g_cfg.previewOpacity = previewOpacity;
             g_startup = IsDlgButtonChecked(dlg, IDC_STARTUP) == BST_CHECKED;
             EndDialog(dlg, IDOK);
             return TRUE;
@@ -471,13 +570,14 @@ static void ApplyWindowLevel(HWND* bars, int count, bool removeSeparator)
 
 // --- login entry (HKCU, no admin needed) --------------------------------------------------------
 static const wchar_t* kRunKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-static const wchar_t* kRunValue = L"ClearTaskbar";
+static const wchar_t* kRunValue = L"TaskbarLite";
+static const wchar_t* kLegacyRunValue = L"ClearTaskbar";
 
-static bool ReadRunEntry(wchar_t* out, DWORD cch)
+static bool ReadRunEntry(const wchar_t* name, wchar_t* out, DWORD cch)
 {
     DWORD size = cch * sizeof(wchar_t);
     DWORD type = 0;
-    if (RegGetValueW(HKEY_CURRENT_USER, kRunKey, kRunValue, RRF_RT_REG_SZ, &type, out, &size) != ERROR_SUCCESS)
+    if (RegGetValueW(HKEY_CURRENT_USER, kRunKey, name, RRF_RT_REG_SZ, &type, out, &size) != ERROR_SUCCESS)
         return false;
     return true;
 }
@@ -485,7 +585,8 @@ static bool ReadRunEntry(wchar_t* out, DWORD cch)
 static bool HasRunEntry()
 {
     wchar_t existing[MAX_PATH + 32] = {};
-    return ReadRunEntry(existing, _countof(existing));
+    return ReadRunEntry(kRunValue, existing, _countof(existing)) ||
+           ReadRunEntry(kLegacyRunValue, existing, _countof(existing));
 }
 
 static bool EnsureRunEntry(void)
@@ -499,8 +600,11 @@ static bool EnsureRunEntry(void)
     if (swprintf_s(quoted, L"\"%s\" --startup", exe) < 0) return false;
 
     wchar_t existing[MAX_PATH + 32] = {};
-    if (ReadRunEntry(existing, _countof(existing)) && wcscmp(existing, quoted) == 0)
+    if (ReadRunEntry(kRunValue, existing, _countof(existing)) && wcscmp(existing, quoted) == 0)
+    {
+        RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, kLegacyRunValue);
         return true;                      // already correct, leave the registry alone
+    }
 
     HKEY key = nullptr;
     if (RegCreateKeyExW(HKEY_CURRENT_USER, kRunKey, 0, nullptr, 0, KEY_SET_VALUE, nullptr,
@@ -509,12 +613,16 @@ static bool EnsureRunEntry(void)
     const LONG rc = RegSetValueExW(key, kRunValue, 0, REG_SZ, (const BYTE*)quoted,
                                    (DWORD)((wcslen(quoted) + 1) * sizeof(wchar_t)));
     RegCloseKey(key);
-    return rc == ERROR_SUCCESS;
+    if (rc != ERROR_SUCCESS) return false;
+
+    RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, kLegacyRunValue);   // old name, same job
+    return true;
 }
 
 static bool RemoveRunEntry(void)
 {
     const LONG rc = RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, kRunValue);
+    RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, kLegacyRunValue);
     return rc == ERROR_SUCCESS || rc == ERROR_FILE_NOT_FOUND;
 }
 
@@ -540,14 +648,14 @@ static void Feedback(const wchar_t* text, bool warning)
         fflush(stdout);
         return;
     }
-    MessageBoxW(nullptr, text, L"ClearTaskbar", MB_OK | (warning ? MB_ICONWARNING : MB_ICONINFORMATION));
+    MessageBoxW(nullptr, text, L"TaskbarLite", MB_OK | (warning ? MB_ICONWARNING : MB_ICONINFORMATION));
 }
 
-static void ClearTaskbarLog(void)
+static void ClearLog(void)
 {
     wchar_t path[MAX_PATH];
     if (!GetTempPathW(MAX_PATH, path)) return;
-    if (wcscat_s(path, MAX_PATH, L"ClearTaskbar.log") != 0) return;
+    if (wcscat_s(path, MAX_PATH, L"TaskbarLite.log") != 0) return;
     DeleteFileW(path);
 }
 
@@ -561,7 +669,7 @@ static bool LaunchSetupApp(void)
     wchar_t* slash = wcsrchr(exe, L'\\');
     if (!slash) return false;
     slash[1] = 0;
-    if (wcscat_s(exe, MAX_PATH, L"ClearTaskbarSetup.exe") != 0) return false;
+    if (wcscat_s(exe, MAX_PATH, L"TaskbarLiteSetup.exe") != 0) return false;
     if (GetFileAttributesW(exe) == INVALID_FILE_ATTRIBUTES) return false;
 
     const HINSTANCE r = ShellExecuteW(nullptr, L"open", exe, nullptr, nullptr, SW_SHOWNORMAL);
@@ -581,14 +689,14 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmdLine, int)
     {
         const bool ok = RemoveRunEntry();
         Log("---- uninstall: %s", ok ? "login entry removed" : "could not remove login entry");
-        Feedback(ok ? L"Startup entry removed. ClearTaskbar no longer starts with Windows.\r\n"
+        Feedback(ok ? L"Startup entry removed. TaskbarLite no longer starts with Windows.\r\n"
                       L"The current taskbar look stays until explorer restarts."
                     : L"Could not remove the startup entry.",
                  !ok);
         return ok ? 0 : 1;
     }
 
-    ClearTaskbarLog();
+    ClearLog();
     Log("---- start (pid %lu)", GetCurrentProcessId());
 
     // --- settings, command line overrides ------------------------------------------------
@@ -596,11 +704,19 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmdLine, int)
     bool dirty = false;
     bool anyCli = false;
 
-    const int cli = ParsePreviewArg(cmdLine, &cfg.previewMode);
-    if (cli < 0) Log("ignoring --preview: use clear or default");
+    const int cli = ParsePreviewArg(cmdLine, &cfg.previewMode, &cfg.previewColor);
+    if (cli < 0) Log("ignoring --preview: use clear, default or a 6-digit hex colour");
     else if (cli > 0) anyCli = dirty = true;
 
     wchar_t token[32];
+    if (ValueAfter(cmdLine, L"--preview-opacity", token, _countof(token)))
+    {
+        wchar_t* end = nullptr;
+        const unsigned long v = wcstoul(token, &end, 10);
+        if (end && !*end && v <= 100) { cfg.previewOpacity = (DWORD)v; anyCli = dirty = true; }
+        else Log("ignoring --preview-opacity: use 0-100");
+    }
+
     if (ValueAfter(cmdLine, L"--taskbar", token, _countof(token)))
     {
         if (_wcsicmp(token, L"clear") == 0)
@@ -640,7 +756,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmdLine, int)
     {
         if (LaunchSetupApp())
         {
-            Log("menu: handed over to ClearTaskbarSetup.exe");
+            Log("menu: handed over to TaskbarLiteSetup.exe");
             return 0;
         }
 
@@ -652,9 +768,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmdLine, int)
         }
         cfg = g_cfg;
         dirty = true;
-        Log("setup: taskbar %lu%% #%06X, separator %s, preview %lu",
+        Log("setup: taskbar %lu%% #%06X, separator %s, preview %lu #%06X %lu%%",
             (unsigned)cfg.taskbarOpacity, (unsigned)cfg.taskbarColor,
-            cfg.removeSeparator ? "removed" : "kept", (unsigned)cfg.previewMode);
+            cfg.removeSeparator ? "removed" : "kept", (unsigned)cfg.previewMode,
+            (unsigned)cfg.previewColor, (unsigned)cfg.previewOpacity);
     }
 
     if (dirty) Log("settings %s", WriteConfig(cfg) ? "stored" : "NOT stored");
@@ -682,18 +799,18 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmdLine, int)
     wchar_t* slash = wcsrchr(dll, L'\\');
     if (!slash) return 1;
     slash[1] = 0;
-    if (wcscat_s(dll, MAX_PATH, L"taptb.dll") != 0) return 1;
+    if (wcscat_s(dll, MAX_PATH, L"TaskbarLiteTap.dll") != 0) return 1;
     if (GetFileAttributesW(dll) == INVALID_FILE_ATTRIBUTES)
     {
-        Log("taptb.dll not found next to exe");
+        Log("TaskbarLiteTap.dll not found next to exe");
         return 2;
     }
 
     HMODULE tapMod = LoadLibraryExW(dll, nullptr,
                                     LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
-    if (!tapMod) { Log("LoadLibrary(taptb.dll) failed (%lu)", GetLastError()); return 2; }
+    if (!tapMod) { Log("LoadLibrary(TaskbarLiteTap.dll) failed (%lu)", GetLastError()); return 2; }
     auto hookProc = (HOOKPROC)GetProcAddress(tapMod, "TapHookProc");
-    if (!hookProc) { Log("TapHookProc missing in taptb.dll"); return 2; }
+    if (!hookProc) { Log("TapHookProc missing in TaskbarLiteTap.dll"); return 2; }
 
     HANDLE ready = CreateEventW(nullptr, FALSE /*auto-reset*/, FALSE, kReadyEventName);
     if (!ready) { Log("CreateEvent failed (%lu)", GetLastError()); return 2; }
@@ -732,17 +849,18 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmdLine, int)
 
     if (confirm)
     {
-        wchar_t taskbar[64], msg[600];
+        wchar_t taskbar[64], preview[64], msg[600];
         DescribeTaskbar(cfg, taskbar, _countof(taskbar));
+        DescribePreview(cfg, preview, _countof(preview));
 
         _snwprintf_s(msg, _countof(msg), _TRUNCATE, L"%ls%ls%ls%ls%ls",
                      ok && startup
                          ? L"Applied, and enabled at startup.\r\n"
-                           L"ClearTaskbar runs once at every login, applies the look and exits -\r\n"
+                           L"TaskbarLite runs once at every login, applies the look and exits -\r\n"
                            L"no extra process stays in the background.\r\n\r\n"
                          : L"Applied, but something failed - see \r\n"
-                           L"%TEMP%\\ClearTaskbar.log\r\n\r\n",
-                     L"Taskbar background: ", taskbar, L"\r\nHover preview: ", DescribePreview(cfg));
+                           L"%TEMP%\\TaskbarLite.log\r\n\r\n",
+                     L"Taskbar background: ", taskbar, L"\r\nHover preview: ", preview);
         Feedback(msg, !(ok && startup));
     }
 

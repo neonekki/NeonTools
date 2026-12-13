@@ -1,19 +1,20 @@
-// taptb.dll - XAML diagnostics TAP. It is loaded INTO explorer.exe (by ClearTaskbar.exe,
-// through a WH_CALLWNDPROC hook) and it is the piece that actually styles the taskbar:
+// TaskbarLiteTap.dll - XAML diagnostics TAP. It is loaded INTO explorer.exe (by
+// TaskbarLite.exe, through a WH_CALLWNDPROC hook) and it is the piece that actually styles the
+// taskbar:
 //
 //   Taskbar.TaskbarFrame > Grid#RootGrid > Taskbar.TaskbarBackground#BackgroundControl > Grid
 //       > Rectangle#BackgroundFill     <- the taskbar background
 //       > Rectangle#BackgroundStroke   <- the 1px separator line on top
 //
 // The fill is either cleared or painted with a colour + opacity, the stroke is cleared unless
-// the user wants to keep the separator line, and the hover-preview flyout gets one of four
-// backgrounds instead of being cleared.
+// the user wants to keep the separator line, and the hover-preview flyout gets a clear, Windows'
+// own grey, or a solid colour background.
 //
 // Why the DLL does the attaching itself: InitializeXamlDiagnosticsEx only works reliably when
 // it is called from *inside* the XAML process (that is what TranslucentTB and the Windhawk
 // taskbar mods do). Calling it from another process fails with 0x80070490 (ERROR_NOT_FOUND).
 //
-// Build: see build.bat (MSVC, x64, static CRT).
+// Build: see README.md (MSVC, x64, static CRT).
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -35,17 +36,25 @@
 using Microsoft::WRL::ComPtr;
 using Microsoft::WRL::Wrappers::HStringReference;
 
-// Settings shared with ClearTaskbar.exe through HKCU\Software\ClearTaskbar.
-static const wchar_t* kCfgKey = L"Software\\ClearTaskbar";
+// Settings shared with TaskbarLite.exe through HKCU\Software\TaskbarLite.
+static const wchar_t* kCfgKey = L"Software\\TaskbarLite";
+static const wchar_t* kLegacyCfgKey = L"Software\\ClearTaskbar";   // settings from the old name
 
-// Preview window backgrounds: clear, or Windows' own grey (left untouched).
+// Preview window backgrounds: clear, Windows' own grey, or a solid colour.
 static const DWORD kPreviewClear = 0;
 static const DWORD kPreviewGray = 1;
+static const DWORD kPreviewColor = 2;
 
-static bool ReadDword(const wchar_t* key, const wchar_t* name, DWORD* out)
+static bool ReadDwordKey(const wchar_t* key, const wchar_t* name, DWORD* out)
 {
     DWORD size = sizeof(*out), type = 0;
     return RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_DWORD, &type, out, &size) == ERROR_SUCCESS;
+}
+
+// The exe writes the new key; the old key is only a fallback for upgrades.
+static bool ReadDword(const wchar_t* name, DWORD* out)
+{
+    return ReadDwordKey(kCfgKey, name, out) || ReadDwordKey(kLegacyCfgKey, name, out);
 }
 
 struct Settings
@@ -54,22 +63,29 @@ struct Settings
     DWORD taskbarOpacity = 0;          // percent; 0 means fully clear
     bool  removeSeparator = true;
     DWORD previewMode = kPreviewGray;
+    DWORD previewColor = 0x000000;
+    DWORD previewOpacity = 100;
 };
 
 static Settings ReadSettings()
 {
     Settings s;
-    ReadDword(kCfgKey, L"TaskbarColor", &s.taskbarColor);
-    if (!ReadDword(kCfgKey, L"TaskbarOpacity", &s.taskbarOpacity)) s.taskbarOpacity = 0;
+    ReadDword(L"TaskbarColor", &s.taskbarColor);
+    if (!ReadDword(L"TaskbarOpacity", &s.taskbarOpacity)) s.taskbarOpacity = 0;
     if (s.taskbarOpacity > 100) s.taskbarOpacity = 100;
 
     DWORD sep = 1;
-    if (ReadDword(kCfgKey, L"RemoveSeparator", &sep)) s.removeSeparator = sep != 0;
+    if (ReadDword(L"RemoveSeparator", &sep)) s.removeSeparator = sep != 0;
 
-    // Anything but Clear means "leave Windows alone", which also covers the values older
-    // versions wrote (OLED black, accent, custom).
-    if (!ReadDword(kCfgKey, L"PreviewMode", &s.previewMode) || s.previewMode != kPreviewClear)
-        s.previewMode = kPreviewGray;
+    DWORD mode = 0;
+    if (!ReadDword(L"PreviewMode", &mode) ||
+        (mode != kPreviewClear && mode != kPreviewColor))
+        mode = kPreviewGray;
+    s.previewMode = mode;
+
+    DWORD v = 0;
+    if (ReadDword(L"PreviewColor", &v)) s.previewColor = v & 0xFFFFFF;
+    if (ReadDword(L"PreviewOpacity", &v)) s.previewOpacity = v > 100 ? 100 : v;
     return s;
 }
 
@@ -174,12 +190,12 @@ class Tap;
 
 static Tap* g_instance = nullptr;   // live TAP, so a second run can restyle
 
-// {5C0B6A4E-8B0E-4B1D-9E6F-2F1A7D3C9A11}  (must match ClearTaskbar.cpp)
-static const CLSID CLSID_TaskbarTap =
-    { 0x5c0b6a4e, 0x8b0e, 0x4b1d, { 0x9e, 0x6f, 0x2f, 0x1a, 0x7d, 0x3c, 0x9a, 0x11 } };
+// {A7D3F1C2-6B4E-4E8A-9C21-5D8E7B2F4A63}
+static const CLSID CLSID_TaskbarLiteTap =
+    { 0xa7d3f1c2, 0x6b4e, 0x4e8a, { 0x9c, 0x21, 0x5d, 0x8e, 0x7b, 0x2f, 0x4a, 0x63 } };
 
 // The host creates this before installing the hook; we signal it once the tree is attached.
-static const wchar_t* kReadyEventName = L"Local\\ClearTaskbarTapReady";
+static const wchar_t* kReadyEventName = L"Local\\TaskbarLiteTapReady";
 
 static HINSTANCE g_hinst = nullptr;
 
@@ -193,7 +209,7 @@ static void TapLog(const char* fmt, ...)
 
     wchar_t path[MAX_PATH];
     if (!GetTempPathW(MAX_PATH, path)) return;
-    if (wcscat_s(path, MAX_PATH, L"ClearTaskbar.log") != 0) return;
+    if (wcscat_s(path, MAX_PATH, L"TaskbarLite.log") != 0) return;
     HANDLE f = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
                            OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) return;
@@ -313,7 +329,7 @@ class Tap final : public IObjectWithSite, public IVisualTreeServiceCallback2
     }
 
     // Clear mode: hide the fill and blank the containers around it. Windows' grey option writes
-    // nothing at all - the popup is left exactly as the shell built it.
+    // nothing except restoring the fill, so the popup is left exactly as the shell built it.
     void ClearPreviewFill(InstanceHandle h)
     {
         SetOpacity(h, 0.0);
@@ -330,12 +346,61 @@ class Tap final : public IObjectWithSite, public IVisualTreeServiceCallback2
         }
     }
 
+    // The visible popup is Rectangle#BackgroundFill, carrying an AcrylicBrush the shell applies
+    // after the element is added, inside Border#HoverFlyoutBackground. Setting the fill's brush
+    // does not stick (the shell overwrites it), but the border around it is never touched by the
+    // shell, so the colour goes there while the acrylic fill is hidden.
+    InstanceHandle FindPreviewBorder(InstanceHandle h)
+    {
+        InstanceHandle p = ParentOf(h);
+        for (int depth = 0; depth < 8 && p; depth++)
+        {
+            if (NameIs(p, L"HoverFlyoutBackground", true)) return p;
+            p = ParentOf(p);
+        }
+        return 0;
+    }
+
+    void PaintPreviewBorder(InstanceHandle border, DWORD rgb, BYTE alpha)
+    {
+        ComPtr<IInspectable> obj;
+        if (FAILED(m_diag->GetIInspectableFromHandle(border, obj.GetAddressOf()))) return;
+        ComPtr<ABI::Windows::UI::Xaml::Controls::IBorder> b;
+        if (FAILED(obj.As(&b))) return;
+
+        ComPtr<ABI::Windows::UI::Xaml::Media::IBrush> brush;
+        if (alpha)
+        {
+            ComPtr<ABI::Windows::UI::Xaml::Media::ISolidColorBrush> solid = MakeSolidBrush(rgb, alpha);
+            if (solid) solid.As(&brush);
+        }
+        b->put_Background(brush.Get());       // null restores the transparent default
+    }
+
     void StylePreviewFill(InstanceHandle h, const Settings& s)
     {
         if (s.previewMode == kPreviewClear)
         {
             ClearPreviewFill(h);
-            TapLog("[tap] preview: clear");
+            InstanceHandle border = FindPreviewBorder(h);
+            if (border) PaintPreviewBorder(border, 0, 0);
+        }
+        else if (s.previewMode == kPreviewColor)
+        {
+            SetOpacity(h, 0.0);               // hide the shell's acrylic fill
+            InstanceHandle border = FindPreviewBorder(h);
+            if (border)
+                PaintPreviewBorder(border, s.previewColor,
+                                   (BYTE)((s.previewOpacity * 255) / 100));
+            else
+                TapLog("[tap] preview: colour border not found");
+        }
+        else
+        {
+            // Windows default: put the fill back and drop any border tint.
+            SetOpacity(h, 1.0);
+            InstanceHandle border = FindPreviewBorder(h);
+            if (border) PaintPreviewBorder(border, 0, 0);
         }
         ++m_preview;
     }
@@ -386,7 +451,8 @@ public:
                (unsigned)hr,
                s.taskbarOpacity == 0 ? "clear" : "coloured",
                s.removeSeparator ? "removed" : "kept",
-               s.previewMode == kPreviewClear ? "clear" : "windows default",
+               s.previewMode == kPreviewClear ? "clear"
+                   : (s.previewMode == kPreviewColor ? "colour" : "windows default"),
                m_controls + m_fills + m_strokes + m_preview);
         SignalReady();
         return hr;
@@ -410,7 +476,8 @@ public:
         TapLog("[tap] settings re-applied: taskbar %s, separator %s, preview %s",
                s.taskbarOpacity == 0 ? "clear" : "coloured",
                s.removeSeparator ? "removed" : "kept",
-               s.previewMode == kPreviewClear ? "clear" : "windows default");
+               s.previewMode == kPreviewClear ? "clear"
+                   : (s.previewMode == kPreviewColor ? "colour" : "windows default"));
     }
 
     // IVisualTreeServiceCallback
@@ -540,7 +607,7 @@ static void TryStart()
     {
         wchar_t name[64];
         _snwprintf_s(name, _countof(name), _TRUNCATE, L"VisualDiagConnection%d", i);
-        hr = ixde(name, GetCurrentProcessId(), L"", self, CLSID_TaskbarTap, nullptr);
+        hr = ixde(name, GetCurrentProcessId(), L"", self, CLSID_TaskbarLiteTap, nullptr);
         if (hr != HRESULT_FROM_WIN32(ERROR_NOT_FOUND)) break;
     }
     TapLog("[tap] InitializeXamlDiagnosticsEx hr=0x%08X", (unsigned)hr);
@@ -552,7 +619,7 @@ static void TryStart()
     }
 }
 
-// Loaded into explorer by ClearTaskbar.exe via SetWindowsHookEx(WH_CALLWNDPROC).
+// Loaded into explorer by TaskbarLite.exe via SetWindowsHookEx(WH_CALLWNDPROC).
 extern "C" __declspec(dllexport) LRESULT CALLBACK TapHookProc(int nCode, WPARAM wParam, LPARAM lParam)
 {
     if (nCode >= 0 && InterlockedIncrement(&g_attempts) <= 20)
@@ -566,7 +633,7 @@ extern "C" __declspec(dllexport) LRESULT CALLBACK TapHookProc(int nCode, WPARAM 
 extern "C" HRESULT __stdcall DllGetClassObject(REFCLSID clsid, REFIID riid, void** ppv)
 {
     static Factory f;
-    if (clsid != CLSID_TaskbarTap) return CLASS_E_CLASSNOTAVAILABLE;
+    if (clsid != CLSID_TaskbarLiteTap) return CLASS_E_CLASSNOTAVAILABLE;
     return f.QueryInterface(riid, ppv);
 }
 

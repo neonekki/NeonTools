@@ -15,5 +15,7 @@ vs_path.tmp
 # linker byproduct of the dialog manifest
 *.manifest
 Setup/x64/
+Setup/TaskbarLiteSetup/
+Setup/TaskbarLite.*/
 Setup/ClearTas.*/
 Setup/obj/

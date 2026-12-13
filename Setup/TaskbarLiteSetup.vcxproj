@@ -13,8 +13,8 @@
 
   <PropertyGroup Label="Globals">
     <ProjectGuid>{4F1B2C7A-9A3E-42F5-9C61-6C1B8C2D5E10}</ProjectGuid>
-    <RootNamespace>ClearTaskbarSetup</RootNamespace>
-    <ProjectName>ClearTaskbarSetup</ProjectName>
+    <RootNamespace>TaskbarLiteSetup</RootNamespace>
+    <ProjectName>TaskbarLiteSetup</ProjectName>
     <MinimalCoreWin>true</MinimalCoreWin>
     <CppWinRTUsePrefixes>true</CppWinRTUsePrefixes>
     <DefaultLanguage>en-US</DefaultLanguage>

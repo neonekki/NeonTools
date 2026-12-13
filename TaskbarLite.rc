@@ -1,10 +1,10 @@
 #include <windows.h>
 #include "resource.h"
 
-IDD_SETUP DIALOGEX 0, 0, 264, 276
+IDD_SETUP DIALOGEX 0, 0, 264, 320
 STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_CAPTION | WS_SYSMENU
 EXSTYLE WS_EX_DLGMODALFRAME
-CAPTION "ClearTaskbar"
+CAPTION "TaskbarLite"
 FONT 9, "Segoe UI", 400, 0, 0x1
 BEGIN
     LTEXT           "The taskbar and the window that pops up when you hover a taskbar button are styled separately.",
@@ -23,17 +23,24 @@ BEGIN
     CONTROL         "Remove the top separator line", IDC_SEPARATOR, "Button",
                     BS_AUTOCHECKBOX | WS_GROUP | WS_TABSTOP, 24, 104, 210, 11
 
-    GROUPBOX        "Hover preview background", IDC_PREVIEW_GROUP, 12, 138, 240, 50
+    GROUPBOX        "Hover preview background", IDC_PREVIEW_GROUP, 12, 138, 240, 94
     CONTROL         "Clear (see-through)", IDC_PREVIEW_CLEAR, "Button",
                     BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP, 24, 152, 210, 11
     CONTROL         "Windows default (grey)", IDC_PREVIEW_GRAY, "Button",
                     BS_AUTORADIOBUTTON, 24, 166, 210, 11
+    CONTROL         "Colour:", IDC_PREVIEW_COLOR, "Button",
+                    BS_AUTORADIOBUTTON, 24, 180, 48, 11
+    EDITTEXT        IDC_PREVIEW_COLOR_EDIT, 74, 178, 54, 14, ES_AUTOHSCROLL | ES_UPPERCASE
+    PUSHBUTTON      "Pick...", IDC_PREVIEW_COLOR_PICK, 134, 177, 48, 16
+    LTEXT           "Opacity:", IDC_PREVIEW_OPACITY_LABEL, 24, 198, 40, 11
+    EDITTEXT        IDC_PREVIEW_OPACITY_EDIT, 66, 196, 34, 14, ES_NUMBER | ES_AUTOHSCROLL
+    LTEXT           "%  (000000 at 100% is solid black)", IDC_PREVIEW_OPACITY_SUFFIX, 104, 198, 140, 11
 
-    CONTROL         "Start ClearTaskbar with Windows", IDC_STARTUP, "Button",
-                    BS_AUTOCHECKBOX | WS_GROUP | WS_TABSTOP, 12, 196, 240, 11
+    CONTROL         "Start TaskbarLite with Windows", IDC_STARTUP, "Button",
+                    BS_AUTOCHECKBOX | WS_GROUP | WS_TABSTOP, 12, 240, 240, 11
     LTEXT           "Apply changes immediately. Nothing is left running in the background.",
-                    -1, 12, 214, 240, 20
+                    -1, 12, 258, 240, 20
 
-    DEFPUSHBUTTON   "Apply", IDOK, 150, 246, 48, 16
-    PUSHBUTTON      "Cancel", IDCANCEL, 202, 246, 50, 16
+    DEFPUSHBUTTON   "Apply", IDOK, 150, 294, 48, 16
+    PUSHBUTTON      "Cancel", IDCANCEL, 202, 294, 50, 16
 END
