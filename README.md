@@ -208,9 +208,10 @@ A short log is written to `%TEMP%\TaskbarLite.log` on every run.
 ## Download
 
 Grab the zip from the [latest release](https://github.com/neonekki/ClearTaskbar/releases/latest)
-and extract it - `TaskbarLite.exe`, `TaskbarLiteTap.dll` and `TaskbarLiteSetup.exe` must stay in
-the same folder. `TaskbarLiteSetup.exe` is the primary setup window (run it directly, or run
-`TaskbarLite.exe` / `TaskbarLite.exe --setup` to open it).
+and extract the whole archive into a folder of its own - keep every file together. The setup app
+needs its companion `.xbf`, `.pri` and helper `.dll` files next to it, and the engine needs
+`TaskbarLiteTap.dll` beside `TaskbarLite.exe`. `TaskbarLiteSetup.exe` is the primary setup
+window (run it directly, or run `TaskbarLite.exe` / `TaskbarLite.exe --setup` to open it).
 
 ## Build
 
