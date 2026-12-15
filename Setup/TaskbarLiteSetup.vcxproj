@@ -34,7 +34,9 @@
     <UseWinUI>true</UseWinUI>
     <WindowsPackageType>None</WindowsPackageType>
     <AppxPackage>false</AppxPackage>
-    <WindowsAppSDKSelfContained>false</WindowsAppSDKSelfContained>
+    <!-- Self-contained: the WinUI/Windows App SDK files ship beside the exe, so the setup window
+         starts on a machine that has no Windows App Runtime installed. -->
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
   </PropertyGroup>
 
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
@@ -65,7 +67,14 @@
   </ItemDefinitionGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.0" />
+    <!-- Only the components a WinUI window needs. The full WindowsAppSDK metapackage would drag in
+         Widgets, AI, ML and Search - about 50 MB of files this app never loads. -->
+    <PackageReference Include="Microsoft.WindowsAppSDK.Base" Version="2.7.0" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.Foundation" Version="2.7.0" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.InteractiveExperiences" Version="2.7.0" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.0" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.DWrite" Version="2.7.0" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.Runtime" Version="2.7.0" />
     <PackageReference Include="Microsoft.Windows.CppWinRT" Version="2.0.*" />
   </ItemGroup>
 
@@ -132,4 +141,13 @@
   </ItemGroup>
 
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+
+  <!-- App-local VC++ runtime. The setup exe links the dynamic CRT; shipping those DLLs beside it
+       is what lets the release folder start on a machine without the redistributable installed. -->
+  <Target Name="_CopyVCRuntime" AfterTargets="Build" Condition="'$(VCToolsVersion)' != ''">
+    <ItemGroup>
+      <_VCRuntimeDll Include="$(VCInstallDir)Redist\MSVC\$(VCToolsVersion)\x64\Microsoft.VC*.CRT\*.dll" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_VCRuntimeDll)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+  </Target>
 </Project>

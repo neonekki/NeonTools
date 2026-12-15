@@ -28,6 +28,7 @@ namespace winrt::TaskbarLiteSetup::implementation
         const wchar_t* kLegacyCfgKey = L"Software\\ClearTaskbar";
         const wchar_t* kRunKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
         const wchar_t* kRunValue = L"TaskbarLite";
+        const wchar_t* kReadyEventName = L"Local\\TaskbarLiteSetupReady";
         const wchar_t* kLegacyRunValue = L"ClearTaskbar";
 
         const DWORD kPreviewClear = 0;
@@ -267,6 +268,14 @@ namespace winrt::TaskbarLiteSetup::implementation
             (unsigned)savedColour, (unsigned)savedOpacity, savedSeparatorRemoved ? "removed" : "kept",
             (unsigned)savedPreviewMode, (unsigned)savedPreviewColour, (unsigned)savedPreviewOpacity,
             savedMode == kModeFull ? "full" : "lite");
+
+        // Tell TaskbarLite.exe the window is really up. Without this it cannot tell a started
+        // setup app from one that died on a missing dependency.
+        if (HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, kReadyEventName))
+        {
+            SetEvent(ready);
+            CloseHandle(ready);
+        }
     }
 
     void MainWindow::UpdateSwatches()

@@ -168,6 +168,7 @@ broadcast, re-applies the look when it arrives, and sleeps the rest of the time.
 | `Setup/` | WinUI 3 setup app (`TaskbarLiteSetup.exe`): the primary setup window |
 | `Enable startup.bat` / `Disable startup.bat` | Add or remove the login entry without the menu |
 | `build.bat` | Builds the host and the TAP with MSVC |
+| `pack.ps1` | Builds everything and stages the release zip in `dist\` |
 | `.gitignore` | Keeps build output out of the repo |
 
 ## Command line
@@ -213,6 +214,12 @@ needs its companion `.xbf`, `.pri` and helper `.dll` files next to it, and the e
 `TaskbarLiteTap.dll` beside `TaskbarLite.exe`. `TaskbarLiteSetup.exe` is the primary setup
 window (run it directly, or run `TaskbarLite.exe` / `TaskbarLite.exe --setup` to open it).
 
+Nothing has to be installed first: the zip carries the VC++ runtime and the Windows App SDK
+runtime files the setup window uses, so it also starts on a clean Windows 11 with neither the
+redistributable nor the Windows App Runtime present. And if the setup window still refuses to
+start, `TaskbarLite.exe` says so and opens the built-in setup dialog instead - the settings are
+the same either way.
+
 ## Build
 
 The setup window is a WinUI 3 app built with MSBuild (Visual Studio with the "Windows application
@@ -231,6 +238,14 @@ cl /nologo /O1 /MT /GS- /EHsc TaskbarLite.cpp TaskbarLite.res /Fe:TaskbarLite.ex
 del *.obj *.lib *.exp *.res
 ```
 
+To produce the release archive (both builds, the runtime files and the zip):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File pack.ps1 -Version 1.1.2
+```
+
+It writes `dist\TaskbarLite-<version>\` and `dist\TaskbarLite-<version>.zip`.
+
 Prebuilt binaries are provided on the releases page, which is the recommended way to get them.
 
 ## Requirements and caveats
@@ -243,7 +258,11 @@ Prebuilt binaries are provided on the releases page, which is the recommended wa
   wins, so TranslucentTB, Windhawk taskbar mods and similar may undo the look.
 - The element names above are internal to Windows and are not a stable public API; a future
   build may need them adjusted.
-- The binaries are **unsigned**, so SmartScreen may warn on first run.
+- The binaries are **unsigned**, so SmartScreen may warn about an unknown publisher on first run
+  (`More info` -> `Run anyway`).
+- No separate runtime install is needed - the zip bundles the VC++ runtime and the Windows App SDK
+  runtime. If the WinUI setup window still cannot start, the host falls back to its built-in
+  settings dialog and notes why in `%TEMP%\TaskbarLite.log`.
 
 ## License
 

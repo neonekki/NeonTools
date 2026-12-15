@@ -826,7 +826,16 @@ static void TrayRemove(HWND hwnd)
     g_trayAdded = false;
 }
 
-// The WinUI setup app, when it ships next to this exe.
+// Set when TaskbarLiteSetup.exe is present but would not start, so the caller can say why.
+static bool g_setupAppBroken = false;
+
+// TaskbarLiteSetup.exe signals this once its window is up (see MainWindow.xaml.cpp).
+static const wchar_t* kSetupReadyEventName = L"Local\\TaskbarLiteSetupReady";
+
+// The WinUI setup app, when it ships next to this exe. It is started as a child process and
+// watched until it either has a live message loop or has died: on a machine that lacks one of its
+// dependencies (the VC++ runtime, the Windows App Runtime) it dies before showing anything, and
+// the caller falls back to the built-in dialog instead of leaving the user with no menu at all.
 static bool LaunchSetupApp()
 {
     wchar_t exe[MAX_PATH];
@@ -839,8 +848,47 @@ static bool LaunchSetupApp()
     if (wcscat_s(exe, MAX_PATH, L"TaskbarLiteSetup.exe") != 0) return false;
     if (GetFileAttributesW(exe) == INVALID_FILE_ATTRIBUTES) return false;
 
-    const HINSTANCE r = ShellExecuteW(nullptr, L"open", exe, nullptr, nullptr, SW_SHOWNORMAL);
-    return (INT_PTR)r > 32;
+    wchar_t cmd[MAX_PATH + 8];
+    if (swprintf_s(cmd, L"\"%s\"", exe) < 0) return false;
+
+    const HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, kSetupReadyEventName);
+    if (ready) ResetEvent(ready);
+
+    STARTUPINFOW si = { sizeof(si) };
+    PROCESS_INFORMATION pi = {};
+    if (!CreateProcessW(exe, cmd, nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi))
+    {
+        Log("menu: could not start TaskbarLiteSetup.exe (%lu)", GetLastError());
+        if (ready) CloseHandle(ready);
+        g_setupAppBroken = true;
+        return false;
+    }
+    CloseHandle(pi.hThread);
+
+    // Success is the setup app signalling that its window is up. A dead process is a missing DLL
+    // or a crash; a live one that never signals is the loader's own error box over a failed start.
+    bool shown = false;
+    if (ready)
+    {
+        shown = WaitForSingleObject(ready, 15000) == WAIT_OBJECT_0;
+        CloseHandle(ready);
+    }
+    else
+    {
+        shown = WaitForInputIdle(pi.hProcess, 15000) == 0;
+    }
+
+    if (!shown)
+    {
+        DWORD code = 0;
+        if (!GetExitCodeProcess(pi.hProcess, &code)) code = 0;
+        Log("menu: TaskbarLiteSetup.exe never showed its window (0x%08lX)%s", code,
+            code == 0xC0000135L ? " - a required DLL is missing" : "");
+        g_setupAppBroken = true;
+    }
+
+    CloseHandle(pi.hProcess);
+    return shown;
 }
 
 static void OpenSetup()
@@ -1265,6 +1313,15 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmdLine, int)
             Log("menu: handed over to TaskbarLiteSetup.exe");
             return 0;
         }
+
+        if (g_setupAppBroken)
+            MessageBoxW(nullptr,
+                        L"The TaskbarLite setup window (TaskbarLiteSetup.exe) could not start.\r\n"
+                        L"Usually one of its bundled libraries is missing, or the download was not\r\n"
+                        L"extracted as a whole - keep every file from the zip in one folder.\r\n\r\n"
+                        L"The basic setup window opens instead; it offers the same settings.\r\n"
+                        L"Details are written to %TEMP%\\TaskbarLite.log.",
+                        L"TaskbarLite", MB_OK | MB_ICONWARNING);
 
         g_cfg = cfg;
         if (!ShowSetup(inst))
