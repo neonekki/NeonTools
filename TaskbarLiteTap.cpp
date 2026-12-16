@@ -65,6 +65,9 @@ struct Settings
     DWORD previewMode = kPreviewGray;
     DWORD previewColor = 0x000000;
     DWORD previewOpacity = 100;
+    bool  menuColor = false;           // false leaves the menus at Windows' own look
+    DWORD menuRgb = 0x000000;
+    DWORD menuOpacity = 100;
 };
 
 static Settings ReadSettings()
@@ -86,6 +89,9 @@ static Settings ReadSettings()
     DWORD v = 0;
     if (ReadDword(L"PreviewColor", &v)) s.previewColor = v & 0xFFFFFF;
     if (ReadDword(L"PreviewOpacity", &v)) s.previewOpacity = v > 100 ? 100 : v;
+    if (ReadDword(L"MenuMode", &v)) s.menuColor = v == 1;
+    if (ReadDword(L"MenuColor", &v)) s.menuRgb = v & 0xFFFFFF;
+    if (ReadDword(L"MenuOpacity", &v)) s.menuOpacity = v > 100 ? 100 : v;
     return s;
 }
 
@@ -418,6 +424,20 @@ class Tap final : public IObjectWithSite, public IVisualTreeServiceCallback2
         ++m_preview;
     }
 
+    void PaintMenu(InstanceHandle h, const Settings& s)
+    {
+        ComPtr<IInspectable> obj;
+        if (FAILED(m_diag->GetIInspectableFromHandle(h, obj.GetAddressOf()))) return;
+        ComPtr<ABI::Windows::UI::Xaml::Controls::IControl> ctl;
+        if (FAILED(obj.As(&ctl))) return;
+
+        ComPtr<ABI::Windows::UI::Xaml::Media::ISolidColorBrush> solid =
+            MakeSolidBrush(s.menuRgb, (BYTE)((s.menuOpacity * 255) / 100));
+        ComPtr<ABI::Windows::UI::Xaml::Media::IBrush> brush;
+        if (solid) solid.As(&brush);
+        if (!brush || FAILED(ctl->put_Background(brush.Get()))) TapLog("[tap] menu colour failed");
+    }
+
 public:
     // IUnknown (one AddRef/Release covers both bases)
     STDMETHODIMP QueryInterface(REFIID riid, void** ppv) override
@@ -442,9 +462,16 @@ public:
     // IObjectWithSite - called by the XAML diagnostics infrastructure inside explorer.
     STDMETHODIMP SetSite(IUnknown* site) override
     {
-        g_instance = this;
         m_site = site;
-        if (!site) return S_OK;
+        if (!site)
+        {
+            // Detached: a later run of the exe must not reach a released TAP.
+            if (g_instance == this) g_instance = nullptr;
+            m_tree.Reset();
+            m_diag.Reset();
+            return S_OK;
+        }
+        g_instance = this;
 
         HRESULT hr = site->QueryInterface(IID_PPV_ARGS(m_diag.GetAddressOf()));
         if (FAILED(hr)) { TapLog("[tap] no IXamlDiagnostics hr=0x%08X", (unsigned)hr); return hr; }
@@ -512,9 +539,18 @@ public:
         const bool isStroke = isRectangle && wcscmp(el.Name, L"BackgroundStroke") == 0;
         const bool isPreviewBorder = wcsstr(el.Type, L"Border") != nullptr &&
                                      wcscmp(el.Name, L"HoverFlyoutBackground") == 0;
-        if (!isControl && !isFill && !isStroke && !isPreviewBorder) return S_OK;
+        const bool isMenu = wcsstr(el.Type, L"MenuFlyoutPresenter") != nullptr;
+        if (!isControl && !isFill && !isStroke && !isPreviewBorder && !isMenu) return S_OK;
 
         const Settings s = ReadSettings();
+
+        // The taskbar's right-click menu (Task Manager, Taskbar settings). Menus are rebuilt on
+        // every open, so the colour is set as each one appears and nothing is remembered.
+        if (isMenu)
+        {
+            if (s.menuColor) PaintMenu(el.Handle, s);
+            return S_OK;
+        }
 
         if (isPreviewBorder)
         {
@@ -592,7 +628,51 @@ public:
 // ---------------------------------------------------------------------------------------------
 
 static volatile LONG g_attached = 0;
-static volatile LONG g_attempts = 0;
+
+// TaskbarLite.exe sends WM_NULL with this wParam; must match kTapPing in TaskbarLite.cpp.
+static const WPARAM kTapPing = 0x54424C54;
+
+// The Start button's right-click menu (Win+X) is a classic Win32 popup menu, not XAML. A
+// WinEvent hook on explorer sees it open; its background brush is swapped before it paints.
+static HBRUSH g_menuBrush = nullptr;
+static DWORD g_menuBrushRgb = 0xFFFFFFFF;
+static int g_menuSkipLogs = 0;
+
+static void CALLBACK OnMenuPopup(HWINEVENTHOOK, DWORD, HWND hwnd, LONG, LONG, DWORD, DWORD)
+{
+    // Only menus on the taskbar's thread: File Explorer windows in this process run elsewhere.
+    HWND tray = FindWindowW(L"Shell_TrayWnd", nullptr);
+    if (!hwnd || !tray) return;
+    const DWORD menuTid = GetWindowThreadProcessId(hwnd, nullptr);
+    const DWORD trayTid = GetWindowThreadProcessId(tray, nullptr);
+    if (menuTid != trayTid)
+    {
+        if (g_menuSkipLogs++ < 5) TapLog("[tap] menu on thread %lu skipped (taskbar %lu)", menuTid, trayTid);
+        return;
+    }
+
+    HMENU menu = (HMENU)SendMessageW(hwnd, MN_GETHMENU, 0, 0);
+    if (!menu) return;
+
+    const Settings s = ReadSettings();
+    MENUINFO mi = { sizeof(mi) };
+    mi.fMask = MIM_BACKGROUND | MIM_APPLYTOSUBMENUS;
+    if (s.menuColor)
+    {
+        // A GDI brush has no alpha, so the Win32 menu is always painted at full opacity.
+        if (!g_menuBrush || g_menuBrushRgb != s.menuRgb)
+        {
+            if (g_menuBrush) DeleteObject(g_menuBrush);
+            g_menuBrush = CreateSolidBrush(RGB((s.menuRgb >> 16) & 0xFF, (s.menuRgb >> 8) & 0xFF,
+                                               s.menuRgb & 0xFF));
+            g_menuBrushRgb = s.menuRgb;
+        }
+        mi.hbrBack = g_menuBrush;
+    }
+    // menuColor off leaves hbrBack null, which hands the background back to the theme.
+    if (!SetMenuInfo(menu, &mi)) TapLog("[tap] SetMenuInfo failed (%lu)", GetLastError());
+    InvalidateRect(hwnd, nullptr, TRUE);
+}
 
 static void TryStart()
 {
@@ -640,6 +720,10 @@ static void TryStart()
     if (SUCCEEDED(hr))
     {
         InterlockedExchange(&g_attached, 1);
+        // Out of context: callbacks arrive on this (the taskbar's) thread through its message loop.
+        if (!SetWinEventHook(EVENT_SYSTEM_MENUPOPUPSTART, EVENT_SYSTEM_MENUPOPUPSTART, nullptr,
+                             OnMenuPopup, GetCurrentProcessId(), 0, WINEVENT_OUTOFCONTEXT))
+            TapLog("[tap] menu hook failed (%lu)", GetLastError());
         SignalReady();
     }
 }
@@ -647,7 +731,10 @@ static void TryStart()
 // Loaded into explorer by TaskbarLite.exe via SetWindowsHookEx(WH_CALLWNDPROC).
 extern "C" __declspec(dllexport) LRESULT CALLBACK TapHookProc(int nCode, WPARAM wParam, LPARAM lParam)
 {
-    if (nCode >= 0 && InterlockedIncrement(&g_attempts) <= 20)
+    // React to the exe's own ping only. Every other message sent to the taskbar thread passes
+    // through, so each run attaches or refreshes once, however long explorer has been up.
+    const CWPSTRUCT* cwp = reinterpret_cast<const CWPSTRUCT*>(lParam);
+    if (nCode >= 0 && cwp && cwp->message == WM_NULL && cwp->wParam == kTapPing)
         TryStart();
     return CallNextHookEx(nullptr, nCode, wParam, lParam);
 }

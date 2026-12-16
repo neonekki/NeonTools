@@ -380,6 +380,123 @@
                     </StackPanel>
                 </Border>
 
+                <!-- Menus card -->
+                <Border
+                    CornerRadius="12"
+                    Padding="22,18,22,20"
+                    BorderThickness="1"
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                    <StackPanel Spacing="16">
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <Border
+                                Width="34"
+                                Height="34"
+                                CornerRadius="9"
+                                Background="{ThemeResource AccentFillColorSecondaryBrush}">
+                                <FontIcon Glyph="&#xE700;" FontSize="15" Foreground="White" />
+                            </Border>
+                            <StackPanel Spacing="1" VerticalAlignment="Center">
+                                <TextBlock Text="Right-click menus" FontSize="16" FontWeight="SemiBold" />
+                                <TextBlock
+                                    Text="The taskbar menu and the Start button (Win+X) menu."
+                                    FontSize="12"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                        </StackPanel>
+
+                        <StackPanel Orientation="Horizontal" Spacing="22">
+                            <RadioButton
+                                x:Name="MenuDefault"
+                                GroupName="menu"
+                                Content="Windows default"
+                                Checked="OnMenuModeChanged" />
+                            <RadioButton
+                                x:Name="MenuColourOption"
+                                GroupName="menu"
+                                Content="Colour"
+                                Checked="OnMenuModeChanged" />
+                        </StackPanel>
+
+                        <StackPanel x:Name="MenuColourBox" Spacing="14">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Button x:Name="MenuColourButton" Padding="9,6" CornerRadius="7">
+                                    <Button.Flyout>
+                                        <Flyout Placement="Bottom">
+                                            <ColorPicker
+                                                x:Name="MenuColourPicker"
+                                                IsAlphaEnabled="False"
+                                                IsColorChannelTextInputVisible="False"
+                                                IsHexInputVisible="True"
+                                                IsMoreButtonVisible="False"
+                                                ColorChanged="OnMenuColourChanged" />
+                                        </Flyout>
+                                    </Button.Flyout>
+                                    <StackPanel Orientation="Horizontal" Spacing="9">
+                                        <Border
+                                            x:Name="MenuSwatch"
+                                            Width="18"
+                                            Height="18"
+                                            CornerRadius="4"
+                                            BorderThickness="1"
+                                            BorderBrush="#40FFFFFF" />
+                                        <TextBlock
+                                            x:Name="MenuHex"
+                                            Text="#000000"
+                                            FontFamily="Consolas"
+                                            FontSize="12"
+                                            VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <TextBlock
+                                    Grid.Column="1"
+                                    Text="Menu text keeps the Windows theme colour, so pick a dark shade in dark mode"
+                                    TextWrapping="Wrap"
+                                    VerticalAlignment="Center"
+                                    FontSize="12"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </Grid>
+
+                            <Grid ColumnSpacing="14">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="42" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock
+                                    Text="Opacity"
+                                    FontSize="12"
+                                    VerticalAlignment="Center"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <Slider
+                                    x:Name="MenuOpacity"
+                                    Grid.Column="1"
+                                    Minimum="0"
+                                    Maximum="100"
+                                    StepFrequency="1"
+                                    ValueChanged="OnMenuOpacityChanged" />
+                                <TextBlock
+                                    x:Name="MenuOpacityValue"
+                                    Grid.Column="2"
+                                    Text="100%"
+                                    FontFamily="Consolas"
+                                    FontSize="12"
+                                    HorizontalAlignment="Right"
+                                    VerticalAlignment="Center" />
+                            </Grid>
+                            <TextBlock
+                                Text="Opacity applies to the taskbar menu; the Win+X menu is always solid."
+                                FontSize="12"
+                                TextWrapping="Wrap"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
                 <!-- Run mode card -->
                 <Border
                     CornerRadius="12"

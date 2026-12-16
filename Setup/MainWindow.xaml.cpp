@@ -140,7 +140,7 @@ namespace winrt::TaskbarLiteSetup::implementation
             if (CreateProcessW(exe.c_str(), cmdline.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
                                nullptr, nullptr, &si, &pi))
             {
-                WaitForSingleObject(pi.hProcess, 30000);
+                // Not waited for: the window closes at once and TaskbarLite.exe finishes alone.
                 CloseHandle(pi.hThread);
                 CloseHandle(pi.hProcess);
             }
@@ -233,10 +233,14 @@ namespace winrt::TaskbarLiteSetup::implementation
         const DWORD savedColour = ReadDword(L"TaskbarColor", 0x000000) & 0xFFFFFF;
         const DWORD savedOpacity = ReadDword(L"TaskbarOpacity", 0);
         const bool savedSeparatorRemoved = ReadDword(L"RemoveSeparator", 1) != 0;
-        const DWORD savedPreviewMode = ReadDword(L"PreviewMode", kPreviewGray);
+        DWORD savedPreviewMode = ReadDword(L"PreviewMode", kPreviewGray);
+        if (savedPreviewMode != kPreviewClear && savedPreviewMode != kPreviewColor) savedPreviewMode = kPreviewGray;
         const DWORD savedPreviewColour = ReadDword(L"PreviewColor", 0x000000) & 0xFFFFFF;
         const DWORD savedPreviewOpacity = ReadDword(L"PreviewOpacity", 100);
         const DWORD savedMode = ReadDword(L"BackgroundMode", kModeLite);
+        const bool savedMenuColour = ReadDword(L"MenuMode", 0) == 1;
+        const DWORD savedMenuRgb = ReadDword(L"MenuColor", 0x202020) & 0xFFFFFF;
+        const DWORD savedMenuOpacity = ReadDword(L"MenuOpacity", 100);
 
         TaskbarClear().IsChecked(savedOpacity == 0);
         TaskbarColourOption().IsChecked(savedOpacity > 0);
@@ -253,6 +257,12 @@ namespace winrt::TaskbarLiteSetup::implementation
         PreviewColourPicker().Color(ColorOf(savedPreviewColour, 255));
         PreviewOpacity().Value(savedPreviewOpacity <= 100 ? savedPreviewOpacity : 100);
         PreviewColourBox().Visibility(savedPreviewMode == kPreviewColor ? Visibility::Visible : Visibility::Collapsed);
+
+        MenuDefault().IsChecked(!savedMenuColour);
+        MenuColourOption().IsChecked(savedMenuColour);
+        MenuColourPicker().Color(ColorOf(savedMenuRgb, 255));
+        MenuOpacity().Value(savedMenuOpacity <= 100 ? savedMenuOpacity : 100);
+        MenuColourBox().Visibility(savedMenuColour ? Visibility::Visible : Visibility::Collapsed);
 
         ModeLite().IsChecked(savedMode != kModeFull);
         ModeFull().IsChecked(savedMode == kModeFull);
@@ -289,6 +299,10 @@ namespace winrt::TaskbarLiteSetup::implementation
         const DWORD preview = RgbOf(PreviewColourPicker().Color());
         PreviewSwatch().Background(BrushOf(preview, 255));
         PreviewHex().Text(HexOf(preview));
+
+        const DWORD menu = RgbOf(MenuColourPicker().Color());
+        MenuSwatch().Background(BrushOf(menu, 255));
+        MenuHex().Text(HexOf(menu));
     }
 
     void MainWindow::UpdateLabels()
@@ -296,6 +310,7 @@ namespace winrt::TaskbarLiteSetup::implementation
         if (!OpacityValue()) return;
         OpacityValue().Text(std::to_wstring(static_cast<int>(Opacity().Value() + 0.5)) + L"%");
         PreviewOpacityValue().Text(std::to_wstring(static_cast<int>(PreviewOpacity().Value() + 0.5)) + L"%");
+        MenuOpacityValue().Text(std::to_wstring(static_cast<int>(MenuOpacity().Value() + 0.5)) + L"%");
     }
 
     void MainWindow::UpdatePreview()
@@ -399,6 +414,25 @@ namespace winrt::TaskbarLiteSetup::implementation
         UpdatePreview();
     }
 
+    void MainWindow::OnMenuModeChanged(IInspectable const&, RoutedEventArgs const&)
+    {
+        if (!MenuColourBox()) return;
+        MenuColourBox().Visibility(MenuColourOption().IsChecked().GetBoolean() ? Visibility::Visible
+                                                                               : Visibility::Collapsed);
+    }
+
+    void MainWindow::OnMenuColourChanged(IInspectable const&, ColorChangedEventArgs const&)
+    {
+        if (m_loading) return;
+        UpdateSwatches();
+    }
+
+    void MainWindow::OnMenuOpacityChanged(IInspectable const&, Primitives::RangeBaseValueChangedEventArgs const&)
+    {
+        if (m_loading) return;
+        UpdateLabels();
+    }
+
     void MainWindow::OnStartupToggled(IInspectable const&, RoutedEventArgs const&)
     {
         if (!Startup() || m_loading) return;
@@ -425,6 +459,10 @@ namespace winrt::TaskbarLiteSetup::implementation
         WriteDword(L"PreviewMode", previewMode);
         WriteDword(L"PreviewColor", RgbOf(PreviewColourPicker().Color()));
         WriteDword(L"PreviewOpacity", static_cast<DWORD>(PreviewOpacity().Value() + 0.5));
+
+        WriteDword(L"MenuMode", MenuColourOption().IsChecked().GetBoolean() ? 1u : 0u);
+        WriteDword(L"MenuColor", RgbOf(MenuColourPicker().Color()));
+        WriteDword(L"MenuOpacity", static_cast<DWORD>(MenuOpacity().Value() + 0.5));
 
         const DWORD mode = ModeFull().IsChecked().GetBoolean() ? kModeFull : kModeLite;
         WriteDword(L"BackgroundMode", mode);

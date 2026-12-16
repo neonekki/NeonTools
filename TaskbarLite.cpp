@@ -35,6 +35,8 @@
 //   TaskbarLite.exe --taskbar <colour>     clear | RRGGBB
 //   TaskbarLite.exe --opacity <0-100>      taskbar background opacity
 //   TaskbarLite.exe --separator <on|off>   keep (on) or remove (off) the top separator line
+//   TaskbarLite.exe --menu <style>         default | RRGGBB, for the taskbar and Start button menus
+//   TaskbarLite.exe --menu-opacity <0-100> opacity of the taskbar menu (the Win+X menu is solid)
 //   TaskbarLite.exe --install              apply and confirm (used by "Enable startup.bat")
 //   TaskbarLite.exe --uninstall            stop the tray app and remove the login entry
 //   TaskbarLite.exe --startup              what the login entry runs in lite mode
@@ -67,6 +69,7 @@
 #endif
 static const DWORD kColorNone = 0xFFFFFFFE;   // DWMWA_COLOR_NONE
 static const wchar_t* kReadyEventName = L"Local\\TaskbarLiteTapReady";
+static const WPARAM kTapPing = 0x54424C54;    // must match kTapPing in TaskbarLiteTap.cpp
 
 // The resident full-mode app.
 static const wchar_t* kBackgroundClass = L"TaskbarLiteBackground";
@@ -130,6 +133,9 @@ struct Config
     DWORD previewColor = 0x000000;
     DWORD previewOpacity = 100;
     DWORD backgroundMode = kModeLite;
+    DWORD menuMode = 0;                // 0 = Windows default, 1 = colour
+    DWORD menuColor = 0x000000;
+    DWORD menuOpacity = 100;
     bool  exists = false;              // false until the menu (or a flag) has been used
 };
 
@@ -157,6 +163,9 @@ static Config ReadConfig()
     if (ReadDword(L"PreviewColor", &v)) c.previewColor = v & 0xFFFFFF;
     if (ReadDword(L"PreviewOpacity", &v)) c.previewOpacity = v > 100 ? 100 : v;
     if (ReadDword(L"BackgroundMode", &v)) c.backgroundMode = v ? kModeFull : kModeLite;
+    if (ReadDword(L"MenuMode", &v)) c.menuMode = v == 1 ? 1 : 0;
+    if (ReadDword(L"MenuColor", &v)) c.menuColor = v & 0xFFFFFF;
+    if (ReadDword(L"MenuOpacity", &v)) c.menuOpacity = v > 100 ? 100 : v;
 
     // Old versions only knew Clear and Default; unknown values map to Windows' grey.
     if (c.previewMode != kPreviewClear && c.previewMode != kPreviewColor)
@@ -183,6 +192,9 @@ static bool WriteConfig(const Config& c)
     ok = RegSetValueExW(key, L"PreviewColor", 0, REG_DWORD, (const BYTE*)&c.previewColor, sizeof(DWORD)) == ERROR_SUCCESS && ok;
     ok = RegSetValueExW(key, L"PreviewOpacity", 0, REG_DWORD, (const BYTE*)&c.previewOpacity, sizeof(DWORD)) == ERROR_SUCCESS && ok;
     ok = RegSetValueExW(key, L"BackgroundMode", 0, REG_DWORD, (const BYTE*)&bg, sizeof(DWORD)) == ERROR_SUCCESS && ok;
+    ok = RegSetValueExW(key, L"MenuMode", 0, REG_DWORD, (const BYTE*)&c.menuMode, sizeof(DWORD)) == ERROR_SUCCESS && ok;
+    ok = RegSetValueExW(key, L"MenuColor", 0, REG_DWORD, (const BYTE*)&c.menuColor, sizeof(DWORD)) == ERROR_SUCCESS && ok;
+    ok = RegSetValueExW(key, L"MenuOpacity", 0, REG_DWORD, (const BYTE*)&c.menuOpacity, sizeof(DWORD)) == ERROR_SUCCESS && ok;
     RegCloseKey(key);
     return ok;
 }
@@ -230,12 +242,22 @@ static bool HasArg(LPCWSTR cmd, const wchar_t* flag)
 }
 
 // Reads the word after a flag, honouring quotes. Returns false when the flag is not there.
+// The flag must be a whole word, so --menu does not match inside --menu-opacity.
 static bool ValueAfter(LPCWSTR cmd, const wchar_t* flag, wchar_t* out, size_t cch)
 {
     if (!cmd) return false;
-    const wchar_t* p = wcsstr(cmd, flag);
+    const size_t len = wcslen(flag);
+    const wchar_t* p = cmd;
+    for (; (p = wcsstr(p, flag)) != nullptr; p += len)
+    {
+        const wchar_t before = (p == cmd) ? L' ' : p[-1];
+        const wchar_t after = p[len];
+        if ((before == L' ' || before == L'\t' || before == L'"') &&
+            (after == 0 || after == L' ' || after == L'\t' || after == L'='))
+            break;
+    }
     if (!p) return false;
-    p += wcslen(flag);
+    p += len;
     while (*p == L' ' || *p == L'\t' || *p == L'=') p++;
 
     size_t n = 0;
@@ -697,7 +719,7 @@ static bool ApplyLook(const Config& cfg, bool waitForTaskbar)
     for (int i = 0; i < 40 && !ok; i++)
     {
         DWORD_PTR res = 0;
-        SendMessageTimeoutW(tray, WM_NULL, 0, 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, 2000, &res);
+        SendMessageTimeoutW(tray, WM_NULL, kTapPing, 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, 2000, &res);
         if (WaitForSingleObject(ready, 700) == WAIT_OBJECT_0) ok = true;
     }
 
@@ -897,7 +919,8 @@ static void OpenSetup()
 
     wchar_t exe[MAX_PATH];
     if (!GetModuleFileNameW(nullptr, exe, MAX_PATH)) return;
-    ShellExecuteW(nullptr, L"open", exe, L"--setup", nullptr, SW_SHOWNORMAL);
+    // --builtin: the setup app already failed here, so do not wait for it a second time.
+    ShellExecuteW(nullptr, L"open", exe, L"--setup --builtin", nullptr, SW_SHOWNORMAL);
 }
 
 static bool StartBackgroundProcess()
@@ -1042,7 +1065,6 @@ static LRESULT CALLBACK BackgroundProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
         if (g_taskbarCreated && msg == g_taskbarCreated)
         {
             Log("[bg] Explorer restarted - re-applying");
-            Sleep(1200);                  // let the new taskbar XAML come up
             TrayAdd(hwnd);
             if (!g_trayAdded) SetTimer(hwnd, kTrayTimer, 1000, nullptr);
 
@@ -1053,7 +1075,9 @@ static LRESULT CALLBACK BackgroundProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
                 DestroyWindow(hwnd);
                 return 0;
             }
-            if (!ApplyLook(g_bgCfg, true)) SetTimer(hwnd, kRetryTimer, 3000, nullptr);
+            // Applied from the retry timer, so the tray keeps answering while the new taskbar's
+            // XAML comes up; the timer stops itself once the TAP attaches.
+            SetTimer(hwnd, kRetryTimer, 1500, nullptr);
             TrayUpdate(hwnd, g_bgCfg);
             return 0;
         }
@@ -1302,13 +1326,28 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmdLine, int)
         else Log("ignoring --separator: use on or off");
     }
 
+    if (ValueAfter(cmdLine, L"--menu", token, _countof(token)))
+    {
+        if (_wcsicmp(token, L"default") == 0) { cfg.menuMode = 0; anyCli = dirty = true; }
+        else if (ParseHex(token, &cfg.menuColor)) { cfg.menuMode = 1; anyCli = dirty = true; }
+        else Log("ignoring --menu: use default or a 6-digit hex colour");
+    }
+
+    if (ValueAfter(cmdLine, L"--menu-opacity", token, _countof(token)))
+    {
+        wchar_t* end = nullptr;
+        const unsigned long v = wcstoul(token, &end, 10);
+        if (end && !*end && v <= 100) { cfg.menuOpacity = (DWORD)v; anyCli = dirty = true; }
+        else Log("ignoring --menu-opacity: use 0-100");
+    }
+
     // --- menu: the WinUI app if installed, else the built-in dialog ----------------------
     const bool firstRun = !cfg.exists && !startupRun && !confirm && !anyCli;
     g_startup = HasRunEntry() || !cfg.exists;      // reflect what is really registered
 
     if (setupWanted || firstRun)
     {
-        if (LaunchSetupApp())
+        if (!HasArg(cmdLine, L"--builtin") && LaunchSetupApp())
         {
             Log("menu: handed over to TaskbarLiteSetup.exe");
             return 0;

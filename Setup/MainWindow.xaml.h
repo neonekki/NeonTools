@@ -20,6 +20,12 @@ namespace winrt::TaskbarLiteSetup::implementation
                                     winrt::Microsoft::UI::Xaml::Controls::ColorChangedEventArgs const&);
         void OnPreviewOpacityChanged(winrt::Windows::Foundation::IInspectable const&,
                                      winrt::Microsoft::UI::Xaml::Controls::Primitives::RangeBaseValueChangedEventArgs const&);
+        void OnMenuModeChanged(winrt::Windows::Foundation::IInspectable const&,
+                               winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnMenuColourChanged(winrt::Windows::Foundation::IInspectable const&,
+                                 winrt::Microsoft::UI::Xaml::Controls::ColorChangedEventArgs const&);
+        void OnMenuOpacityChanged(winrt::Windows::Foundation::IInspectable const&,
+                                  winrt::Microsoft::UI::Xaml::Controls::Primitives::RangeBaseValueChangedEventArgs const&);
         void OnModeChanged(winrt::Windows::Foundation::IInspectable const&,
                            winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnStartupToggled(winrt::Windows::Foundation::IInspectable const&,
