@@ -36,7 +36,7 @@
 //   TaskbarLite.exe --opacity <0-100>      taskbar background opacity
 //   TaskbarLite.exe --separator <on|off>   keep (on) or remove (off) the top separator line
 //   TaskbarLite.exe --menu <style>         default | RRGGBB, for the taskbar and Start button menus
-//   TaskbarLite.exe --menu-opacity <0-100> opacity of the taskbar menu (the Win+X menu is solid)
+//   TaskbarLite.exe --menu-opacity <0-100> opacity of those menus
 //   TaskbarLite.exe --install              apply and confirm (used by "Enable startup.bat")
 //   TaskbarLite.exe --uninstall            stop the tray app and remove the login entry
 //   TaskbarLite.exe --startup              what the login entry runs in lite mode

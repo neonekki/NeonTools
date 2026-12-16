@@ -21,9 +21,8 @@ Formerly **ClearTaskbar**. The old name and settings are picked up automatically
 - **Hover preview window:** clear, Windows' own grey, or a custom colour with its own opacity.
   `000000` at 100% gives a solid black popup; lower opacity keeps it tinted and see-through.
 - **Right-click menus:** the taskbar's menu (Task Manager, Taskbar settings) and the Start
-  button's Win+X menu, in Windows' own look or a custom colour. The taskbar menu takes the
-  opacity too; the Win+X menu is a classic Win32 menu and is always painted solid. Menu text keeps
-  the Windows theme colour.
+  button's Win+X menu, in Windows' own look or a custom colour and opacity. Menu text keeps the
+  Windows theme colour.
 - **Two run modes:** lite applies once and exits (no tray icon, nothing resident); full keeps one
   small notification-area icon so the look survives Explorer restarts automatically.
 
@@ -137,12 +136,19 @@ Settings are re-read whenever a preview appears, so a change shows up on the nex
 
 ### 4. The right-click menus
 
-The taskbar's own menu is a XAML `MenuFlyoutPresenter`; the TAP sets its `Background` as each one
-is added, since the menu is rebuilt on every open. The Start button's menu (Win+X) is a classic
-Win32 popup menu. Once attached, the TAP sets an out-of-context `EVENT_SYSTEM_MENUPOPUPSTART`
-WinEvent hook on explorer; for a menu window on the taskbar's thread it fetches the `HMENU` with
-`MN_GETHMENU` and sets its background brush with `SetMenuInfo`. Menus on other threads (File
-Explorer windows) are left alone.
+Both the taskbar's menu and the Start button's menu (Win+X) are XAML `MenuFlyout`s inside
+explorer on current builds:
+
+```
+MenuFlyoutPresenter
+└─ Border                                   <- this is the layer TaskbarLite paints
+   └─ ScrollViewer#MenuFlyoutPresenterScrollViewer
+      └─ MenuFlyoutItem ...
+```
+
+Setting `MenuFlyoutPresenter.Background` has no visible effect, so the TAP paints the `Border`
+that is the parent of `MenuFlyoutPresenterScrollViewer`. Menus are rebuilt on every open and the
+settings are re-read each time, so a change shows up on the next right-click.
 
 ### Why the DLL is loaded from the inside
 
@@ -206,7 +212,7 @@ TaskbarLite.exe --preview 1E1E2E         hover preview in another colour
 TaskbarLite.exe --preview-opacity 80     opacity of that preview colour, 0-100
 TaskbarLite.exe --menu default           right-click menus left at Windows' look
 TaskbarLite.exe --menu 202020            right-click menus in a colour
-TaskbarLite.exe --menu-opacity 90        opacity of the taskbar menu, 0-100
+TaskbarLite.exe --menu-opacity 90        opacity of those menus, 0-100
 TaskbarLite.exe --install                apply and confirm (used by "Enable startup.bat")
 TaskbarLite.exe --uninstall              remove the login entry
 TaskbarLite.exe --startup                the lite-mode login entry: apply, never ask
@@ -251,7 +257,7 @@ The engine and its TAP are built with MSVC from a developer prompt, or just run 
 
 ```bat
 rc /nologo /fo TaskbarLite.res TaskbarLite.rc
-cl /nologo /O1 /MT /GS- /EHsc /LD TaskbarLiteTap.cpp /Fe:TaskbarLiteTap.dll /link /NODEFAULTLIB:MSVCRT user32.lib advapi32.lib gdi32.lib RuntimeObject.lib WindowsApp.lib
+cl /nologo /O1 /MT /GS- /EHsc /LD TaskbarLiteTap.cpp /Fe:TaskbarLiteTap.dll /link /NODEFAULTLIB:MSVCRT user32.lib advapi32.lib RuntimeObject.lib WindowsApp.lib
 cl /nologo /O1 /MT /GS- /EHsc TaskbarLite.cpp TaskbarLite.res /Fe:TaskbarLite.exe /link /SUBSYSTEM:WINDOWS user32.lib dwmapi.lib advapi32.lib comdlg32.lib uxtheme.lib gdi32.lib shell32.lib
 del *.obj *.lib *.exp *.res
 ```
@@ -259,7 +265,7 @@ del *.obj *.lib *.exp *.res
 To produce the release archive (both builds, the runtime files and the zip):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File pack.ps1 -Version 1.2.0
+powershell -ExecutionPolicy Bypass -File pack.ps1 -Version 1.2.1
 ```
 
 It writes `dist\TaskbarLite-<version>\` and `dist\TaskbarLite-<version>.zip`.

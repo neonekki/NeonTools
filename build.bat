@@ -20,7 +20,7 @@ if errorlevel 1 exit /b 1
 rc /nologo /fo TaskbarLite.res TaskbarLite.rc
 if errorlevel 1 exit /b 1
 
-cl /nologo /utf-8 /DUNICODE /D_UNICODE /O1 /MT /GS- /EHsc /LD TaskbarLiteTap.cpp /Fe:TaskbarLiteTap.dll /link /NODEFAULTLIB:MSVCRT user32.lib advapi32.lib gdi32.lib RuntimeObject.lib WindowsApp.lib
+cl /nologo /utf-8 /DUNICODE /D_UNICODE /O1 /MT /GS- /EHsc /LD TaskbarLiteTap.cpp /Fe:TaskbarLiteTap.dll /link /NODEFAULTLIB:MSVCRT user32.lib advapi32.lib RuntimeObject.lib WindowsApp.lib
 if errorlevel 1 exit /b 1
 
 cl /nologo /utf-8 /DUNICODE /D_UNICODE /O1 /MT /GS- /EHsc TaskbarLite.cpp TaskbarLite.res /Fe:TaskbarLite.exe /link /SUBSYSTEM:WINDOWS user32.lib dwmapi.lib advapi32.lib comdlg32.lib uxtheme.lib gdi32.lib shell32.lib

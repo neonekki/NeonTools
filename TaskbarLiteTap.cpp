@@ -424,18 +424,25 @@ class Tap final : public IObjectWithSite, public IVisualTreeServiceCallback2
         ++m_preview;
     }
 
-    void PaintMenu(InstanceHandle h, const Settings& s)
+    // MenuFlyoutPresenter.Background has no visible effect in the shell's menus, so the colour
+    // goes on the Border around the presenter's ScrollViewer, which draws the menu's surface.
+    void PaintMenu(InstanceHandle scroller, const Settings& s)
     {
         ComPtr<IInspectable> obj;
-        if (FAILED(m_diag->GetIInspectableFromHandle(h, obj.GetAddressOf()))) return;
-        ComPtr<ABI::Windows::UI::Xaml::Controls::IControl> ctl;
-        if (FAILED(obj.As(&ctl))) return;
+        ComPtr<ABI::Windows::UI::Xaml::Controls::IBorder> border;
+        const InstanceHandle parent = ParentOf(scroller);
+        if (!parent || FAILED(m_diag->GetIInspectableFromHandle(parent, obj.GetAddressOf())) ||
+            FAILED(obj.As(&border)))
+        {
+            TapLog("[tap] menu border not found");
+            return;
+        }
 
         ComPtr<ABI::Windows::UI::Xaml::Media::ISolidColorBrush> solid =
             MakeSolidBrush(s.menuRgb, (BYTE)((s.menuOpacity * 255) / 100));
         ComPtr<ABI::Windows::UI::Xaml::Media::IBrush> brush;
         if (solid) solid.As(&brush);
-        if (!brush || FAILED(ctl->put_Background(brush.Get()))) TapLog("[tap] menu colour failed");
+        if (!brush || FAILED(border->put_Background(brush.Get()))) TapLog("[tap] menu colour failed");
     }
 
 public:
@@ -539,13 +546,15 @@ public:
         const bool isStroke = isRectangle && wcscmp(el.Name, L"BackgroundStroke") == 0;
         const bool isPreviewBorder = wcsstr(el.Type, L"Border") != nullptr &&
                                      wcscmp(el.Name, L"HoverFlyoutBackground") == 0;
-        const bool isMenu = wcsstr(el.Type, L"MenuFlyoutPresenter") != nullptr;
+        // The menu's ScrollViewer: its parent is the Border that draws the menu background.
+        const bool isMenu = wcsstr(el.Type, L"ScrollViewer") != nullptr &&
+                            wcscmp(el.Name, L"MenuFlyoutPresenterScrollViewer") == 0;
         if (!isControl && !isFill && !isStroke && !isPreviewBorder && !isMenu) return S_OK;
 
         const Settings s = ReadSettings();
 
-        // The taskbar's right-click menu (Task Manager, Taskbar settings). Menus are rebuilt on
-        // every open, so the colour is set as each one appears and nothing is remembered.
+        // The taskbar's right-click menu and the Start button's (Win+X); both are XAML
+        // MenuFlyouts in explorer. Menus are rebuilt on every open, so nothing is remembered.
         if (isMenu)
         {
             if (s.menuColor) PaintMenu(el.Handle, s);
@@ -632,48 +641,6 @@ static volatile LONG g_attached = 0;
 // TaskbarLite.exe sends WM_NULL with this wParam; must match kTapPing in TaskbarLite.cpp.
 static const WPARAM kTapPing = 0x54424C54;
 
-// The Start button's right-click menu (Win+X) is a classic Win32 popup menu, not XAML. A
-// WinEvent hook on explorer sees it open; its background brush is swapped before it paints.
-static HBRUSH g_menuBrush = nullptr;
-static DWORD g_menuBrushRgb = 0xFFFFFFFF;
-static int g_menuSkipLogs = 0;
-
-static void CALLBACK OnMenuPopup(HWINEVENTHOOK, DWORD, HWND hwnd, LONG, LONG, DWORD, DWORD)
-{
-    // Only menus on the taskbar's thread: File Explorer windows in this process run elsewhere.
-    HWND tray = FindWindowW(L"Shell_TrayWnd", nullptr);
-    if (!hwnd || !tray) return;
-    const DWORD menuTid = GetWindowThreadProcessId(hwnd, nullptr);
-    const DWORD trayTid = GetWindowThreadProcessId(tray, nullptr);
-    if (menuTid != trayTid)
-    {
-        if (g_menuSkipLogs++ < 5) TapLog("[tap] menu on thread %lu skipped (taskbar %lu)", menuTid, trayTid);
-        return;
-    }
-
-    HMENU menu = (HMENU)SendMessageW(hwnd, MN_GETHMENU, 0, 0);
-    if (!menu) return;
-
-    const Settings s = ReadSettings();
-    MENUINFO mi = { sizeof(mi) };
-    mi.fMask = MIM_BACKGROUND | MIM_APPLYTOSUBMENUS;
-    if (s.menuColor)
-    {
-        // A GDI brush has no alpha, so the Win32 menu is always painted at full opacity.
-        if (!g_menuBrush || g_menuBrushRgb != s.menuRgb)
-        {
-            if (g_menuBrush) DeleteObject(g_menuBrush);
-            g_menuBrush = CreateSolidBrush(RGB((s.menuRgb >> 16) & 0xFF, (s.menuRgb >> 8) & 0xFF,
-                                               s.menuRgb & 0xFF));
-            g_menuBrushRgb = s.menuRgb;
-        }
-        mi.hbrBack = g_menuBrush;
-    }
-    // menuColor off leaves hbrBack null, which hands the background back to the theme.
-    if (!SetMenuInfo(menu, &mi)) TapLog("[tap] SetMenuInfo failed (%lu)", GetLastError());
-    InvalidateRect(hwnd, nullptr, TRUE);
-}
-
 static void TryStart()
 {
     if (InterlockedCompareExchange(&g_attached, 0, 0) != 0)
@@ -720,10 +687,6 @@ static void TryStart()
     if (SUCCEEDED(hr))
     {
         InterlockedExchange(&g_attached, 1);
-        // Out of context: callbacks arrive on this (the taskbar's) thread through its message loop.
-        if (!SetWinEventHook(EVENT_SYSTEM_MENUPOPUPSTART, EVENT_SYSTEM_MENUPOPUPSTART, nullptr,
-                             OnMenuPopup, GetCurrentProcessId(), 0, WINEVENT_OUTOFCONTEXT))
-            TapLog("[tap] menu hook failed (%lu)", GetLastError());
         SignalReady();
     }
 }

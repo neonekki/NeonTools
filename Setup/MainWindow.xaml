@@ -488,11 +488,6 @@
                                     HorizontalAlignment="Right"
                                     VerticalAlignment="Center" />
                             </Grid>
-                            <TextBlock
-                                Text="Opacity applies to the taskbar menu; the Win+X menu is always solid."
-                                FontSize="12"
-                                TextWrapping="Wrap"
-                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                         </StackPanel>
                     </StackPanel>
                 </Border>
