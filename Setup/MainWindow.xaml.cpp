@@ -222,7 +222,9 @@ namespace winrt::TaskbarLiteSetup::implementation
 
         try
         {
-            this->AppWindow().Resize({ 660, 880 });
+            // Resize takes physical pixels; scale the layout's size by the display's DPI.
+            const double scale = GetDpiForSystem() / 96.0;
+            this->AppWindow().Resize({ static_cast<int32_t>(1080 * scale), static_cast<int32_t>(780 * scale) });
         }
         catch (...)
         {
@@ -272,6 +274,7 @@ namespace winrt::TaskbarLiteSetup::implementation
         UpdateSwatches();
         UpdateLabels();
         UpdatePreview();
+        UpdateFooter();
         m_loading = false;
 
         Log("window shown: #%06X at %lu%%, separator %s, preview %lu #%06X %lu%%, mode %s",
@@ -354,6 +357,18 @@ namespace winrt::TaskbarLiteSetup::implementation
         else
             PreviewPopup().Background(Brush{ nullptr });
         PreviewModeText().Text(label);
+
+        // Right-click menu: Windows' dark acrylic reads as this grey.
+        if (MenuColourOption().IsChecked().GetBoolean())
+        {
+            const BYTE menuAlpha = static_cast<BYTE>(MenuOpacity().Value() * 255.0 / 100.0 + 0.5);
+            PreviewMenu().Background(menuAlpha ? BrushOf(RgbOf(MenuColourPicker().Color()), menuAlpha)
+                                               : Brush{ nullptr });
+        }
+        else
+        {
+            PreviewMenu().Background(BrushOf(0x2C2C2C, 235));
+        }
     }
 
     void MainWindow::UpdateFooter()
@@ -419,18 +434,21 @@ namespace winrt::TaskbarLiteSetup::implementation
         if (!MenuColourBox()) return;
         MenuColourBox().Visibility(MenuColourOption().IsChecked().GetBoolean() ? Visibility::Visible
                                                                                : Visibility::Collapsed);
+        if (!m_loading) UpdatePreview();
     }
 
     void MainWindow::OnMenuColourChanged(IInspectable const&, ColorChangedEventArgs const&)
     {
         if (m_loading) return;
         UpdateSwatches();
+        UpdatePreview();
     }
 
     void MainWindow::OnMenuOpacityChanged(IInspectable const&, Primitives::RangeBaseValueChangedEventArgs const&)
     {
         if (m_loading) return;
         UpdateLabels();
+        UpdatePreview();
     }
 
     void MainWindow::OnStartupToggled(IInspectable const&, RoutedEventArgs const&)

@@ -25,7 +25,8 @@
 // Startup: the login entry is HKCU\...\CurrentVersion\Run -> "TaskbarLite.exe" --background in
 // full mode, or "TaskbarLite.exe" --startup in lite mode.
 //
-//   TaskbarLite.exe                        apply now; open the menu the first time
+//   TaskbarLite.exe                        open the setup window (what a double-click does)
+//   TaskbarLite.exe --apply                apply the saved look without opening setup
 //   TaskbarLite.exe --setup                show the menu
 //   TaskbarLite.exe --mode lite|full       choose the run mode
 //   TaskbarLite.exe --background           run the resident notification-area app
@@ -45,8 +46,10 @@
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <aclapi.h>
 #include <commdlg.h>
 #include <dwmapi.h>
+#include <sddl.h>
 #include <shellapi.h>
 #include <uxtheme.h>
 #include <stdarg.h>
@@ -645,6 +648,39 @@ static void ApplyWindowLevel(HWND* bars, int count, bool removeSeparator)
 // Loads the TAP once per process; the hook is installed again after every Explorer restart.
 static HMODULE g_tapMod = nullptr;
 
+// The taskbar's app menus (jump lists) live in ShellExperienceHost, an AppContainer process. It
+// can only load the TAP and read the settings when "ALL APPLICATION PACKAGES" may read them.
+static void GrantAppContainers(const wchar_t* object, SE_OBJECT_TYPE type, DWORD rights)
+{
+    PSID sid = nullptr;
+    if (!ConvertStringSidToSidW(L"S-1-15-2-1", &sid)) return;
+
+    PACL oldDacl = nullptr, newDacl = nullptr;
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    DWORD rc = GetNamedSecurityInfoW(object, type, DACL_SECURITY_INFORMATION, nullptr, nullptr,
+                                     &oldDacl, nullptr, &sd);
+    if (rc == ERROR_SUCCESS)
+    {
+        EXPLICIT_ACCESSW ea = {};
+        ea.grfAccessPermissions = rights;
+        ea.grfAccessMode = GRANT_ACCESS;
+        ea.grfInheritance = NO_INHERITANCE;
+        ea.Trustee.TrusteeForm = TRUSTEE_IS_SID;
+        ea.Trustee.TrusteeType = TRUSTEE_IS_WELL_KNOWN_GROUP;
+        ea.Trustee.ptstrName = (LPWSTR)sid;
+        rc = SetEntriesInAclW(1, &ea, oldDacl, &newDacl);
+        if (rc == ERROR_SUCCESS)
+        {
+            rc = SetNamedSecurityInfoW((LPWSTR)object, type, DACL_SECURITY_INFORMATION, nullptr,
+                                       nullptr, newDacl, nullptr);
+            LocalFree(newDacl);
+        }
+        LocalFree(sd);
+    }
+    if (rc != ERROR_SUCCESS) Log("could not open %ls to app containers (%lu)", object, rc);
+    LocalFree(sid);
+}
+
 static bool LoadTap()
 {
     if (g_tapMod) return true;
@@ -656,6 +692,9 @@ static bool LoadTap()
     if (!slash) return false;
     slash[1] = 0;
     if (wcscat_s(dll, MAX_PATH, L"TaskbarLiteTap.dll") != 0) return false;
+
+    GrantAppContainers(dll, SE_FILE_OBJECT, GENERIC_READ | GENERIC_EXECUTE);
+    GrantAppContainers(L"CURRENT_USER\\Software\\TaskbarLite", SE_REGISTRY_KEY, KEY_READ);
 
     g_tapMod = LoadLibraryExW(dll, nullptr,
                               LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
@@ -1342,7 +1381,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmdLine, int)
     }
 
     // --- menu: the WinUI app if installed, else the built-in dialog ----------------------
-    const bool firstRun = !cfg.exists && !startupRun && !confirm && !anyCli;
+    // A plain double-click is someone looking for the settings, so it opens setup every time;
+    // scripts and the login entry pass a flag and only apply.
+    const bool firstRun = !startupRun && !confirm && !anyCli && !HasArg(cmdLine, L"--apply");
     g_startup = HasRunEntry() || !cfg.exists;      // reflect what is really registered
 
     if (setupWanted || firstRun)

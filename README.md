@@ -20,8 +20,8 @@ Formerly **ClearTaskbar**. The old name and settings are picked up automatically
   you prefer.
 - **Hover preview window:** clear, Windows' own grey, or a custom colour with its own opacity.
   `000000` at 100% gives a solid black popup; lower opacity keeps it tinted and see-through.
-- **Right-click menus:** the taskbar's menu (Task Manager, Taskbar settings) and the Start
-  button's Win+X menu, in Windows' own look or a custom colour and opacity. Menu text keeps the
+- **Right-click menus:** the taskbar's menu (Task Manager, Taskbar settings), the Start
+  button's Win+X menu and each app's menu (Close window, End task), in Windows' own look or a custom colour and opacity. Menu text keeps the
   Windows theme colour.
 - **Two run modes:** lite applies once and exits (no tray icon, nothing resident); full keeps one
   small notification-area icon so the look survives Explorer restarts automatically.
@@ -40,16 +40,16 @@ appears, with a live preview of the taskbar and a hover popup at the top:
 - **Run mode** - lite (apply once, exit) or full (stay in the notification area and restore the
   look after Explorer restarts).
 
-Press **Apply** and the look is applied immediately. The menu only opens on its own while nothing
-has been configured yet; after that a plain run of the exe just applies with the stored mode. `--setup` (or
-running `TaskbarLiteSetup.exe`) reopens it at any time.
+Press **Apply** and the look is applied immediately. Double-clicking either `TaskbarLite.exe` or
+`TaskbarLiteSetup.exe` opens this window every time; `TaskbarLite.exe --apply` applies the saved
+look without it, for scripts.
 
 ## Run modes
 
 | | Lite mode (default) | Full mode |
 | --- | --- | --- |
 | What runs | `TaskbarLite.exe` for a moment at login | a small notification-area app that stays |
-| Explorer restart | the look is lost - run it again or sign out and back in | the look is re-applied automatically |
+| Explorer restart | the look is lost - press Apply again or sign out and back in | the look is re-applied automatically |
 | Extra process | none | one hidden window, driven by Windows messages |
 | Tray icon | none | yes - left click opens setup, right click has apply / mode / exit |
 
@@ -81,7 +81,7 @@ The taskbar's visual tree on current builds is:
 
 ```
 Taskbar.TaskbarFrame
-└─ Grid#RootGrid
+└─ Grid#RootGrid                  (missing on newer 26300 updates)
    └─ Taskbar.TaskbarBackground#BackgroundControl
       └─ Grid
          ├─ Rectangle#BackgroundFill     <- the background
@@ -150,6 +150,10 @@ Setting `MenuFlyoutPresenter.Background` has no visible effect, so the TAP paint
 that is the parent of `MenuFlyoutPresenterScrollViewer`. Menus are rebuilt on every open and the
 settings are re-read each time, so a change shows up on the next right-click.
 
+An app's menu (jump list) lives in `ShellExperienceHost.exe`, an AppContainer process. The DLL
+and the settings key get read access for "ALL APPLICATION PACKAGES" so it can load there. The TAP
+colours `Border#JumpListRestyledAcrylic`, `Border#JumpListAcrylic` and `Border#SystemItemsAcrylic`.
+
 ### Why the DLL is loaded from the inside
 
 `InitializeXamlDiagnosticsEx` (exported by `Windows.UI.Xaml.dll`) fails with `0x80070490`
@@ -194,7 +198,8 @@ broadcast, re-applies the look when it arrives, and sleeps the rest of the time.
 ## Command line
 
 ```
-TaskbarLite.exe                          apply now; open the menu the first time
+TaskbarLite.exe                          open the setup window (same as TaskbarLiteSetup.exe)
+TaskbarLite.exe --apply                  apply the saved look without opening setup
 TaskbarLite.exe --setup                  show the setup menu
 TaskbarLite.exe --mode lite              apply once and exit (default)
 TaskbarLite.exe --mode full              stay in the notification area
@@ -265,7 +270,7 @@ del *.obj *.lib *.exp *.res
 To produce the release archive (both builds, the runtime files and the zip):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File pack.ps1 -Version 1.2.1
+powershell -ExecutionPolicy Bypass -File pack.ps1 -Version 1.3.0
 ```
 
 It writes `dist\TaskbarLite-<version>\` and `dist\TaskbarLite-<version>.zip`.
@@ -275,7 +280,8 @@ Prebuilt binaries are provided on the releases page, which is the recommended wa
 ## Requirements and caveats
 
 - Windows 11 **x64**, 22H2 or newer. Developed and tested on build 26300 (26H2).
-- **Explorer restarts reset the look in lite mode.** Run the exe again, or log out and back in.
+- **Explorer restarts reset the look in lite mode.** Open setup and press Apply, run
+  `TaskbarLite.exe --apply`, or log out and back in.
   Full mode restores it automatically.
 - **Other taskbar tools fight over the same layers.** Several XAML diagnostics consumers can be
   attached at once, but whichever one writes `BackgroundFill` / `HoverFlyoutBackground` last

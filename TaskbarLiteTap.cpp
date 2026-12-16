@@ -176,6 +176,7 @@ static HandleList g_taskbarFills;
 static HandleList g_taskbarStrokes;
 static HandleList g_previewFills;
 static HandleList g_previewBorders;
+static HandleList g_jumpBorders;      // ShellExperienceHost keeps its app menus alive between opens
 
 static void Remember(IXamlDiagnostics* diag, HandleList& list, InstanceHandle h)
 {
@@ -205,6 +206,7 @@ static const CLSID CLSID_TaskbarLiteTap =
 static const wchar_t* kReadyEventName = L"Local\\TaskbarLiteTapReady";
 
 static HINSTANCE g_hinst = nullptr;
+static bool g_isExplorer = true;    // false inside ShellExperienceHost (taskbar app menus)
 
 static void TapLog(const char* fmt, ...)
 {
@@ -279,11 +281,30 @@ class Tap final : public IObjectWithSite, public IVisualTreeServiceCallback2
     // container is HoverFlyoutBackgroundControl - or, on some builds, something else again. So
     // the exact "BackgroundControl" ancestor is the only reliable test: whatever is not under it
     // belongs to a preview and must be coloured, never hidden.
+    bool ClassHas(InstanceHandle h, const wchar_t* part)
+    {
+        ComPtr<IInspectable> obj;
+        if (FAILED(m_diag->GetIInspectableFromHandle(h, obj.GetAddressOf()))) return false;
+        HSTRING s = nullptr;
+        if (FAILED(obj->GetRuntimeClassName(&s)) || !s) return false;
+        const wchar_t* raw = WindowsGetStringRawBuffer(s, nullptr);
+        const bool hit = raw && wcsstr(raw, part) != nullptr;
+        WindowsDeleteString(s);
+        return hit;
+    }
+
+    // The ancestor must be the Taskbar.TaskbarBackground named BackgroundControl, the same test
+    // that finds the control itself. A preview popup that reuses the name has another type. The
+    // old extra "RootGrid ancestor" test failed on 26300 updates that dropped that Grid.
     bool UnderTaskbarBackground(InstanceHandle h)
     {
-        // Both, so a preview popup that reuses the plain "BackgroundControl" name (without the
-        // taskbar's RootGrid above it) still lands on the preview side.
-        return AncestorIs(h, L"BackgroundControl", true) && AncestorIs(h, L"RootGrid", true);
+        InstanceHandle p = ParentOf(h);
+        for (int depth = 0; depth < 16 && p; depth++)
+        {
+            if (NameIs(p, L"BackgroundControl", true) && ClassHas(p, L"TaskbarBackground")) return true;
+            p = ParentOf(p);
+        }
+        return false;
     }
 
     bool SetOpacity(InstanceHandle h, double v)
@@ -366,6 +387,38 @@ class Tap final : public IObjectWithSite, public IVisualTreeServiceCallback2
             p = ParentOf(p);
         }
         return 0;
+    }
+
+    // These borders carry the shell's acrylic brush. It is kept the first time a border is
+    // painted, so switching back to Windows default puts the acrylic back.
+    InstanceHandle m_jumpOrigHandle[kSlots] = {};
+    ComPtr<ABI::Windows::UI::Xaml::Media::IBrush> m_jumpOrigBrush[kSlots];
+
+    void StyleJumpBorder(InstanceHandle h, const Settings& s)
+    {
+        ComPtr<IInspectable> obj;
+        ComPtr<ABI::Windows::UI::Xaml::Controls::IBorder> b;
+        if (FAILED(m_diag->GetIInspectableFromHandle(h, obj.GetAddressOf())) || FAILED(obj.As(&b))) return;
+
+        int slot = -1;
+        for (int i = 0; i < kSlots && slot < 0; i++)
+            if (m_jumpOrigHandle[i] == h) slot = i;
+
+        if (!s.menuColor)
+        {
+            if (slot >= 0) b->put_Background(m_jumpOrigBrush[slot].Get());
+            return;
+        }
+        if (slot < 0)
+        {
+            for (int i = 0; i < kSlots && slot < 0; i++)
+                if (!m_jumpOrigHandle[i]) slot = i;
+            if (slot < 0) slot = (int)(h % kSlots);       // full: reuse a slot of a closed menu
+            m_jumpOrigHandle[slot] = h;
+            m_jumpOrigBrush[slot].Reset();
+            b->get_Background(m_jumpOrigBrush[slot].GetAddressOf());
+        }
+        PaintPreviewBorder(h, s.menuRgb, (BYTE)((s.menuOpacity * 255) / 100));
     }
 
     void PaintPreviewBorder(InstanceHandle border, DWORD rgb, BYTE alpha)
@@ -520,6 +573,8 @@ public:
         for (int i = 0; i < g_taskbarStrokes.n; i++) StyleTaskbarStroke(g_taskbarStrokes.h[i], s);
         for (int i = 0; i < g_previewFills.n; i++) StylePreviewFill(g_previewFills.h[i], s);
         for (int i = 0; i < g_previewBorders.n; i++) StylePreviewBorder(g_previewBorders.h[i], s);
+        for (int i = 0; i < g_jumpBorders.n; i++) StyleJumpBorder(g_jumpBorders.h[i], s);
+        if (!g_isExplorer) return;            // ShellExperienceHost refreshes on every menu open
 
         TapLog("[tap] settings re-applied: taskbar %s, separator %s, preview %s",
                s.taskbarOpacity == 0 ? "clear" : "coloured",
@@ -549,12 +604,28 @@ public:
         // The menu's ScrollViewer: its parent is the Border that draws the menu background.
         const bool isMenu = wcsstr(el.Type, L"ScrollViewer") != nullptr &&
                             wcscmp(el.Name, L"MenuFlyoutPresenterScrollViewer") == 0;
-        if (!isControl && !isFill && !isStroke && !isPreviewBorder && !isMenu) return S_OK;
+        // A taskbar app's right-click menu (ShellExperienceHost): JumpListRestyledAcrylic covers it
+        // on current builds, JumpListAcrylic and SystemItemsAcrylic (Close window, End task) are
+        // its two halves on others.
+        const bool isJumpList = wcsstr(el.Type, L"Border") != nullptr &&
+                                (wcscmp(el.Name, L"JumpListRestyledAcrylic") == 0 ||
+                                 wcscmp(el.Name, L"JumpListAcrylic") == 0 ||
+                                 wcscmp(el.Name, L"SystemItemsAcrylic") == 0);
+        if (!isControl && !isFill && !isStroke && !isPreviewBorder && !isMenu && !isJumpList) return S_OK;
+        // Outside explorer only menus are styled: other shell surfaces reuse the taskbar's names.
+        if (!g_isExplorer && !isMenu && !isJumpList) return S_OK;
 
         const Settings s = ReadSettings();
 
         // The taskbar's right-click menu and the Start button's (Win+X); both are XAML
         // MenuFlyouts in explorer. Menus are rebuilt on every open, so nothing is remembered.
+        if (isJumpList)
+        {
+            Remember(m_diag.Get(), g_jumpBorders, el.Handle);
+            StyleJumpBorder(el.Handle, s);
+            return S_OK;
+        }
+
         if (isMenu)
         {
             if (s.menuColor) PaintMenu(el.Handle, s);
@@ -571,7 +642,7 @@ public:
         }
         const bool taskbar = isControl || UnderTaskbarBackground(el.Handle);
         if (!taskbar && AncestorIs(el.Handle, L"BackgroundControl", true))
-            TapLog("[tap] fill under BackgroundControl without a RootGrid ancestor: preview");
+            TapLog("[tap] fill under a BackgroundControl that is not the taskbar's: preview");
 
         // The background control: opaque holder of the fill and the stroke.
         if (isControl)
@@ -641,6 +712,45 @@ static volatile LONG g_attached = 0;
 // TaskbarLite.exe sends WM_NULL with this wParam; must match kTapPing in TaskbarLite.cpp.
 static const WPARAM kTapPing = 0x54424C54;
 
+extern "C" __declspec(dllexport) LRESULT CALLBACK TapHookProc(int nCode, WPARAM wParam, LPARAM lParam);
+
+// A taskbar app's right-click menu (jump list) is drawn by ShellExperienceHost, which has no window
+// to hook until one opens. It becomes the foreground window when it does, so explorer's copy of
+// the TAP watches the foreground and hooks that thread each time.
+static DWORD g_shellTid = 0;
+
+static bool IsShellExperienceHost(DWORD pid)
+{
+    HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!p) return false;
+    wchar_t path[MAX_PATH];
+    DWORD n = MAX_PATH;
+    const bool ok = QueryFullProcessImageNameW(p, 0, path, &n) != FALSE;
+    CloseHandle(p);
+    if (!ok) return false;
+    const wchar_t* name = wcsrchr(path, L'\\');
+    return name && _wcsicmp(name + 1, L"ShellExperienceHost.exe") == 0;
+}
+
+static void CALLBACK OnForeground(HWINEVENTHOOK, DWORD, HWND hwnd, LONG idObject, LONG, DWORD, DWORD)
+{
+    if (!hwnd || idObject != OBJID_WINDOW) return;
+    DWORD pid = 0;
+    const DWORD tid = GetWindowThreadProcessId(hwnd, &pid);
+    if (!tid || !IsShellExperienceHost(pid)) return;
+
+    HHOOK hook = SetWindowsHookExW(WH_CALLWNDPROC, TapHookProc, g_hinst, tid);
+    if (!hook) { TapLog("[tap] could not hook ShellExperienceHost (%lu)", GetLastError()); return; }
+    DWORD_PTR res = 0;
+    // SMTO_NORMAL keeps the taskbar thread answering sent messages while it waits.
+    SendMessageTimeoutW(hwnd, WM_NULL, kTapPing, 0, SMTO_NORMAL | SMTO_ABORTIFHUNG, 1500, &res);
+    UnhookWindowsHookEx(hook);
+    // Every open is pinged: the first attaches, later ones repaint the cached menu from the
+    // current settings, since ShellExperienceHost reuses it.
+    if (tid != g_shellTid) TapLog("[tap] ShellExperienceHost thread %lu pinged", tid);
+    g_shellTid = tid;
+}
+
 static void TryStart()
 {
     if (InterlockedCompareExchange(&g_attached, 0, 0) != 0)
@@ -687,6 +797,10 @@ static void TryStart()
     if (SUCCEEDED(hr))
     {
         InterlockedExchange(&g_attached, 1);
+        if (g_isExplorer &&
+            !SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr, OnForeground,
+                             0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS))
+            TapLog("[tap] foreground hook failed (%lu)", GetLastError());
         SignalReady();
     }
 }
@@ -719,6 +833,12 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID)
     if (reason == DLL_PROCESS_ATTACH)
     {
         g_hinst = h;
+        wchar_t exe[MAX_PATH];
+        if (GetModuleFileNameW(nullptr, exe, MAX_PATH))
+        {
+            const wchar_t* name = wcsrchr(exe, L'\\');
+            g_isExplorer = name && _wcsicmp(name + 1, L"explorer.exe") == 0;
+        }
         DisableThreadLibraryCalls(h);
     }
     return TRUE;
