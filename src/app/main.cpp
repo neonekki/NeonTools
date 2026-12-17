@@ -24,6 +24,7 @@
 #include "core/capture.h"
 #include "core/export.h"
 #include "core/filename.h"
+#include "core/winlist.h"
 
 static unsigned Ms(long long from, long long to, long long freq)
 {
@@ -52,6 +53,37 @@ static void NotifyUser(unsigned level, const wchar_t* fmt, ...)
     MessageBoxW(nullptr, n.text, L"PicoShot",
                 MB_OK | MB_TOPMOST | MB_SETFOREGROUND |
                     (level == PICOSHOT_NOTIFY_ERROR ? MB_ICONERROR : MB_ICONWARNING));
+}
+
+static const wchar_t* ModeName(int mode)
+{
+    return mode == MODE_WINDOW ? L"window" : mode == MODE_FULLSCREEN ? L"fullscreen" : L"region";
+}
+
+// state.ini [capture] last_mode: what remember_last_mode restores. Kept out of
+// settings.ini so PicoShot never rewrites the user's settings on its own.
+static int LoadLastMode(int fallback)
+{
+    IniDoc doc;
+    IniInit(&doc);
+    int mode = fallback;
+    wchar_t v[32];
+    if (IniLoadFile(&doc, PathStateFile()) == INI_OK && IniGet(&doc, L"capture", L"last_mode", v, 32)) {
+        for (int m = MODE_REGION; m <= MODE_FULLSCREEN; m++)
+            if (!lstrcmpiW(v, ModeName(m))) mode = m;
+    }
+    IniFree(&doc);
+    return mode;
+}
+
+static void SaveLastMode(int mode)
+{
+    IniDoc doc;
+    IniInit(&doc);
+    IniLoadFile(&doc, PathStateFile());   // missing is fine: the file is created
+    if (!IniSet(&doc, L"capture", L"last_mode", ModeName(mode)) || !IniSaveFile(&doc, PathStateFile()))
+        LogError(L"could not write %s", PathStateFile());   // losing the last mode is harmless
+    IniFree(&doc);
 }
 
 static const wchar_t* ExtFor(int format)
@@ -171,14 +203,27 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
     }
     if (argv) LocalFree(argv);
 
-    RECT sel;
-    OverlayTiming tm;
-    OverlayAction action = OverlayRun(frames, count, &s, &sel, &tm);
-    LogDebug(L"timing: spawn %u ms, grab %u ms, overlay visible %u ms after the hotkey (%u ms after main), "
-             L"foreground step %d",
+    // The window list is built before the overlay exists, so the overlay is never in it.
+    static WindowItem windows[kMaxWindows];
+    RECT bounds = {};
+    for (int i = 0; i < count; i++) UnionRect(&bounds, &bounds, &frames[i].rc);
+    LARGE_INTEGER tWin;
+    int windowCount = WindowsEnumerate(windows, kMaxWindows, bounds);
+    QueryPerformanceCounter(&tWin);
+
+    int startMode = s.rememberLastMode ? LoadLastMode(s.defaultMode) : s.defaultMode;
+    OverlayInput oin = { frames, count, windows, windowCount, &s, startMode };
+    OverlayResult res;
+    OverlayAction action = OverlayRun(&oin, &res);
+    RECT sel = res.selection;
+    LogDebug(L"timing: spawn %u ms, grab %u ms, window list %u ms (%d windows), overlay visible %u ms after the "
+             L"hotkey (%u ms after main), foreground step %d",
              Ms(t0, tMain.QuadPart, freq.QuadPart), Ms(tMain.QuadPart, tGrab.QuadPart, freq.QuadPart),
-             Ms(t0, tm.shown.QuadPart, freq.QuadPart), Ms(tMain.QuadPart, tm.shown.QuadPart, freq.QuadPart),
-             tm.foregroundStep);
+             Ms(tGrab.QuadPart, tWin.QuadPart, freq.QuadPart), windowCount,
+             Ms(t0, res.shown.QuadPart, freq.QuadPart), Ms(tMain.QuadPart, res.shown.QuadPart, freq.QuadPart),
+             res.foregroundStep);
+    LogDebug(L"modes: start %s, end %s", ModeName(startMode), ModeName(res.mode));
+    if (s.rememberLastMode && action != OVERLAY_FAILED && res.mode != startMode) SaveLastMode(res.mode);
     for (int i = 0; i < count; i++)
         LogDebug(L"monitor %d: %d,%d %dx%d, %u dpi%s", i + 1, frames[i].rc.left, frames[i].rc.top, frames[i].img.w,
                  frames[i].img.h, frames[i].dpi, frames[i].primary ? L", primary" : L"");
@@ -187,7 +232,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
 
     OverlayReleaseGraphics();
     if (action == OVERLAY_CONFIRM || action == OVERLAY_COPY) {
-        NameTokens tokens = { now, L"region", FramesBestMonitor(frames, count, sel) };
+        NameTokens tokens = { now, ModeName(res.mode), FramesBestMonitor(frames, count, sel) };
         Image img;
         bool cropped = FramesCrop(frames, count, sel, &img);
         FramesFree(frames, count);   // the crop is all that is needed from here on

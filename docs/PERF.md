@@ -38,6 +38,7 @@ Memory columns are in KB (1,024 bytes), as `GetProcessMemoryInfo` reports them.
 | 2026-12-18 | Phase 2 first try, Direct2D hardware render targets | 3 (see above) | 5 to 9 ms | 44 to 52 ms | 233 to 251 ms (15 runs) | 159,512 to 164,632 KB | 120,140 to 124,776 KB | 165,376 B |
 | 2026-12-18 | Phase 2 first try, Direct2D software render targets | 3 | (started directly) | 46 ms | 96 ms after `wWinMain` (1 run) | 144,388 KB | 193,264 KB | 165,376 B |
 | 2026-12-18 | Phase 2 `PicoShot.exe` 0.1.0, GDI overlay | 3 | 5 to 6 ms | 43 to 50 ms | 91 to 100 ms (21 runs) | 33,588 to 33,720 KB | 76,608 to 77,052 KB | 163,840 B |
+| 2026-12-18 | Phase 3 `PicoShot.exe` 0.1.0, mode bar, window list | 3 | 5 to 8 ms | 44 to 52 ms | 95 to 103 ms (35 runs) | see below | see below | 177,152 B |
 
 Phase 2 notes:
 
@@ -46,3 +47,19 @@ Phase 2 notes:
 - The peak working set is above the commit because it also counts shared pages: system DLL code and fonts. Those are not this process's private memory.
 - Grab time grew from 24 ms (2 monitors, Phase 0) to about 48 ms with the third, 2560x1440 monitor. It is about half of the hotkey-to-visible time.
 - Foreground: a plain `SetForegroundWindow` failed in all 21 hotkey runs. The injected zero-distance mouse move (step 2) worked in all 21.
+
+Phase 3 notes:
+
+- Foreground step 2 worked in all 35 Phase 3 runs.
+- The window list takes under 1 ms (9 windows on screen). It is built between the grab and the overlay.
+- Peak private commit depends on what is selected, because the crop is a copy and the clipboard gets a second copy:
+
+| Selection | Peak private commit | Peak working set |
+|---|---|---|
+| Region 400 x 300, cancel or confirm | 33,768 to 33,868 KB | 77,448 to 77,736 KB |
+| One 1920x1080 monitor (Fullscreen) | 40,644 to 40,716 KB | 84,312 to 84,636 KB |
+| One 2560x1440 monitor (Fullscreen) | 46,956 KB | 90,620 KB |
+| All 3 monitors, 5560 x 1920 with gaps | 93,732 to 93,784 KB | 138,032 to 138,048 KB |
+
+- All monitors: the frames (30,600 KB) and the crop (41,700 KB) exist together for a moment, then the `CF_DIBV5` copy (41,700 KB) and the PNG bytes. Building the clipboard bitmap straight from the frames would save one 41,700 KB copy. Not done yet.
+

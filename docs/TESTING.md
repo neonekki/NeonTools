@@ -59,12 +59,29 @@ Machine 1: Windows 11 Pro 26H2 build 26300, RTX 3080. Phase 1: 1920x1080 + 1080x
 | `include_cursor=true` draws the cursor | Manual | [ ] | [ ] |
 | Save folder on OneDrive Pictures (default `%PICTURES%`) | Manual | [ ] | [ ] |
 
+## Phase 3: modes
+
+| Check | How | Machine 1 | Windows 10 22H2 |
+|---|---|---|---|
+| W key, click a window, Enter: exactly the window, pixel-exact, `{mode}` = window | Auto | [x] | [ ] |
+| Window button on the bar, click, Ctrl+C | Auto | [x] | [ ] |
+| Drag in Window mode selects a region, ends in Region mode | Auto | [x] | [ ] |
+| F key: monitor under the cursor | Auto | [x] | [ ] |
+| Fullscreen button with `fullscreen_default_target=all`: whole virtual screen | Auto | [x] | [ ] |
+| Dropdown: each Monitor n (3 monitors, one at 125%), All monitors | Auto | [x] | [ ] |
+| Esc closes the dropdown only, second Esc cancels | Auto | [x] | [ ] |
+| `remember_last_mode` through state.ini, `default_mode` | Auto | [x] | [ ] |
+| Bar follows the cursor to another monitor, scaled at 125% | Manual | [ ] | [ ] |
+| Window hover: shadows excluded, maximized window, window partly off screen | Manual | [ ] | [ ] |
+| Dark and light theme, `theme=system` follows Windows | Manual | [ ] | [ ] |
+| Mode bar never appears in a saved image | Auto (pixel checks use areas away from the bar), Manual | [x] / [ ] | [ ] |
+
 ## PLAN.md section 13 matrix
 
 | Row | Phase 1 | Later |
 |---|---|---|
 | Windows 10 22H2 and Windows 11 (latest) | Windows 11 26H2 only | Run all phases on both |
-| One monitor, two monitors, mixed DPI, monitor left of or above the primary | Phase 2: 3 monitors, one at 125% left of the primary, one 351 px above its top: [x]. One monitor: [ ] | Phase 3 |
+| One monitor, two monitors, mixed DPI, monitor left of or above the primary | Phases 2 and 3: 3 monitors, one at 125% left of the primary, one 351 px above its top: [x]. One monitor: [ ] | |
 | Taskbar on each edge and auto-hide | n/a | Phase 2: [ ] not run yet |
 | Foreground app elevated | [ ] hotkey row above | Phase 2 overlay: [ ] not run yet |
 | Borderless and exclusive fullscreen game | n/a | Phase 2: [ ] not run yet |

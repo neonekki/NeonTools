@@ -6,6 +6,7 @@ static wchar_t g_exeDir[MAX_PATH];
 static wchar_t g_settingsDir[MAX_PATH];
 static wchar_t g_settingsFile[MAX_PATH];
 static wchar_t g_logFile[MAX_PATH];
+static wchar_t g_stateFile[MAX_PATH];
 static bool g_overridden;
 
 static bool KnownFolder(REFKNOWNFOLDERID id, wchar_t* out, int cch)
@@ -51,13 +52,15 @@ bool PathsInit(const wchar_t* settingsOverride)
         if (!Join(g_settingsDir, MAX_PATH, appData, L"PicoShot")) return false;
         if (!Join(g_settingsFile, MAX_PATH, g_settingsDir, L"settings.ini")) return false;
     }
-    return Join(g_logFile, MAX_PATH, g_settingsDir, L"picoshot.log");
+    return Join(g_logFile, MAX_PATH, g_settingsDir, L"picoshot.log") &&
+           Join(g_stateFile, MAX_PATH, g_settingsDir, L"state.ini");
 }
 
 const wchar_t* PathExeDir() { return g_exeDir; }
 const wchar_t* PathSettingsDir() { return g_settingsDir; }
 const wchar_t* PathSettingsFile() { return g_settingsFile; }
 const wchar_t* PathLogFile() { return g_logFile; }
+const wchar_t* PathStateFile() { return g_stateFile; }
 bool PathSettingsOverridden() { return g_overridden; }
 
 bool PathExpandFolder(const wchar_t* in, wchar_t* out, int cch)

@@ -1,6 +1,6 @@
 # PicoShot: Plan and Specification
 
-Status: Phase 0 (spikes), Phase 1 (daemon) and Phase 2 (capture core) are done. See docs/PHASE0.md and docs/PERF.md. This file is the authoritative spec. If anything in the Opus prompt disagrees with this file, this file wins unless the prompt says otherwise.
+Status: Phase 0 (spikes), Phase 1 (daemon), Phase 2 (capture core) and Phase 3 (modes) are done. See docs/PHASE0.md and docs/PERF.md. This file is the authoritative spec. If anything in the Opus prompt disagrees with this file, this file wins unless the prompt says otherwise.
 
 Authors: neonekki and kwanteks. Repo: Synergy-Tweaks/PicoShot. Companion app: Toolkit (WinUI 3 / C#), integration comes later but must be possible without redesign.
 

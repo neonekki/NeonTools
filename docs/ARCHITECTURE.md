@@ -8,7 +8,7 @@ PicoShot.exe    capture process: freeze, overlay, annotate, copy and save, then 
 %APPDATA%\PicoShot\settings.ini   shared by both, and by Toolkit
 ```
 
-Status: Phase 2 is built. PicoShot.exe freezes the screen, selects a region, copies and saves. The mode bar (Phase 3) and annotation (Phase 4) come next.
+Status: Phase 3 is built. PicoShot.exe freezes the screen, offers Region, Window and Fullscreen modes, copies and saves. Annotation (Phase 4) comes next.
 
 ## Code layout
 
@@ -37,6 +37,8 @@ spikes/       Phase 0 measurement programs, not shipped
 | `src/core/capture.*` | `ICaptureBackend`, the GDI backend, monitor order, crop across monitors |
 | `src/core/export.*` | WIC encoding (PNG, JPG, BMP), clipboard (`PNG` + `CF_DIBV5`), never-overwrite save |
 | `src/core/filename.*` | `filename_pattern` tokens |
+| `src/core/winlist.*` | Top-level window list for window mode |
+| `src/app/modebar.*` | Mode bar and Fullscreen dropdown: layout, hit test, drawing |
 | `src/app/main.cpp` | Capture process startup order, export decisions, error notifications |
 | `src/app/overlay.*` | One overlay window per monitor, selection, painting |
 
@@ -129,9 +131,11 @@ Started by the daemon as `PicoShot.exe --capture --t0 <qpc> [--settings <path>]`
 1. Take the `Local\PicoShotCapture` mutex; exit if another capture holds it.
 2. Read settings.ini. Invalid values use defaults silently: the daemon already reported them.
 3. Grab every monitor with GDI (`BitBlt` with `CAPTUREBLT` into one DIB section per monitor), before any window exists. With `include_cursor`, the cursor is drawn into its monitor's frame.
-4. Create one borderless topmost window per monitor, cloaked. Paint each, uncloak all, take the foreground, `DwmFlush`. The windows never show an empty frame.
-5. Run the message loop until the user finishes.
-6. Free the GDI objects, crop the selection out of the frames, free the frames, then encode, copy and save.
+4. Build the window list (`EnumWindows`, z-order), so the overlay is never in it.
+5. Pick the start mode: `default_mode`, or with `remember_last_mode` the `last_mode` in state.ini.
+6. Create one borderless topmost window per monitor, cloaked. Paint each, uncloak all, take the foreground, `DwmFlush`. The windows never show an empty frame.
+7. Run the message loop until the user finishes.
+8. Free the GDI objects, crop the selection out of the frames, free the frames, then encode, copy and save. Write the final mode to state.ini when it changed.
 
 Monitors are ordered primary first, then left to right, then top to bottom. `{monitor}` and the Phase 3 Fullscreen list use this order.
 
@@ -149,19 +153,39 @@ During a drag only the area that changed is invalidated: the XOR of the old and 
 
 Direct2D was tried first and dropped (PERF.md, Phase 2). Hardware render targets load the GPU driver: the overlay showed about 140 ms later and the process committed about 126,000 KB more. Software render targets committed about 110,000 KB more. Phase 4 needs anti-aliased strokes; that phase decides how to draw them (Direct2D on a DC render target only while annotating is the first candidate).
 
-### Input (Phase 2)
+### Mode bar
+
+`Region | Window | Fullscreen | v` at the top center of the monitor under the cursor, 16 px (scaled) below its top edge. It moves to another monitor when the cursor does, except while its dropdown is open. It is drawn by the overlay into the frozen image's band buffer, so it is never part of a capture. Colors follow `[ui] theme`; `system` reads `AppsUseLightTheme` from `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize`.
+
+The dropdown lists `Current monitor`, `Monitor n    W × H` for each monitor in frame order, and `All monitors`.
+
+### Input
 
 | Input | Result |
 |---|---|
-| Drag | Selects a region. It can cross monitors, also monitors with different scaling |
-| Click without a drag (3 px or less) | Clears the selection |
+| Region mode: drag | Selects a region. It can cross monitors, also monitors with different scaling |
+| Window mode: hover, click | The window under the cursor is highlighted (DWM extended frame bounds, no shadow); a click selects it |
+| Fullscreen mode: hover, click | The monitor under the cursor is highlighted (all monitors with `fullscreen_default_target=all`); a click selects it |
+| Fullscreen button | Selects the default target at once |
+| Dropdown item | Selects that monitor, the current monitor, or all monitors |
+| Drag in Window or Fullscreen mode | Switches to Region and selects the dragged rectangle |
+| R, W, F | The Region, Window and Fullscreen buttons |
+| Click without a drag in Region mode | Clears the selection |
 | Enter, double-click inside the selection | Confirm: runs `on_confirm` |
 | Ctrl+C | Copy |
-| Right-click | Clears the selection; with none, cancels |
-| Esc, Alt+F4 | Cancel |
+| Right-click | Closes the dropdown; else clears the selection; else cancels |
+| Esc | Closes the dropdown; else cancels. Alt+F4 cancels |
 | Display change while open | Cancel, logged |
 
-The readout shows the selection size in physical pixels, and after the mouse is released "Enter to finish, Esc to cancel". The Phase 4 toolbar replaces that hint.
+The readout shows the highlighted size in physical pixels. With a finished selection it adds "Enter to finish, Esc to cancel"; the Phase 4 toolbar replaces that hint.
+
+### Window list
+
+`EnumWindows` order is the z-order, so the first window containing the cursor is the one on top. Skipped: hidden and minimized windows, cloaked windows (other virtual desktops, suspended Store apps), click-through windows (`WS_EX_TRANSPARENT`, used by game and GPU overlays that would otherwise cover everything), layered windows at alpha 0, and the desktop (`Progman`, `WorkerW`). Rectangles are clipped to the desktop. A window covered by another shows what was on screen: the capture is the frozen screen, not the window's own content.
+
+### state.ini
+
+`state.ini` next to settings.ini holds what PicoShot remembers between captures: `[capture] last_mode`. It is written only when the mode changed. PicoShot never writes settings.ini on its own; the daemon writes only `[general] enabled` on ENABLE and DISABLE.
 
 ### Foreground
 

@@ -82,6 +82,11 @@ public static class Cap {
 
     public static void RightClick() { Mouse(0x0008); Mouse(0x0010); }
 
+    public static void Click(int x, int y) {
+        SetCursorPos(x, y); System.Threading.Thread.Sleep(80);
+        Mouse(0x0002); System.Threading.Thread.Sleep(30); Mouse(0x0004); System.Threading.Thread.Sleep(80);
+    }
+
     // Pixel (x, y) of the test pattern: R = x low byte, G = y low byte, B = high nibbles.
     public static int Encode(int x, int y) {
         return ((x & 0xFF) << 16) | ((y & 0xFF) << 8) | (((x >> 8) & 0xF) << 4) | ((y >> 8) & 0xF);
@@ -141,8 +146,8 @@ $ini = Join-Path $dir 'settings.ini'
 $log = Join-Path $dir 'picoshot.log'
 $out = Join-Path $dir 'out'
 # PicoShot.exe reads settings.ini at every start, so no RELOAD is needed between captures.
-function WriteIni([string]$saving = '', [string]$after = '', [string]$folder = $out) {
-    $text = "[general]`r`nstart_with_windows=false`r`nlog_level=debug`r`n" +
+function WriteIni([string]$saving = '', [string]$after = '', [string]$folder = $out, [string]$capture = 'remember_last_mode=false') {
+    $text = "[general]`r`nstart_with_windows=false`r`nlog_level=debug`r`n[capture]`r`n$capture`r`n" +
             "[saving]`r`nfolder=$folder`r`n$saving`r`n[after_capture]`r`n$after`r`n"
     [IO.File]::WriteAllText($ini, $text, (New-Object System.Text.UTF8Encoding($false)))
 }
@@ -317,8 +322,128 @@ foreach ($screen in [Windows.Forms.Screen]::AllScreens) {
 $form.Bounds = New-Object Drawing.Rectangle($fx, $fy, $fw, $fh)
 $form.Refresh(); [Windows.Forms.Application]::DoEvents()
 
-# 10. Timed runs: hotkey to visible overlay, and peak memory at confirm.
+# 10. Modes. Bar and dropdown positions come from the capture log.
+function LastLog([string]$pattern) { @(Get-Content $log | Where-Object { $_ -match $pattern }) | Select-Object -Last 1 }
+function BarCenter([string]$seg) {
+    $line = LastLog 'modebar:'
+    if ($line -notmatch "$seg (-?\d+),(-?\d+),(-?\d+),(-?\d+)") { throw "no $seg in: $line" }
+    return @{ x = ([int]$Matches[1] + [int]$Matches[3]) / 2; y = ([int]$Matches[2] + [int]$Matches[4]) / 2 }
+}
+function MenuItem([int]$i) {
+    $line = LastLog 'modemenu:'
+    if ($line -notmatch 'left (-?\d+), right (-?\d+), first top (-?\d+), item height (\d+)') { throw "no menu in: $line" }
+    return @{ x = ([int]$Matches[1] + [int]$Matches[2]) / 2; y = [int]$Matches[3] + [int]$Matches[4] * $i + [int]$Matches[4] / 2 }
+}
+function ClipSize { $b = ClipPng; if (-not $b) { return 'none' }; $r = "$($b.Width)x$($b.Height)"; $b.Dispose(); return $r }
+# Every mode check starts from a text clipboard, so a capture that copies nothing reads as 'none'.
+function OpenOverlay2 { Sentinel; OpenOverlay }
+$primary = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+# Frame order: primary first, then left to right, then top to bottom.
+$ordered = @([Windows.Forms.Screen]::AllScreens | Sort-Object @{ e = { -not $_.Primary } }, @{ e = { $_.Bounds.X } }, @{ e = { $_.Bounds.Y } })
+$virt = [Windows.Forms.SystemInformation]::VirtualScreen
+
+# 10a. W key, click the pattern window, Enter: exactly the window, named by {mode}.
+WriteIni "auto_save=true`r`nfilename_pattern={mode}_{monitor}" '' $out 'remember_last_mode=false'
+[Cap]::SetCursorPos($primary.X + 50, $primary.Y + 600) | Out-Null
+$o = OpenOverlay2
+[Cap]::Press(0x57) | Out-Null; Start-Sleep -Milliseconds 100
+[Cap]::Click($fx + 200, $fy + 150)
+[Cap]::Press($VK_RETURN) | Out-Null
+$null = WaitClosed
+$bmp = ClipPng
+$bad = if ($bmp) { [Cap]::Mismatches($bmp, 0, 0) } else { -1 }
+Check 'window mode: the pattern window, pixel-exact' ($bmp -and $bmp.Width -eq $fw -and $bmp.Height -eq $fh -and $bad -eq 0) "$(if ($bmp) { "$($bmp.Width)x$($bmp.Height)" }) mismatches=$bad"
+if ($bmp) { $bmp.Dispose() }
+Check 'window mode: file window_1.png' (Test-Path (Join-Path $out 'window_1.png'))
+Check 'window mode: log says end window' ((LastLog 'modes:') -match 'end window')
+
+# 10b. Window button on the bar, then Ctrl+C.
+WriteIni "auto_save=false"
+$o = OpenOverlay2
+$c = BarCenter 'window'
+[Cap]::Click($c.x, $c.y)
+[Cap]::Click($fx + 10, $fy + 10)
+[Cap]::Press($VK_LCONTROL, $VK_C) | Out-Null
+$null = WaitClosed
+Check 'Window button + click + Ctrl+C' ((ClipSize) -eq "${fw}x$fh") (ClipSize)
+
+# 10c. A drag in Window mode selects a region and ends in Region mode.
+$o = OpenOverlay2
+[Cap]::Press(0x57) | Out-Null; Start-Sleep -Milliseconds 100
+[Cap]::Drag($fx + 10, $fy + 10, $fx + 109, $fy + 59, $false)
+[Cap]::Press($VK_RETURN) | Out-Null
+$null = WaitClosed
+Check 'drag in Window mode: 100x50 region' ((ClipSize) -eq '100x50' -and (LastLog 'modes:') -match 'start region, end region') (ClipSize)
+
+# 10d. F key: the monitor under the cursor (the primary).
+[Cap]::SetCursorPos($primary.X + 50, $primary.Y + 600) | Out-Null
+$o = OpenOverlay2
+[Cap]::Press(0x46) | Out-Null; Start-Sleep -Milliseconds 100
+[Cap]::Press($VK_RETURN) | Out-Null
+$null = WaitClosed
+Check 'F key: current monitor' ((ClipSize) -eq "$($primary.Width)x$($primary.Height)") (ClipSize)
+
+# 10e. fullscreen_default_target=all: the Fullscreen button takes every monitor.
+WriteIni "auto_save=false" '' $out "remember_last_mode=false`r`nfullscreen_default_target=all"
+$o = OpenOverlay2
+$c = BarCenter 'fullscreen'
+[Cap]::Click($c.x, $c.y)
+[Cap]::Press($VK_RETURN) | Out-Null
+$null = WaitClosed
+Check 'Fullscreen button, target all: virtual screen' ((ClipSize) -eq "$($virt.Width)x$($virt.Height)") "$(ClipSize) expected $($virt.Width)x$($virt.Height)"
+
+# 10f. Dropdown: every Monitor n item, then All monitors.
+WriteIni "auto_save=false"
+for ($n = 1; $n -le $ordered.Count; $n++) {
+    [Cap]::SetCursorPos($primary.X + 50, $primary.Y + 600) | Out-Null
+    $o = OpenOverlay2
+    $c = BarCenter 'arrow'
+    [Cap]::Click($c.x, $c.y)
+    $it = MenuItem $n
+    [Cap]::Click($it.x, $it.y)
+    [Cap]::Press($VK_RETURN) | Out-Null
+    $null = WaitClosed
+    $e = $ordered[$n - 1].Bounds
+    Check "dropdown Monitor ${n}: $($e.Width)x$($e.Height)" ((ClipSize) -eq "$($e.Width)x$($e.Height)") (ClipSize)
+}
+$o = OpenOverlay2
+$c = BarCenter 'arrow'
+[Cap]::Click($c.x, $c.y)
+$it = MenuItem ($ordered.Count + 1)
+[Cap]::Click($it.x, $it.y)
+[Cap]::Press($VK_RETURN) | Out-Null
+$null = WaitClosed
+Check 'dropdown All monitors' ((ClipSize) -eq "$($virt.Width)x$($virt.Height)") (ClipSize)
+
+# 10g. Esc with the dropdown open closes only the dropdown.
+$o = OpenOverlay2
+$c = BarCenter 'arrow'
+[Cap]::Click($c.x, $c.y)
+[Cap]::Press($VK_ESCAPE) | Out-Null; Start-Sleep -Milliseconds 300
+Check 'Esc closes the dropdown, overlay stays' ((CaptureProcs).Count -eq 1)
+[Cap]::Press($VK_ESCAPE) | Out-Null
+Check 'second Esc cancels' (WaitClosed)
+
+# 10h. remember_last_mode: the next capture starts in the mode the last one ended in.
+WriteIni "auto_save=false" '' $out 'remember_last_mode=true'
+$o = OpenOverlay2
+[Cap]::Press(0x57) | Out-Null; Start-Sleep -Milliseconds 100
+[Cap]::Press($VK_ESCAPE) | Out-Null
+$null = WaitClosed
+$o = OpenOverlay2
+[Cap]::Press($VK_ESCAPE) | Out-Null
+$null = WaitClosed
+Check 'remember_last_mode: starts in window' ((LastLog 'modes:') -match 'start window')
+Check 'state.ini holds last_mode=window' ((Get-Content (Join-Path $dir 'state.ini') -Raw) -match 'last_mode=window')
+WriteIni "auto_save=false" '' $out "remember_last_mode=false`r`ndefault_mode=fullscreen"
+$o = OpenOverlay2
+[Cap]::Press($VK_ESCAPE) | Out-Null
+$null = WaitClosed
+Check 'default_mode=fullscreen without remember' ((LastLog 'modes:') -match 'start fullscreen')
+
+# 11. Timed runs: hotkey to visible overlay, and peak memory at confirm.
 WriteIni "auto_save=true"
+[Cap]::SetCursorPos($primary.X + 50, $primary.Y + 600) | Out-Null
 for ($i = 0; $i -lt $Runs; $i++) {
     $o = OpenOverlay
     [Cap]::Drag($x1, $y1, $x2, $y2, $false)

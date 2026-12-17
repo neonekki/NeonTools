@@ -33,6 +33,7 @@ The running daemon's version can differ from `Version` during an update. Ask it 
 | Missing file | Treat as all defaults. The daemon creates it on its next start or RELOAD |
 | Schema | `[meta] schema_version`. If it is above the version Toolkit knows, show a message and edit nothing |
 | Every key, default and range | `docs/SETTINGS.md` |
+| Other files in that folder | `state.ini` (PicoShot's memory between captures) and `picoshot.log`. Not settings: do not show or edit them |
 
 Rules for writing:
 

@@ -12,6 +12,8 @@ const wchar_t* PathExeDir();        // folder of the running exe, no trailing ba
 const wchar_t* PathSettingsDir();   // folder holding settings.ini
 const wchar_t* PathSettingsFile();  // settings.ini
 const wchar_t* PathLogFile();       // picoshot.log next to settings.ini
+const wchar_t* PathStateFile();     // state.ini next to settings.ini: what PicoShot remembers
+                                    // between captures (last mode). Not a setting.
 bool PathSettingsOverridden();
 
 // Expands %PICTURES% (the Pictures known folder) and environment variables.

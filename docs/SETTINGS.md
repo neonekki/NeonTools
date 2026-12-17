@@ -10,6 +10,8 @@ PicoShot keeps all settings in one plain text file per Windows user:
 
 The source of truth for keys and defaults is `src/common/settings.cpp`. The shipped template is `res/settings.default.ini`. A unit test fails if the template and the code disagree, or if a key below is missing from the template.
 
+Other files in the same folder, not settings: `state.ini` (what PicoShot remembers between captures, such as the last mode) and `picoshot.log`. Toolkit leaves both alone.
+
 ## File rules
 
 | Rule | Detail |
@@ -58,13 +60,13 @@ Booleans accept `true`, `false`, `1`, `0`, `yes`, `no`, `on` and `off`. Names in
 
 ## [capture]
 
-Read by PicoShot.exe from Phase 2 and 3 on.
+Read by PicoShot.exe at every capture.
 
 | Key | Type | Default | Valid values | Notes |
 |---|---|---|---|---|
 | `default_mode` | choice | `region` | `region`, `window`, `fullscreen` | Mode selected when the overlay opens |
-| `remember_last_mode` | bool | `true` | | Start in the mode used last time instead of `default_mode` |
-| `fullscreen_default_target` | choice | `current_monitor` | `current_monitor`, `all` | What the Fullscreen button captures without opening its dropdown |
+| `remember_last_mode` | bool | `true` | | Start in the mode the last capture ended in, instead of `default_mode`. PicoShot keeps it in `state.ini` next to settings.ini |
+| `fullscreen_default_target` | choice | `current_monitor` | `current_monitor`, `all` | What the Fullscreen button (and a click in Fullscreen mode) captures without the dropdown. `current_monitor` is the monitor under the cursor |
 | `dim_opacity` | number | `0.5` | 0.0 to 0.9 | Darkness of the frozen screen outside the selection |
 | `show_dimensions` | bool | `true` | | Width x height readout near the cursor while selecting |
 | `include_cursor` | bool | `false` | | Draw the mouse cursor into the screenshot |
@@ -137,5 +139,5 @@ Any other `{word}` stays in the name as typed.
 
 | Key | Type | Default | Valid values | Notes |
 |---|---|---|---|---|
-| `theme` | choice | `system` | `system`, `dark`, `light` | Mode bar and toolbar colors. `system` follows the Windows app theme |
+| `theme` | choice | `system` | `system`, `dark`, `light` | Mode bar and toolbar colors. `system` follows the Windows app theme (Settings, Personalization, Colors, app mode) |
 | `toolbar_position` | choice | `auto` | `auto`, `below`, `above` | `auto`: below the selection, above if there is no room, inside for a full-screen selection |

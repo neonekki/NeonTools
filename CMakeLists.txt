@@ -63,14 +63,16 @@ add_library(picoshot_core STATIC
     src/core/capture.cpp
     src/core/export.cpp
     src/core/filename.cpp
+    src/core/winlist.cpp
 )
-target_link_libraries(picoshot_core PUBLIC picoshot_common gdi32 user32 ole32 oleaut32 windowscodecs shcore)
+target_link_libraries(picoshot_core PUBLIC picoshot_common gdi32 user32 ole32 oleaut32 windowscodecs shcore dwmapi)
 
 # Capture process. The overlay draws with GDI. WIC is delay-loaded: it maps only when a
 # capture is encoded (PLAN.md 9, speed rules).
 add_executable(PicoShot WIN32
     src/app/main.cpp
     src/app/overlay.cpp
+    src/app/modebar.cpp
     res/app.rc
     ${GEN_DIR}/PicoShot.manifest
 )
