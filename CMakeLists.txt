@@ -58,18 +58,29 @@ add_executable(PicoShotd WIN32
 target_include_directories(PicoShotd PRIVATE res)
 target_link_libraries(PicoShotd PRIVATE picoshot_common user32)
 
-# Capture process. Phase 1 ships a placeholder that proves the spawn path.
+# Capture core: grab, crop, encode, clipboard, file names. No UI, so other tools can reuse it.
+add_library(picoshot_core STATIC
+    src/core/capture.cpp
+    src/core/export.cpp
+    src/core/filename.cpp
+)
+target_link_libraries(picoshot_core PUBLIC picoshot_common gdi32 user32 ole32 oleaut32 windowscodecs shcore)
+
+# Capture process. The overlay draws with GDI. WIC is delay-loaded: it maps only when a
+# capture is encoded (PLAN.md 9, speed rules).
 add_executable(PicoShot WIN32
     src/app/main.cpp
+    src/app/overlay.cpp
     res/app.rc
     ${GEN_DIR}/PicoShot.manifest
 )
 target_include_directories(PicoShot PRIVATE res)
-target_link_libraries(PicoShot PRIVATE picoshot_common user32)
+target_link_libraries(PicoShot PRIVATE picoshot_core dwmapi delayimp)
+target_link_options(PicoShot PRIVATE /DELAYLOAD:windowscodecs.dll)
 
 # Unit tests (console).
 add_executable(picoshot_tests tests/unit_tests.cpp)
-target_link_libraries(picoshot_tests PRIVATE picoshot_common)
+target_link_libraries(picoshot_tests PRIVATE picoshot_core)
 target_compile_definitions(picoshot_tests PRIVATE PICOSHOT_SOURCE_DIR=L"${CMAKE_SOURCE_DIR}")
 
 enable_testing()

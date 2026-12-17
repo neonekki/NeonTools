@@ -27,7 +27,7 @@ Outputs in the build folder:
 | File | What |
 |---|---|
 | `PicoShotd.exe` | Resident listener |
-| `PicoShot.exe` | Capture process (Phase 1 placeholder) |
+| `PicoShot.exe` | Capture process |
 | `picoshot_tests.exe` | Unit tests |
 
 ## Manual CMake
@@ -62,8 +62,9 @@ Manifests (`res/*.manifest.in`) set per-monitor DPI awareness v2, `asInvoker`, a
 | Unit tests | `ctest --test-dir C:\b\picoshot` | nothing |
 | Daemon smoke test | `powershell -ExecutionPolicy Bypass -File tests\daemon_smoke.ps1 -BuildDir C:\b\picoshot` | A desktop session, no other PicoShot daemon running |
 | Same, with Explorer restart and 10 min idle check | add `-ExplorerRestart -IdleSeconds 600` | Open File Explorer windows close |
+| Capture smoke test | `powershell -ExecutionPolicy Bypass -File tests\capture_smoke.ps1 -BuildDir C:\b\picoshot` | A desktop session, no other PicoShot daemon running, hands off the mouse for about a minute |
 
-The smoke test uses its own settings file in `%TEMP%\picoshot_smoke` with `start_with_windows=false`. It sends synthetic key presses, which briefly opens the placeholder capture window.
+Both smoke tests use their own settings files in `%TEMP%` (`picoshot_smoke`, `picoshot_capture`) with `start_with_windows=false`, and send synthetic key presses. The capture test also moves the mouse, replaces the clipboard, and saves into `%TEMP%\picoshot_capture\out`. It prints the timing and memory lines from the capture log at the end.
 
 ## Running a development build
 

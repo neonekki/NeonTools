@@ -2,15 +2,15 @@
 
 From PLAN.md section 13, plus the daemon behaviors. Each phase ticks the rows it touches.
 
-Marks: `[x]` passed, `[ ]` not run yet, `n/a` not relevant until a later phase. "Auto" means `tests/daemon_smoke.ps1` or `picoshot_tests.exe` checks it; "Manual" needs a person.
+Marks: `[x]` passed, `[ ]` not run yet, `n/a` not relevant until a later phase. "Auto" means `tests/daemon_smoke.ps1`, `tests/capture_smoke.ps1` or `picoshot_tests.exe` checks it; "Manual" needs a person.
 
-Machine 1: Windows 11 Pro 26H2 build 26300, RTX 3080, 1920x1080 + 1080x1920 portrait, both 100%.
+Machine 1: Windows 11 Pro 26H2 build 26300, RTX 3080. Phase 1: 1920x1080 + 1080x1920 portrait, both 100%. Phase 2: plus a 2560x1440 monitor at 125%, left of the primary.
 
 ## Phase 1: daemon
 
 | Check | How | Machine 1 | Windows 10 22H2 |
 |---|---|---|---|
-| Unit tests: INI read and write, settings validation, hotkey strings (115 checks) | Auto | [x] | [ ] |
+| Unit tests: INI read and write, settings validation, hotkey strings (115 checks; 159 with Phase 2) | Auto | [x] | [ ] |
 | Daemon starts, window found by class, GET_STATUS flags correct | Auto | [x] | [ ] |
 | GET_VERSION, reserved CAPTURE and unknown commands | Auto | [x] | [ ] |
 | DISABLE writes `enabled=false`, keeps unknown keys, comments, sections and BOM | Auto | [x] | [ ] |
@@ -36,20 +36,43 @@ Machine 1: Windows 11 Pro 26H2 build 26300, RTX 3080, 1920x1080 + 1080x1920 port
 | Win+Shift+S after the daemon quits: Windows' own handler works again | Manual (needs Snipping Tool installed) | [ ] | [ ] |
 | Sign out and in with start_with_windows=true: daemon starts | Manual | [ ] | [ ] |
 
+## Phase 2: capture core
+
+| Check | How | Machine 1 | Windows 10 22H2 |
+|---|---|---|---|
+| Unit tests: file name tokens, crop across monitors with a gap, PNG/JPG/BMP encode and decode, never-overwrite save, `{n}` | Auto | [x] | [ ] |
+| Hotkey shows the frozen overlay with keyboard focus | Auto | [x] | [ ] |
+| Drag + Enter: clipboard PNG and DIB, saved PNG, pixel-exact against a test pattern | Auto | [x] | [ ] |
+| Default file name `PicoShot_yyyy-MM-dd_HH-mm-ss.png` in the save folder | Auto | [x] | [ ] |
+| Esc: nothing copied, nothing saved | Auto | [x] | [ ] |
+| Right-click clears the selection, a second right-click cancels | Auto | [x] | [ ] |
+| Click without a drag selects nothing | Auto | [x] | [ ] |
+| Ctrl+C with a reverse (up-left) drag, `auto_save=false` | Auto | [x] | [ ] |
+| JPG, `{n}`, `{mode}`, `{monitor}`, date subfolder, `on_confirm=save` | Auto | [x] | [ ] |
+| Save folder cannot be created: error notification, still copied | Auto (log), Manual (notification look) | [x] / [ ] | [ ] |
+| Selection across two monitors | Auto | [x] | [ ] |
+| Pixel-exact copy on every monitor, 100% and 125% | Auto | [x] | [ ] |
+| Hotkey to visible overlay under 150 ms | Auto (log): 91 to 100 ms | [x] | [ ] |
+| Paste into Discord, a browser, Paint, Word | Manual | [ ] | [ ] |
+| Overlay look: dim, border, readout at 100% and 125% | Manual | [ ] | [ ] |
+| Drag feels smooth on the 2560x1440 monitor | Manual | [ ] | [ ] |
+| `include_cursor=true` draws the cursor | Manual | [ ] | [ ] |
+| Save folder on OneDrive Pictures (default `%PICTURES%`) | Manual | [ ] | [ ] |
+
 ## PLAN.md section 13 matrix
 
 | Row | Phase 1 | Later |
 |---|---|---|
 | Windows 10 22H2 and Windows 11 (latest) | Windows 11 26H2 only | Run all phases on both |
-| One monitor, two monitors, mixed DPI, monitor left of or above the primary | n/a | Phase 2 and 3 |
-| Taskbar on each edge and auto-hide | n/a | Phase 2 |
-| Foreground app elevated | [ ] hotkey row above | Phase 2 overlay |
-| Borderless and exclusive fullscreen game | n/a | Phase 2 |
-| HDR on | n/a | Phase 2 |
-| Hotkey pressed twice quickly, hotkey while overlay open | [x] with the placeholder | Phase 2 with the overlay |
+| One monitor, two monitors, mixed DPI, monitor left of or above the primary | Phase 2: 3 monitors, one at 125% left of the primary, one 351 px above its top: [x]. One monitor: [ ] | Phase 3 |
+| Taskbar on each edge and auto-hide | n/a | Phase 2: [ ] not run yet |
+| Foreground app elevated | [ ] hotkey row above | Phase 2 overlay: [ ] not run yet |
+| Borderless and exclusive fullscreen game | n/a | Phase 2: [ ] not run yet |
+| HDR on | n/a | Phase 2: [ ] not run yet |
+| Hotkey pressed twice quickly, hotkey while overlay open | [x] Phase 1 placeholder, [x] Phase 2 overlay (daemon smoke) | |
 | Explorer restart (tray icon returns) | [x] | |
 | Save folder missing, read-only, on OneDrive | Open save folder creates it: [ ] manual | Phase 2 and 5 |
-| Clipboard paste into Discord, a browser, Paint, Word | n/a | Phase 2 |
+| Clipboard paste into Discord, a browser, Paint, Word | [ ] manual row above | |
 | Settings: missing, empty, invalid values, unknown keys preserved | [x] | |
 | Install, silent update over a running daemon, uninstall, Run key cleanup | n/a | Phase 6 |
 | Win+Shift+S with an elevated window, and after the daemon quits | [ ] manual rows above | |

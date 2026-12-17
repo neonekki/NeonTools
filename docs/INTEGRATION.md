@@ -70,6 +70,7 @@ No daemon running: `FindWindow` returns zero.
 | 6 | CAPTURE | Reserved, not in v1 | 0 |
 | 7 | GET_VERSION | Nothing | `(major << 16) \| (minor << 8) \| patch`, so 0.1.0 is `0x000100` |
 | 100 | (internal) | Sent by a second `PicoShotd.exe` start. Not for Toolkit | 1 |
+| 101 | (internal) | `WM_COPYDATA` only, from PicoShot.exe: shows its error as a tray notification. Not for Toolkit | 1 |
 | other | | Nothing | 0 |
 
 ENABLE and DISABLE write the file, so the state survives a restart. If the file cannot be written, the change still applies until the daemon restarts, and GET_STATUS reports error 6.

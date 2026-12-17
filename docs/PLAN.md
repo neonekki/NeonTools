@@ -1,6 +1,6 @@
 # PicoShot: Plan and Specification
 
-Status: Phase 0 (spikes) and Phase 1 (daemon) are done. See docs/PHASE0.md and docs/PERF.md. This file is the authoritative spec. If anything in the Opus prompt disagrees with this file, this file wins unless the prompt says otherwise.
+Status: Phase 0 (spikes), Phase 1 (daemon) and Phase 2 (capture core) are done. See docs/PHASE0.md and docs/PERF.md. This file is the authoritative spec. If anything in the Opus prompt disagrees with this file, this file wins unless the prompt says otherwise.
 
 Authors: neonekki and kwanteks. Repo: Synergy-Tweaks/PicoShot. Companion app: Toolkit (WinUI 3 / C#), integration comes later but must be possible without redesign.
 
@@ -33,7 +33,7 @@ Screen recording or GIF, scrolling capture, OCR, delay timer, extra hotkeys (Prt
 
 | Topic | Decision |
 |---|---|
-| Language and UI | C++ with Win32 and Direct2D, static CRT, no frameworks, no .NET, no Qt, no WinUI |
+| Language and UI | C++ with Win32, static CRT, no frameworks, no .NET, no Qt, no WinUI. The overlay draws with GDI (Phase 2 measurement: Direct2D added about 140 ms and 110 to 126 MB). Phase 4 decides how to draw anti-aliased annotations |
 | Background model | Tiny resident listener plus a separate capture process that exits after each capture |
 | RAM targets | Idle: lowest possible, measured every build. Active: 20 to 40 MB is acceptable, must be fully released right after |
 | Platforms | Windows 10 22H2 (build 19045) and Windows 11, x64, with an installer. Older Windows 10 builds are unsupported |
@@ -87,7 +87,7 @@ settings.ini   per-user, shared contract with Toolkit
   1. Do as little as possible: set DPI awareness (per-monitor v2, also in the manifest), read settings.ini.
   2. Snapshot all monitors immediately, before any window is created.
   3. Build the window list (for window mode) before the overlay exists, so the overlay is never in the list.
-  4. Only then load Direct2D and DirectWrite (delay-load them) and create the overlay.
+  4. Only then create the overlay (GDI, cloaked until painted). WIC is delay-loaded and maps only at export.
 - Exits when the capture is confirmed, copied, saved or cancelled. Process exit is what frees memory. Do not try to "clean up and stay alive".
 - If the toast setting is on, the process may stay alive briefly (about 1.5 s) to show it, after releasing the frame bitmaps.
 
@@ -113,7 +113,7 @@ Rules that keep it modular:
 
 ### 3.4 Toolchain
 
-MSVC (Visual Studio 2022 Build Tools), C++20, CMake. Flags: static CRT (/MT), /O1 or /Os, /GL with /LTCG, /OPT:REF and /OPT:ICF, no exceptions and no RTTI in the daemon. x64 only. Windows SDK for Direct2D, DirectWrite, WIC, DWM. No third-party libraries unless a spike proves one is needed (WebP is the likely first candidate, and it is deferred).
+MSVC (Visual Studio 2022 Build Tools), C++20, CMake. Flags: static CRT (/MT), /O1 or /Os, /GL with /LTCG, /OPT:REF and /OPT:ICF, no exceptions and no RTTI in the daemon. x64 only. Windows SDK for GDI, WIC, DWM (Direct2D only if Phase 4 needs it for annotation). No third-party libraries unless a spike proves one is needed (WebP is the likely first candidate, and it is deferred).
 
 ---
 
@@ -311,7 +311,7 @@ Still to run: the spike on Windows 10 22H2 and a stable Windows 11 build, a real
 | After exit | Process gone, nothing left behind | Check Process list and temp files |
 | Exe sizes | Keep small, record every build | Size in docs/PERF.md |
 
-Speed rules: static link, delay-load Direct2D, DirectWrite and WIC, grab the screen before creating any window, no startup file scans, read only settings.ini.
+Speed rules: static link, no GPU stack in the capture path, delay-load WIC, grab the screen before creating any window, no startup file scans, read only settings.ini.
 
 ---
 

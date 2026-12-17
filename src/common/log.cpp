@@ -13,7 +13,7 @@ static void Write(wchar_t tag, const wchar_t* fmt, va_list args)
     const wchar_t* path = PathLogFile();
     if (!path || !*path) return;
 
-    wchar_t msg[1024];
+    wchar_t msg[1025];
     wvsprintfW(msg, fmt, args);   // wvsprintfW caps output at 1024 characters
     SYSTEMTIME t;
     GetLocalTime(&t);

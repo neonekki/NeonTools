@@ -40,7 +40,7 @@ static const wchar_t kTitle[] = L"PicoShot";
 
 static void Notify(DWORD flags, const wchar_t* fmt, ...)
 {
-    wchar_t text[512];
+    wchar_t text[1025];   // wvsprintfW writes at most 1024 characters
     va_list a;
     va_start(a, fmt);
     wvsprintfW(text, fmt, a);
@@ -349,6 +349,19 @@ static LRESULT HandleCommand(WPARAM cmd)
     }
 }
 
+// Error text from PicoShot.exe. The payload is copied and terminated before use.
+static LRESULT OnNotify(const COPYDATASTRUCT* cd)
+{
+    if (!cd->lpData || cd->cbData != sizeof(PicoShotNotify)) return 0;
+    PicoShotNotify n;
+    CopyMemory(&n, cd->lpData, sizeof(n));
+    n.text[255] = 0;
+    DWORD flags = n.level == PICOSHOT_NOTIFY_ERROR ? NIIF_ERROR
+                : n.level == PICOSHOT_NOTIFY_WARNING ? NIIF_WARNING : NIIF_INFO;
+    Notify(flags, L"%s", n.text);
+    return 1;
+}
+
 // ---- window ----
 
 static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
@@ -370,8 +383,11 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_PICOSHOT_TRAY:
         if (LOWORD(lp) == WM_RBUTTONUP || LOWORD(lp) == WM_LBUTTONUP) OnTrayMenu();
         return 0;
-    case WM_COPYDATA:
-        return HandleCommand((WPARAM)((const COPYDATASTRUCT*)lp)->dwData);
+    case WM_COPYDATA: {
+        const COPYDATASTRUCT* cd = (const COPYDATASTRUCT*)lp;
+        if (cd->dwData == PICOSHOT_CMD_INTERNAL_NOTIFY) return OnNotify(cd);
+        return HandleCommand((WPARAM)cd->dwData);
+    }
     case WM_CLOSE:
         DestroyWindow(hwnd);
         return 0;

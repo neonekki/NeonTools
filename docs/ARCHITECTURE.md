@@ -8,14 +8,15 @@ PicoShot.exe    capture process: freeze, overlay, annotate, copy and save, then 
 %APPDATA%\PicoShot\settings.ini   shared by both, and by Toolkit
 ```
 
-Status: Phase 1 is built. PicoShot.exe is a placeholder that shows a message box. Phase 2 replaces it with the capture overlay.
+Status: Phase 2 is built. PicoShot.exe freezes the screen, selects a region, copies and saves. The mode bar (Phase 3) and annotation (Phase 4) come next.
 
 ## Code layout
 
 ```
 src/common/   settings parser and model, paths, hotkey strings, log, protocol numbers. No UI.
+src/core/     capture backends, crop, WIC encoding, clipboard, file names. No UI.
 src/daemon/   PicoShotd.exe: main loop, keyboard hook and RegisterHotKey, tray, Run key
-src/app/      PicoShot.exe
+src/app/      PicoShot.exe: startup order, overlay windows, export
 res/          manifests, version resource, settings.default.ini
 tests/        unit tests (common) and the daemon smoke test (PowerShell)
 spikes/       Phase 0 measurement programs, not shipped
@@ -33,8 +34,13 @@ spikes/       Phase 0 measurement programs, not shipped
 | `src/daemon/hotkey.*` | The two ways to arm the hotkey |
 | `src/daemon/tray.*` | Tray icon, balloons, on-demand menu |
 | `src/daemon/startup.*` | `HKCU\...\Run` value |
+| `src/core/capture.*` | `ICaptureBackend`, the GDI backend, monitor order, crop across monitors |
+| `src/core/export.*` | WIC encoding (PNG, JPG, BMP), clipboard (`PNG` + `CF_DIBV5`), never-overwrite save |
+| `src/core/filename.*` | `filename_pattern` tokens |
+| `src/app/main.cpp` | Capture process startup order, export decisions, error notifications |
+| `src/app/overlay.*` | One overlay window per monitor, selection, painting |
 
-Phase 2 adds `src/core/` (capture backends behind `ICaptureBackend`, image buffer, WIC export, clipboard, file names) and Phase 4 adds `src/tools/` (one file per annotation tool behind `ITool`).
+Phase 4 adds `src/tools/` (one file per annotation tool behind `ITool`).
 
 ## PicoShotd.exe
 
@@ -116,7 +122,75 @@ Explorer broadcasts `TaskbarCreated`. The daemon adds its icon again with the cu
 
 ## PicoShot.exe
 
-Phase 1 placeholder: takes the capture mutex, reads settings, logs the spawn latency, shows a message box, exits. The Phase 2 startup order is in PLAN.md section 3.2: DPI awareness, read settings, grab every monitor with GDI, build the window list, then load Direct2D and create one overlay per monitor.
+Started by the daemon as `PicoShot.exe --capture --t0 <qpc> [--settings <path>]`. One capture per process; the process exit returns all memory.
+
+### Startup order
+
+1. Take the `Local\PicoShotCapture` mutex; exit if another capture holds it.
+2. Read settings.ini. Invalid values use defaults silently: the daemon already reported them.
+3. Grab every monitor with GDI (`BitBlt` with `CAPTUREBLT` into one DIB section per monitor), before any window exists. With `include_cursor`, the cursor is drawn into its monitor's frame.
+4. Create one borderless topmost window per monitor, cloaked. Paint each, uncloak all, take the foreground, `DwmFlush`. The windows never show an empty frame.
+5. Run the message loop until the user finishes.
+6. Free the GDI objects, crop the selection out of the frames, free the frames, then encode, copy and save.
+
+Monitors are ordered primary first, then left to right, then top to bottom. `{monitor}` and the Phase 3 Fullscreen list use this order.
+
+### Overlay rendering
+
+Plain GDI. Each frame stays selected in a memory DC. A paint composes only the invalid rectangles, in bands of 128 rows, in one shared band buffer:
+
+1. Copy the frame band.
+2. Dim it: `GdiAlphaBlend` of a 1x1 black bitmap at `dim_opacity`.
+3. Copy the selection part again, undimmed.
+4. Draw the border (two 1 px lines just outside the selection, so no captured pixel is covered) and the size readout.
+5. Blit the band to the window.
+
+During a drag only the area that changed is invalidated: the XOR of the old and new selection, both borders and both readout boxes. No second full-size bitmap exists.
+
+Direct2D was tried first and dropped (PERF.md, Phase 2). Hardware render targets load the GPU driver: the overlay showed about 140 ms later and the process committed about 126,000 KB more. Software render targets committed about 110,000 KB more. Phase 4 needs anti-aliased strokes; that phase decides how to draw them (Direct2D on a DC render target only while annotating is the first candidate).
+
+### Input (Phase 2)
+
+| Input | Result |
+|---|---|
+| Drag | Selects a region. It can cross monitors, also monitors with different scaling |
+| Click without a drag (3 px or less) | Clears the selection |
+| Enter, double-click inside the selection | Confirm: runs `on_confirm` |
+| Ctrl+C | Copy |
+| Right-click | Clears the selection; with none, cancels |
+| Esc, Alt+F4 | Cancel |
+| Display change while open | Cancel, logged |
+
+The readout shows the selection size in physical pixels, and after the mouse is released "Enter to finish, Esc to cancel". The Phase 4 toolbar replaces that hint.
+
+### Foreground
+
+Windows lets a process take the foreground only in some cases. The daemon's keyboard hook does not make the daemon or PicoShot.exe the last input receiver, so a plain `SetForegroundWindow` fails after the hotkey (21 of 21 runs). PicoShot.exe then injects a zero-distance mouse move with `SendInput`, which makes it the last input receiver, and retries; that worked in 21 of 21 runs. Attaching to the foreground thread's input is the last fallback. Without the foreground the overlay still shows topmost, and a click on it gives it the keyboard.
+
+### Export
+
+| Action | Clipboard | File |
+|---|---|---|
+| Confirm | if `on_confirm` has `copy` | if `on_confirm` has `save`, or `auto_save` is true |
+| Copy (Ctrl+C) | always | if `auto_save` is true |
+| Cancel | no | no |
+
+- The crop is copied out of the frames at native pixels. Areas no monitor covers are black.
+- Encoding uses WIC, 24-bit output for PNG, JPG and BMP. When the file is PNG, the same bytes go to the clipboard.
+- Clipboard: the registered `PNG` format and `CF_DIBV5` (32-bit, bottom-up, alpha 255). Windows derives `CF_DIB` and `CF_BITMAP`. The clipboard keeps the data after the process exits.
+- Files are created with `CREATE_NEW`, so an existing file is never overwritten (see SETTINGS.md, `filename_pattern`).
+
+### Errors the user sees
+
+PicoShot.exe has no tray icon. It sends errors to the daemon with `WM_COPYDATA` (internal command 101), and the daemon shows them as tray notifications. Without a daemon it shows a message box.
+
+| Situation | Message |
+|---|---|
+| Screen grab failed | "PicoShot could not capture the screen." |
+| Overlay windows failed | "PicoShot could not open the capture overlay." |
+| Save folder unresolvable, cannot be created, file write failed | "Screenshot not saved ..." with the folder and the Windows error code |
+| Clipboard held by another program for 0.5 s | "Screenshot not copied: another program is holding the clipboard." |
+| Out of memory for the crop | "Screenshot not copied or saved: out of memory." |
 
 ## Settings file sharing
 

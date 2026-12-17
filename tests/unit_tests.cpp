@@ -1,4 +1,5 @@
-// Unit tests for src/common: INI read/write, settings validation, hotkey strings.
+// Unit tests for src/common and src/core: INI read/write, settings validation, hotkey
+// strings, file name patterns, crop, encode, unique file names.
 // Plain asserts, no framework. Exit code = number of failures.
 #include <windows.h>
 #include <stdio.h>
@@ -6,6 +7,10 @@
 #include "common/hotkey_spec.h"
 #include "common/ini.h"
 #include "common/settings.h"
+#include "core/capture.h"
+#include "core/export.h"
+#include "core/filename.h"
+#include <wincodec.h>
 
 static int g_failures, g_checks;
 
@@ -256,6 +261,132 @@ static void TestHotkeys()
     CHECK(!ParseHotkey(L"", &h));
 }
 
+static void TestFilePattern()
+{
+    NameTokens t = {};
+    t.time.wYear = 2026; t.time.wMonth = 3; t.time.wDay = 7;
+    t.time.wHour = 9; t.time.wMinute = 5; t.time.wSecond = 4; t.time.wMilliseconds = 42;
+    t.mode = L"region";
+    t.monitor = 2;
+    wchar_t out[128];
+    CHECK(ExpandPattern(L"PicoShot_{yyyy}-{MM}-{dd}_{HH}-{mm}-{ss}", &t, 1, out, 128));
+    CHECK(wcscmp(out, L"PicoShot_2026-03-07_09-05-04") == 0);
+    CHECK(ExpandPattern(L"{ms}_{n}_{mode}_{monitor}", &t, 12, out, 128));
+    CHECK(wcscmp(out, L"042_12_region_2") == 0);
+    CHECK(ExpandPattern(L"a{unknown}b{c", &t, 1, out, 128));   // unknown and unclosed stay as typed
+    CHECK(wcscmp(out, L"a{unknown}b{c") == 0);
+    CHECK(ExpandPattern(L"", &t, 1, out, 128) && out[0] == 0);
+    CHECK(!ExpandPattern(L"{yyyy}{yyyy}", &t, 1, out, 8));        // does not fit
+    CHECK(ExpandPattern(L"{yyyy}", &t, 1, out, 5) && wcscmp(out, L"2026") == 0);
+    CHECK(PatternHasCounter(L"shot_{n}") && !PatternHasCounter(L"shot_{N}") && !PatternHasCounter(L"{nn}"));
+    wchar_t sub[8];
+    DateSubfolder(&t.time, sub);
+    CHECK(wcscmp(sub, L"2026-03") == 0);
+}
+
+// Two monitors side by side with different heights, like 1920x1080 next to a portrait
+// 1080x1920: the crop across the gap below the shorter one must be black.
+static void TestCrop()
+{
+    MonitorFrame f[2] = {};
+    SetRect(&f[0].rc, 0, 0, 4, 2);
+    SetRect(&f[1].rc, 4, -1, 6, 4);
+    CHECK(ImageAlloc(&f[0].img, 4, 2) && ImageAlloc(&f[1].img, 2, 5));
+    for (int y = 0; y < 2; y++) for (int x = 0; x < 4; x++) f[0].img.px[y * 4 + x] = 0x100 * (DWORD)x + (DWORD)y;
+    for (int y = 0; y < 5; y++) for (int x = 0; x < 2; x++) f[1].img.px[y * 2 + x] = 0x10000 * (DWORD)(x + 1) + (DWORD)y;
+    RECT r = { 2, 0, 6, 3 };   // 4x3: rows 0-1 cross both monitors, row 2 only the right one
+    Image out;
+    CHECK(FramesCrop(f, 2, r, &out));
+    CHECK(out.w == 4 && out.h == 3);
+    CHECK(out.px[0] == (0xFF000000u | 0x200));            // (2,0) from monitor 1
+    CHECK(out.px[1 * 4 + 1] == (0xFF000000u | 0x301));    // (3,1)
+    CHECK(out.px[0 * 4 + 2] == (0xFF000000u | 0x10001));  // (4,0) is row 1 of monitor 2
+    CHECK(out.px[2 * 4 + 3] == (0xFF000000u | 0x20003));  // (5,2)
+    CHECK(out.px[2 * 4 + 0] == 0xFF000000u);              // (2,2): no monitor, black
+    CHECK(FramesBestMonitor(f, 2, r) == 2);               // 8 pixels on monitor 2, 4 on monitor 1
+    RECT left = { 0, 0, 3, 2 };
+    CHECK(FramesBestMonitor(f, 2, left) == 1);
+    ImageFree(&out);
+    FramesFree(f, 2);
+}
+
+static bool DecodeSize(const EncodedImage* e, UINT* w, UINT* h, DWORD* firstPixel)
+{
+    IWICImagingFactory* f = nullptr;
+    IWICStream* st = nullptr;
+    IWICBitmapDecoder* dec = nullptr;
+    IWICBitmapFrameDecode* fr = nullptr;
+    IWICFormatConverter* conv = nullptr;
+    void* p = GlobalLock(e->mem);
+    HRESULT hr = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&f));
+    if (SUCCEEDED(hr)) hr = f->CreateStream(&st);
+    if (SUCCEEDED(hr)) hr = st->InitializeFromMemory((BYTE*)p, (DWORD)e->size);
+    if (SUCCEEDED(hr)) hr = f->CreateDecoderFromStream(st, nullptr, WICDecodeMetadataCacheOnDemand, &dec);
+    if (SUCCEEDED(hr)) hr = dec->GetFrame(0, &fr);
+    if (SUCCEEDED(hr)) hr = fr->GetSize(w, h);
+    if (SUCCEEDED(hr)) hr = f->CreateFormatConverter(&conv);
+    if (SUCCEEDED(hr)) hr = conv->Initialize(fr, GUID_WICPixelFormat32bppBGR, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom);
+    WICRect one = { 0, 0, 1, 1 };
+    if (SUCCEEDED(hr)) hr = conv->CopyPixels(&one, 4, 4, (BYTE*)firstPixel);
+    if (conv) conv->Release();
+    if (fr) fr->Release();
+    if (dec) dec->Release();
+    if (st) st->Release();
+    if (f) f->Release();
+    GlobalUnlock(e->mem);
+    return SUCCEEDED(hr);
+}
+
+static void TestEncodeAndSave()
+{
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    Image img;
+    CHECK(ImageAlloc(&img, 33, 17));
+    for (int i = 0; i < 33 * 17; i++) img.px[i] = 0xFF123456;
+    const int formats[3] = { FORMAT_PNG, FORMAT_JPG, FORMAT_BMP };
+    for (int k = 0; k < 3; k++) {
+        EncodedImage e;
+        CHECK(SUCCEEDED(EncodeImage(&img, formats[k], 92, &e)) && e.size > 0);
+        UINT w = 0, h = 0;
+        DWORD px = 0;
+        CHECK(DecodeSize(&e, &w, &h, &px));
+        CHECK(w == 33 && h == 17);
+        if (formats[k] != FORMAT_JPG) CHECK((px & 0xFFFFFF) == 0x123456);   // lossless formats keep the pixel
+        EncodedFree(&e);
+    }
+
+    wchar_t dir[MAX_PATH];
+    GetTempPathW(MAX_PATH, dir);
+    lstrcatW(dir, L"picoshot_unit");
+    CreateDirectoryW(dir, nullptr);
+    NameTokens t = {};
+    t.time.wYear = 2026; t.time.wMonth = 1; t.time.wDay = 2;
+    t.mode = L"region";
+    t.monitor = 1;
+    const char data[] = "abc";
+    wchar_t p1[MAX_PATH], p2[MAX_PATH], p3[MAX_PATH], c1[MAX_PATH], c2[MAX_PATH];
+    CHECK(SaveUnique(dir, L"shot_{yyyy}", &t, L"png", data, 3, p1, MAX_PATH) == ERROR_SUCCESS);
+    CHECK(SaveUnique(dir, L"shot_{yyyy}", &t, L"png", data, 3, p2, MAX_PATH) == ERROR_SUCCESS);
+    CHECK(SaveUnique(dir, L"shot_{yyyy}", &t, L"png", data, 3, p3, MAX_PATH) == ERROR_SUCCESS);
+    CHECK(wcsstr(p1, L"\\shot_2026.png") != nullptr);
+    CHECK(wcsstr(p2, L"\\shot_2026_2.png") != nullptr);
+    CHECK(wcsstr(p3, L"\\shot_2026_3.png") != nullptr);
+    CHECK(SaveUnique(dir, L"c{n}", &t, L"jpg", data, 3, c1, MAX_PATH) == ERROR_SUCCESS);
+    CHECK(SaveUnique(dir, L"c{n}", &t, L"jpg", data, 3, c2, MAX_PATH) == ERROR_SUCCESS);
+    CHECK(wcsstr(c1, L"\\c1.jpg") != nullptr && wcsstr(c2, L"\\c2.jpg") != nullptr);
+    WIN32_FILE_ATTRIBUTE_DATA fa;
+    CHECK(GetFileAttributesExW(p1, GetFileExInfoStandard, &fa) && fa.nFileSizeLow == 3);
+    wchar_t bad[MAX_PATH];
+    lstrcpyW(bad, dir);
+    lstrcatW(bad, L"\\missing\\folder");
+    CHECK(SaveUnique(bad, L"x", &t, L"png", data, 3, c1, MAX_PATH) == ERROR_PATH_NOT_FOUND);
+    DeleteFileW(p1); DeleteFileW(p2); DeleteFileW(p3); DeleteFileW(c2);
+    lstrcpyW(c1, dir); lstrcatW(c1, L"\\c1.jpg"); DeleteFileW(c1);
+    RemoveDirectoryW(dir);
+    ImageFree(&img);
+    CoUninitialize();
+}
+
 int main()
 {
     TestIniRead();
@@ -266,6 +397,9 @@ int main()
     TestSettingsEmpty();
     TestSettingsInvalid();
     TestHotkeys();
+    TestFilePattern();
+    TestCrop();
+    TestEncodeAndSave();
     printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures;
 }

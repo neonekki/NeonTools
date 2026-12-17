@@ -23,6 +23,18 @@ enum PicoShotCommand {
     PICOSHOT_CMD_CAPTURE = 6,      // reserved, not in v1. Returns 0
     PICOSHOT_CMD_GET_VERSION = 7,  // returns (major << 16) | (minor << 8) | patch
     PICOSHOT_CMD_INTERNAL_ALREADY_RUNNING = 100,   // sent by a second PicoShotd.exe; not for Toolkit
+    PICOSHOT_CMD_INTERNAL_NOTIFY = 101,  // WM_COPYDATA only, from PicoShot.exe: lpData is a
+                                        // PicoShotNotify. Shows a tray notification. Returns 1
+};
+
+// Payload of PICOSHOT_CMD_INTERNAL_NOTIFY. The capture process has no tray icon, so it asks
+// the daemon to show its errors (a failed save, a busy clipboard).
+#define PICOSHOT_NOTIFY_INFO 0
+#define PICOSHOT_NOTIFY_WARNING 1
+#define PICOSHOT_NOTIFY_ERROR 2
+struct PicoShotNotify {
+    unsigned level;          // PICOSHOT_NOTIFY_*
+    wchar_t text[256];       // zero-terminated
 };
 
 // GET_STATUS result: flags in bits 0-15, last error code (PicoShotError) in bits 16-31.

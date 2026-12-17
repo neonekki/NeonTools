@@ -108,11 +108,23 @@ Read by PicoShot.exe from Phase 2 on.
 |---|---|---|---|---|
 | `auto_save` | bool | `true` | | Every capture that ends with Copy or Confirm is also saved to `folder`, whatever `on_confirm` says |
 | `folder` | path | `%PICTURES%\PicoShot` | Up to 259 characters | `%PICTURES%` at the start is the Pictures known folder (follows OneDrive). Other `%VAR%` environment variables expand. Created if missing |
-| `subfolder_by_date` | bool | `false` | | Save into a `yyyy-MM` subfolder |
+| `subfolder_by_date` | bool | `false` | | Save into a `yyyy-MM` subfolder, created when missing |
 | `format` | choice | `png` | `png`, `jpg`, `bmp` | Encoded with WIC |
 | `jpeg_quality` | integer | `92` | 1 to 100 | Only for `jpg` |
-| `filename_pattern` | text | `PicoShot_{yyyy}-{MM}-{dd}_{HH}-{mm}-{ss}` | Up to 127 characters, none of `\ / : * ? " < > \|` | Tokens: `{yyyy} {MM} {dd} {HH} {mm} {ss} {ms}`, `{n}` (counter), `{mode}`, `{monitor}`. The extension comes from `format` |
-| `on_conflict` | choice | `append_number` | `append_number` | An existing file is never overwritten: `_2`, `_3` and so on are added |
+| `filename_pattern` | text | `PicoShot_{yyyy}-{MM}-{dd}_{HH}-{mm}-{ss}` | Up to 127 characters, none of `\ / : * ? " < > \|` | Tokens below. The extension comes from `format` |
+| `on_conflict` | choice | `append_number` | `append_number` | An existing file is never overwritten. A pattern without `{n}` gets `_2`, `_3` and so on |
+
+`filename_pattern` tokens are case-sensitive:
+
+| Token | Value |
+|---|---|
+| `{yyyy}` `{MM}` `{dd}` | Year, month, day of the capture, local time |
+| `{HH}` `{mm}` `{ss}` `{ms}` | Hour (24 h), minute, second, millisecond (3 digits) |
+| `{n}` | The lowest number from 1 that gives a file name not taken yet in the folder |
+| `{mode}` | `region`, `window` or `fullscreen` |
+| `{monitor}` | Number of the monitor holding most of the capture: the primary monitor is 1, the others follow left to right, then top to bottom |
+
+Any other `{word}` stays in the name as typed.
 | `save_as_remember_last_folder` | bool | `true` | | Save As opens in the folder used last time |
 
 ## [clipboard]
