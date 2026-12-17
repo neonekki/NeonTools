@@ -1,0 +1,11 @@
+#include <windows.h>
+#include "version.h"
+#include "resource_ids.h"
+
+// settings.default.ini is embedded so a first run can create the user file
+// even when the file next to the exe is missing.
+IDR_DEFAULT_SETTINGS RCDATA "settings.default.ini"
+
+#define PICOSHOT_FILE_DESC "PicoShot background listener"
+#define PICOSHOT_ORIG_NAME "PicoShotd.exe"
+#include "version_block.rc"

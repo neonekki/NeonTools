@@ -1,0 +1,6 @@
+#include <windows.h>
+#include "version.h"
+
+#define PICOSHOT_FILE_DESC "PicoShot capture"
+#define PICOSHOT_ORIG_NAME "PicoShot.exe"
+#include "version_block.rc"

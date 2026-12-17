@@ -1,0 +1,459 @@
+// PicoShotd.exe: the resident listener.
+//
+// One thread, one hidden top-level window, blocked in GetMessage. No timers, no polling,
+// no network. It arms the hotkey, shows the tray icon, answers Toolkit commands,
+// keeps the start-with-Windows entry in step with settings.ini, and starts
+// PicoShot.exe --capture on each hotkey press.
+//
+// Command line:
+//   PicoShotd.exe                     normal start
+//   PicoShotd.exe --quit              ask a running daemon to exit, wait up to 5 s
+//   PicoShotd.exe --settings <path>   use another settings.ini (development and tests)
+#include <windows.h>
+#include <shellapi.h>
+#include "common/log.h"
+#include "common/paths.h"
+#include "common/protocol.h"
+#include "common/settings.h"
+#include "daemon/hotkey.h"
+#include "daemon/startup.h"
+#include "daemon/tray.h"
+#include "resource_ids.h"
+#include "version.h"
+
+struct DaemonState {
+    HINSTANCE inst;
+    HWND hwnd;
+    HANDLE instanceMutex;
+    UINT commandMsg;
+    UINT taskbarCreatedMsg;
+    Settings settings;
+    bool settingsWarning;
+    bool hotkeyActive;
+    int lastError;
+};
+static DaemonState g;
+
+static const wchar_t kTitle[] = L"PicoShot";
+
+// ---- helpers ----
+
+static void Notify(DWORD flags, const wchar_t* fmt, ...)
+{
+    wchar_t text[512];
+    va_list a;
+    va_start(a, fmt);
+    wvsprintfW(text, fmt, a);
+    va_end(a);
+    if (flags == NIIF_ERROR || flags == NIIF_WARNING) LogError(L"%s", text);
+    TrayBalloon(g.hwnd, flags, kTitle, text);
+}
+
+static void UpdateTray()
+{
+    wchar_t tip[128];
+    TrayState state;
+    if (!g.settings.enabled) {
+        state = TRAY_DISABLED;
+        lstrcpyW(tip, L"PicoShot: disabled");
+    } else if (!g.hotkeyActive) {
+        state = TRAY_WARNING;
+        wsprintfW(tip, L"PicoShot: %s unavailable", g.settings.hotkeyText);
+    } else {
+        state = TRAY_OK;
+        wsprintfW(tip, L"PicoShot: %s", g.settings.hotkeyText);
+    }
+    TraySetState(g.hwnd, state, tip);
+}
+
+static bool LaunchExplorer(const wchar_t* target)
+{
+    // explorer.exe opens a folder, or a file with its default app. Using it keeps the
+    // shell's COM and handler DLLs out of the daemon, so idle memory stays low.
+    wchar_t exe[MAX_PATH], cmd[MAX_PATH * 2 + 32];
+    UINT n = GetWindowsDirectoryW(exe, MAX_PATH);
+    if (n == 0 || n > MAX_PATH - 16) return false;
+    lstrcatW(exe, L"\\explorer.exe");
+    wsprintfW(cmd, L"\"%s\" \"%s\"", exe, target);
+    STARTUPINFOW si = { sizeof(si) };
+    PROCESS_INFORMATION pi;
+    if (!CreateProcessW(exe, cmd, nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) return false;
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return true;
+}
+
+static void TrimWorkingSet()
+{
+    SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);
+}
+
+// ---- settings ----
+
+// Creates settings.ini from the embedded settings.default.ini if it does not exist.
+static bool EnsureSettingsFile()
+{
+    const wchar_t* path = PathSettingsFile();
+    if (GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES) return true;
+    DWORD e = GetLastError();
+    if (e != ERROR_FILE_NOT_FOUND && e != ERROR_PATH_NOT_FOUND) return false;
+    if (!PathEnsureDir(PathSettingsDir())) return false;
+
+    HRSRC res = FindResourceW(g.inst, MAKEINTRESOURCEW(IDR_DEFAULT_SETTINGS), RT_RCDATA);
+    HGLOBAL mem = res ? LoadResource(g.inst, res) : nullptr;
+    const void* data = mem ? LockResource(mem) : nullptr;
+    DWORD size = res ? SizeofResource(g.inst, res) : 0;
+    if (!data || !size) return false;
+
+    HANDLE f = CreateFileW(path, GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_FILE_EXISTS;
+    DWORD written = 0;
+    BOOL ok = WriteFile(f, data, size, &written, nullptr) && written == size;
+    CloseHandle(f);
+    if (!ok) DeleteFileW(path);
+    LogDebug(L"created %s from defaults", path);
+    return ok != FALSE;
+}
+
+static void ArmHotkey()
+{
+    HotkeyDisarm(g.hwnd);
+    g.hotkeyActive = false;
+    if (!g.settings.enabled) return;
+
+    const HotkeySpec* hk = &g.settings.hotkey;
+    bool snip = IsWindowsSnipHotkey(hk);
+    bool takeover = snip && g.settings.takeoverWindowsHandler;
+    DWORD err = 0;
+    HotkeyArmResult r = HotkeyArm(g.hwnd, hk, takeover, &err);
+    if (r == ARM_OK) {
+        g.hotkeyActive = true;
+        LogDebug(L"hotkey %s armed (%s)", g.settings.hotkeyText, takeover ? L"keyboard hook" : L"RegisterHotKey");
+    } else if (r == ARM_HOOK_FAILED) {
+        g.lastError = PICOSHOT_ERR_HOOK_FAILED;
+        Notify(NIIF_ERROR, L"Could not take over %s (error %lu). Choose Restart in the tray menu to try again.",
+               g.settings.hotkeyText, err);
+    } else {
+        g.lastError = PICOSHOT_ERR_HOTKEY_TAKEN;
+        if (snip)
+            Notify(NIIF_WARNING, L"Windows uses Win+Shift+S. Set takeover_windows_handler=true or pick another hotkey in settings.ini.");
+        else
+            Notify(NIIF_WARNING, L"%s is already used by another program (error %lu). Close it, or pick another hotkey in settings.ini.",
+                   g.settings.hotkeyText, err);
+    }
+}
+
+// Reads settings.ini and applies everything. lastError ends as the most recent problem.
+static void LoadAndApply()
+{
+    g.lastError = PICOSHOT_ERR_NONE;
+    g.settingsWarning = false;
+    SettingsDefaults(&g.settings);
+
+    if (!EnsureSettingsFile()) {
+        g.lastError = PICOSHOT_ERR_SETTINGS_WRITE;
+        g.settingsWarning = true;
+        Notify(NIIF_WARNING, L"Could not create %s. PicoShot uses default settings.", PathSettingsFile());
+    }
+
+    IniDoc doc;
+    IniInit(&doc);
+    IniLoadResult lr = IniLoadFile(&doc, PathSettingsFile());
+    if (lr == INI_OK) {
+        SettingsReport rep;
+        SettingsLoad(&g.settings, &doc, &rep);
+        LogSetLevel(g.settings.logLevel);
+        if (rep.invalidCount) {
+            g.lastError = PICOSHOT_ERR_SETTINGS_INVALID;
+            g.settingsWarning = true;
+            Notify(NIIF_WARNING, L"settings.ini has %d invalid value(s), defaults are used for them. First: %s",
+                   rep.invalidCount, rep.firstInvalid);
+        }
+        if (g.settings.schemaVersion > PICOSHOT_SCHEMA_VERSION) {
+            g.lastError = PICOSHOT_ERR_SETTINGS_NEWER;
+            g.settingsWarning = true;
+            Notify(NIIF_WARNING, L"settings.ini is from a newer PicoShot (schema %d). Update PicoShot; unknown settings are ignored.",
+                   g.settings.schemaVersion);
+        }
+    } else if (lr != INI_MISSING) {
+        g.lastError = PICOSHOT_ERR_SETTINGS_UNREADABLE;
+        g.settingsWarning = true;
+        Notify(NIIF_WARNING, L"settings.ini could not be read%s. PicoShot uses default settings.",
+               lr == INI_BAD_ENCODING ? L" (not UTF-8)" : L"");
+    }
+    IniFree(&doc);
+    LogSetLevel(g.settings.logLevel);
+    LogDebug(L"settings loaded from %s", PathSettingsFile());
+
+    if (!StartupApply(g.settings.startWithWindows)) {
+        g.lastError = PICOSHOT_ERR_STARTUP_KEY;
+        Notify(NIIF_WARNING, L"Could not update the start-with-Windows entry.");
+    }
+    ArmHotkey();
+    UpdateTray();
+}
+
+// Writes [general] enabled to settings.ini, keeping every other line, then applies it.
+static void SetEnabled(bool on)
+{
+    g.settings.enabled = on;
+    IniDoc doc;
+    IniInit(&doc);
+    IniLoadResult lr = IniLoadFile(&doc, PathSettingsFile());
+    bool saved = (lr == INI_OK || lr == INI_MISSING) && PathEnsureDir(PathSettingsDir())
+              && IniSet(&doc, L"general", L"enabled", on ? L"true" : L"false")
+              && IniSaveFile(&doc, PathSettingsFile());
+    IniFree(&doc);
+    if (!saved) {
+        g.lastError = PICOSHOT_ERR_SETTINGS_WRITE;
+        Notify(NIIF_WARNING, L"Could not save enabled=%s to settings.ini. The change lasts until PicoShot restarts.",
+               on ? L"true" : L"false");
+    }
+    ArmHotkey();
+    UpdateTray();
+}
+
+static LRESULT Status()
+{
+    LRESULT flags = PICOSHOT_STATUS_RUNNING;
+    if (g.settings.enabled) flags |= PICOSHOT_STATUS_ENABLED;
+    if (g.hotkeyActive) flags |= PICOSHOT_STATUS_HOTKEY_ACTIVE;
+    if (HotkeyIsHooked()) flags |= PICOSHOT_STATUS_TAKEOVER_ACTIVE;
+    if (g.settingsWarning) flags |= PICOSHOT_STATUS_SETTINGS_WARNING;
+    if (StartupIsRegistered()) flags |= PICOSHOT_STATUS_STARTUP_REGISTERED;
+    return flags | ((LRESULT)(g.lastError & 0xFFFF) << 16);
+}
+
+// ---- capture spawn ----
+
+static void Trigger()
+{
+    if (!g.settings.enabled) return;
+    // A capture is already open: ignore the press (the capture process also checks).
+    HANDLE m = OpenMutexW(SYNCHRONIZE, FALSE, PICOSHOT_CAPTURE_MUTEX);
+    if (m) {
+        CloseHandle(m);
+        LogDebug(L"hotkey pressed while a capture is open, ignored");
+        return;
+    }
+    LARGE_INTEGER t0;
+    QueryPerformanceCounter(&t0);
+    wchar_t exe[MAX_PATH], cmd[MAX_PATH * 3];
+    wsprintfW(exe, L"%s\\PicoShot.exe", PathExeDir());
+    wsprintfW(cmd, L"\"%s\" --capture --t0 %I64d", exe, t0.QuadPart);
+    if (PathSettingsOverridden()) {
+        lstrcatW(cmd, L" --settings \"");
+        lstrcatW(cmd, PathSettingsFile());
+        lstrcatW(cmd, L"\"");
+    }
+    STARTUPINFOW si = { sizeof(si) };
+    PROCESS_INFORMATION pi;
+    if (!CreateProcessW(exe, cmd, nullptr, nullptr, FALSE, 0, nullptr, PathExeDir(), &si, &pi)) {
+        DWORD err = GetLastError();
+        g.lastError = PICOSHOT_ERR_SPAWN_FAILED;
+        Notify(NIIF_ERROR, L"Could not start PicoShot.exe (error %lu). Reinstall PicoShot.", err);
+        return;
+    }
+    AllowSetForegroundWindow(pi.dwProcessId);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    LogDebug(L"capture started, pid %lu", pi.dwProcessId);
+}
+
+// ---- tray menu actions ----
+
+static void OpenSettings()
+{
+    if (!EnsureSettingsFile() || !LaunchExplorer(PathSettingsFile()))
+        Notify(NIIF_WARNING, L"Could not open %s.", PathSettingsFile());
+}
+
+static void OpenSaveFolder()
+{
+    wchar_t folder[MAX_PATH];
+    if (!PathExpandFolder(g.settings.folder, folder, MAX_PATH) || !PathEnsureDir(folder)) {
+        Notify(NIIF_WARNING, L"The save folder %s could not be created.", g.settings.folder);
+        return;
+    }
+    if (!LaunchExplorer(folder)) Notify(NIIF_WARNING, L"Could not open %s.", folder);
+}
+
+static bool StartSelf()
+{
+    wchar_t exe[MAX_PATH], cmd[MAX_PATH * 3];
+    wsprintfW(exe, L"%s\\PicoShotd.exe", PathExeDir());
+    wsprintfW(cmd, L"\"%s\"", exe);
+    if (PathSettingsOverridden()) {
+        lstrcatW(cmd, L" --settings \"");
+        lstrcatW(cmd, PathSettingsFile());
+        lstrcatW(cmd, L"\"");
+    }
+    STARTUPINFOW si = { sizeof(si) };
+    PROCESS_INFORMATION pi;
+    if (!CreateProcessW(exe, cmd, nullptr, nullptr, FALSE, 0, nullptr, PathExeDir(), &si, &pi)) return false;
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return true;
+}
+
+// Restart = release everything, start a fresh daemon, exit.
+static void Restart()
+{
+    HotkeyDisarm(g.hwnd);
+    TrayRemove(g.hwnd);
+    CloseHandle(g.instanceMutex);   // the new instance must be able to take it
+    g.instanceMutex = nullptr;
+    if (StartSelf()) {
+        DestroyWindow(g.hwnd);
+        return;
+    }
+    DWORD err = GetLastError();
+    g.instanceMutex = CreateMutexW(nullptr, FALSE, PICOSHOT_DAEMON_MUTEX);
+    TrayAdd(g.hwnd);
+    ArmHotkey();
+    UpdateTray();
+    Notify(NIIF_ERROR, L"Restart failed (error %lu). PicoShot keeps running.", err);
+}
+
+static void OnTrayMenu()
+{
+    wchar_t version[64];
+    wsprintfW(version, L"PicoShot %s", PICOSHOT_VERSION_W);
+    switch (TrayShowMenu(g.hwnd, g.settings.enabled, version)) {
+    case IDM_ENABLED: SetEnabled(!g.settings.enabled); break;
+    case IDM_OPEN_SETTINGS: OpenSettings(); break;
+    case IDM_OPEN_FOLDER: OpenSaveFolder(); break;
+    case IDM_RESTART: Restart(); return;
+    case IDM_QUIT: DestroyWindow(g.hwnd); return;
+    }
+    TrimWorkingSet();   // the menu pulls in some pages; give them back
+}
+
+// ---- commands from Toolkit ----
+
+static LRESULT HandleCommand(WPARAM cmd)
+{
+    LogDebug(L"command %u", (unsigned)cmd);
+    switch (cmd) {
+    case PICOSHOT_CMD_RELOAD: LoadAndApply(); return 1;
+    case PICOSHOT_CMD_ENABLE: SetEnabled(true); return 1;
+    case PICOSHOT_CMD_DISABLE: SetEnabled(false); return 1;
+    case PICOSHOT_CMD_GET_STATUS: return Status();
+    case PICOSHOT_CMD_QUIT: PostMessageW(g.hwnd, WM_CLOSE, 0, 0); return 1;
+    case PICOSHOT_CMD_GET_VERSION:
+        return (PICOSHOT_VERSION_MAJOR << 16) | (PICOSHOT_VERSION_MINOR << 8) | PICOSHOT_VERSION_PATCH;
+    case PICOSHOT_CMD_INTERNAL_ALREADY_RUNNING:
+        Notify(NIIF_INFO, L"PicoShot is already running. Press %s to capture.", g.settings.hotkeyText);
+        return 1;
+    default: return 0;   // includes the reserved CAPTURE
+    }
+}
+
+// ---- window ----
+
+static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+{
+    if (msg == g.commandMsg && msg) return HandleCommand(wp);
+    if (msg == g.taskbarCreatedMsg && msg) {   // Explorer restarted: the icon is gone, add it again
+        TrayAdd(hwnd);
+        UpdateTray();
+        LogDebug(L"TaskbarCreated: tray icon added again");
+        return 0;
+    }
+    switch (msg) {
+    case WM_HOTKEY:
+        if (wp == PICOSHOT_HOTKEY_ID) Trigger();
+        return 0;
+    case WM_PICOSHOT_TRIGGER:
+        Trigger();
+        return 0;
+    case WM_PICOSHOT_TRAY:
+        if (LOWORD(lp) == WM_RBUTTONUP || LOWORD(lp) == WM_LBUTTONUP) OnTrayMenu();
+        return 0;
+    case WM_COPYDATA:
+        return HandleCommand((WPARAM)((const COPYDATASTRUCT*)lp)->dwData);
+    case WM_CLOSE:
+        DestroyWindow(hwnd);
+        return 0;
+    case WM_DESTROY:
+        HotkeyDisarm(hwnd);
+        TrayRemove(hwnd);
+        PostQuitMessage(0);
+        return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+// --quit: ask a running daemon to exit and wait for it.
+static int QuitRunning()
+{
+    HWND hwnd = FindWindowW(PICOSHOT_DAEMON_WINDOW_CLASS, nullptr);
+    if (!hwnd) return 0;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    HANDLE p = OpenProcess(SYNCHRONIZE, FALSE, pid);
+    DWORD_PTR result = 0;
+    SendMessageTimeoutW(hwnd, RegisterWindowMessageW(PICOSHOT_COMMAND_MESSAGE), PICOSHOT_CMD_QUIT, 0,
+                        SMTO_ABORTIFHUNG, 5000, &result);
+    DWORD wait = p ? WaitForSingleObject(p, 5000) : WAIT_OBJECT_0;
+    if (p) CloseHandle(p);
+    return wait == WAIT_OBJECT_0 ? 0 : 1;
+}
+
+int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
+{
+    g.inst = inst;
+    int argc = 0;
+    wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    const wchar_t* settingsOverride = nullptr;
+    bool quit = false;
+    for (int i = 1; argv && i < argc; i++) {
+        if (!lstrcmpiW(argv[i], L"--quit")) quit = true;
+        else if (!lstrcmpiW(argv[i], L"--settings") && i + 1 < argc) settingsOverride = argv[++i];
+    }
+
+    if (!PathsInit(settingsOverride)) {
+        MessageBoxW(nullptr, L"PicoShot could not find its settings folder (%APPDATA%).", kTitle, MB_OK | MB_ICONERROR);
+        return 1;
+    }
+    if (argv) LocalFree(argv);
+    if (quit) return QuitRunning();
+
+    g.instanceMutex = CreateMutexW(nullptr, FALSE, PICOSHOT_DAEMON_MUTEX);
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        HWND other = FindWindowW(PICOSHOT_DAEMON_WINDOW_CLASS, nullptr);
+        DWORD_PTR r;
+        if (other)
+            SendMessageTimeoutW(other, RegisterWindowMessageW(PICOSHOT_COMMAND_MESSAGE),
+                                PICOSHOT_CMD_INTERNAL_ALREADY_RUNNING, 0, SMTO_ABORTIFHUNG, 2000, &r);
+        return 0;
+    }
+
+    g.commandMsg = RegisterWindowMessageW(PICOSHOT_COMMAND_MESSAGE);
+    g.taskbarCreatedMsg = RegisterWindowMessageW(L"TaskbarCreated");
+
+    WNDCLASSW wc = {};
+    wc.lpfnWndProc = WndProc;
+    wc.hInstance = inst;
+    wc.lpszClassName = PICOSHOT_DAEMON_WINDOW_CLASS;
+    // Hidden top-level window, not HWND_MESSAGE: message-only windows miss the
+    // TaskbarCreated broadcast, and FindWindow does not see them.
+    if (!RegisterClassW(&wc) ||
+        !(g.hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, PICOSHOT_DAEMON_WINDOW_CLASS, kTitle, WS_POPUP,
+                                   0, 0, 0, 0, nullptr, nullptr, inst, nullptr))) {
+        MessageBoxW(nullptr, L"PicoShot could not start (window creation failed).", kTitle, MB_OK | MB_ICONERROR);
+        return 1;
+    }
+
+    TrayAdd(g.hwnd);
+    LoadAndApply();
+    TrimWorkingSet();
+
+    MSG m;
+    while (GetMessageW(&m, nullptr, 0, 0) > 0) {
+        TranslateMessage(&m);
+        DispatchMessageW(&m);
+    }
+    if (g.instanceMutex) CloseHandle(g.instanceMutex);
+    return 0;
+}
