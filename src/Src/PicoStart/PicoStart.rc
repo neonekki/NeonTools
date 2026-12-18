@@ -1,0 +1,3 @@
+// 1: white mark, the exe icon and the tray icon on a dark taskbar. 2: black mark for a light taskbar.
+1 ICON "res\\PicoStart.ico"
+2 ICON "res\\PicoStartDark.ico"

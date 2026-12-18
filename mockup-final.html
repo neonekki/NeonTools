@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Final start menu concept</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+button{font:inherit;cursor:pointer}
+input::placeholder{color:currentColor;opacity:.62}
+input[type=color]{width:30px;height:30px;padding:0;border:0;background:transparent;cursor:pointer}
+input[type=color]::-webkit-color-swatch-wrapper{padding:0}
+input[type=color]::-webkit-color-swatch{border:1px solid rgba(255,255,255,.4);border-radius:999px}
+.fi{font-family:'Segoe Fluent Icons','Segoe MDL2 Assets';font-style:normal;font-weight:400;line-height:1}
+@keyframes rise{from{opacity:0;transform:translateY(64px)}to{opacity:1;transform:none}}
+@keyframes up{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+@keyframes spring{0%{opacity:0;transform:translateY(26px) scale(.9)}60%{opacity:1;transform:translateY(-4px) scale(1.01)}100%{opacity:1;transform:none}}
+@keyframes left{from{opacity:0;transform:translateX(40px)}to{opacity:1;transform:none}}
+@keyframes back{from{opacity:0;transform:translateX(-40px)}to{opacity:1;transform:none}}
+.hit{transition:background .1s,transform .1s}
+.hit:hover{box-shadow:inset 0 0 0 100px rgba(128,128,128,.17)}
+.hit:active{transform:scale(.97)}
+.pin .fi{transition:transform .28s cubic-bezier(.2,1.6,.4,1),text-shadow .2s}
+.pin:hover .fi{transform:translateY(-5px) scale(1.16);text-shadow:0 6px 14px currentColor}
+.pin:active .fi{transform:scale(.82)}
+.still *{animation:none!important;transition:none!important}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</helmet>
+<div class="{{ motion }}" style="width:880px;height:640px;position:relative;overflow:hidden;background:{{ t.wall }};color:{{ t.ink }};font-family:'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif">
+  <div aria-hidden="true" style="position:absolute;left:-80px;top:60px;width:480px;height:480px;border-radius:50%;background:{{ t.blob }};filter:blur(90px);opacity:.6"></div>
+  <div aria-hidden="true" style="position:absolute;left:500px;top:240px;width:420px;height:420px;border-radius:50%;background:#14306e;filter:blur(90px);opacity:.7"></div>
+
+  <sc-if value="{{ shown }}" hint-placeholder-val="{{ true }}">
+    <div onKeyDown="{{ panelKey }}" style="position:absolute;left:130px;bottom:62px;width:620px;height:560px;box-sizing:border-box;display:flex;flex-direction:column;gap:10px;padding:18px;border-radius:34px;background:{{ panel }};backdrop-filter:{{ blur }};border:1px solid {{ t.stroke }};box-shadow:0 18px 44px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.1),0 0 60px {{ halo }};animation:rise .4s cubic-bezier(.1,.9,.2,1)">
+
+      <div style="order:1;flex:1;min-height:0;position:relative;display:flex;flex-direction:column;gap:8px">
+        <sc-if value="{{ home }}" hint-placeholder-val="{{ true }}">
+          <div style="display:flex;flex-direction:column;gap:8px;animation:back .2s cubic-bezier(.1,.9,.2,1)">
+            <div style="display:flex;justify-content:space-between;align-items:center;height:30px">
+              <h2 style="margin:0;padding-left:8px;font-size:14px;font-weight:600">Pinned</h2>
+              <button class="hit" onClick="{{ showAll }}" style="height:28px;padding:0 10px;display:flex;align-items:center;gap:8px;border-radius:999px;border:1px solid transparent;background:{{ t.fill }};color:{{ t.ink }};font-size:12px">All apps <i class="fi" aria-hidden="true" style="font-size:9px">{{ g.next }}</i></button>
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px">
+              <sc-for list="{{ pins }}" as="p" hint-placeholder-count="12">
+                <button class="pin hit" draggable="true" onDragStart="{{ p.drag }}" onDragOver="{{ allowDrop }}" onDrop="{{ p.drop }}" onClick="{{ p.go }}" onContextMenu="{{ p.menu }}" style="height:86px;border:0;border-radius:24px;background:transparent;color:{{ t.ink }};display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;animation:spring .42s {{ p.delay }}ms both">
+                  <sc-if value="{{ p.single }}" hint-placeholder-val="{{ true }}"><i class="fi" aria-hidden="true" style="font-size:30px;color:{{ p.c }}">{{ p.i }}</i></sc-if>
+                  <sc-if value="{{ p.folder }}" hint-placeholder-val="{{ false }}"><span aria-hidden="true" style="display:grid;grid-template-columns:repeat(2,13px);gap:4px;padding:5px;border-radius:12px;background:{{ t.fill }};border:1px solid transparent"><sc-for list="{{ p.mini }}" as="m" hint-placeholder-count="3"><i class="fi" style="font-size:13px;color:{{ m.c }}">{{ m.i }}</i></sc-for></span></sc-if>
+                  <span style="font-size:12px;white-space:nowrap">{{ p.n }}</span>
+                </button>
+              </sc-for>
+            </div>
+          </div>
+          <sc-if value="{{ showRecent }}" hint-placeholder-val="{{ true }}">
+            <div style="display:flex;flex-direction:column;gap:6px;animation:up .25s 90ms both cubic-bezier(.1,.9,.2,1)">
+              <h2 style="margin:0;padding-left:8px;font-size:14px;font-weight:600;line-height:28px">Recent</h2>
+              <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px">
+                <sc-for list="{{ recent }}" as="r" hint-placeholder-count="4">
+                  <button class="hit" onClick="{{ r.go }}" style="height:54px;border:1px solid transparent;border-radius:20px;background:{{ t.fill }};color:{{ t.ink }};display:flex;align-items:center;gap:12px;padding:0 14px;text-align:left;min-width:0">
+                    <i class="fi" aria-hidden="true" style="font-size:22px;color:{{ r.c }}">{{ r.i }}</i>
+                    <span style="display:flex;flex-direction:column;gap:2px;min-width:0"><span style="font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ r.n }}</span><span style="font-size:12px;color:{{ t.sub }}">{{ r.when }}</span></span>
+                  </button>
+                </sc-for>
+              </div>
+            </div>
+          </sc-if>
+        </sc-if>
+
+        <sc-if value="{{ allView }}" hint-placeholder-val="{{ false }}">
+          <div style="flex:1;min-height:0;display:flex;flex-direction:column;gap:8px;animation:left .2s cubic-bezier(.1,.9,.2,1)">
+            <div style="display:flex;justify-content:space-between;align-items:center;height:30px">
+              <h2 style="margin:0;padding-left:8px;font-size:14px;font-weight:600">All apps</h2>
+              <button class="hit" onClick="{{ showHome }}" style="height:28px;padding:0 10px;display:flex;align-items:center;gap:8px;border-radius:999px;border:1px solid transparent;background:{{ t.fill }};color:{{ t.ink }};font-size:12px"><i class="fi" aria-hidden="true" style="font-size:9px">{{ g.prev }}</i> Back</button>
+            </div>
+            <div style="flex:1;min-height:0;overflow-y:auto;scrollbar-width:thin;scrollbar-color:{{ t.stroke }} transparent">
+              <sc-for list="{{ groups }}" as="grp" hint-placeholder-count="5">
+                <div style="display:flex;gap:8px;padding:2px 0">
+                  <h3 style="width:30px;margin:0;line-height:40px;font-size:14px;font-weight:600;text-align:center;color:{{ t.link }}">{{ grp.letter }}</h3>
+                  <div style="flex:1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px">
+                    <sc-for list="{{ grp.apps }}" as="a" hint-placeholder-count="2">
+                      <button class="hit" onClick="{{ a.go }}" style="height:40px;border:0;border-radius:16px;background:transparent;color:{{ t.ink }};display:flex;align-items:center;gap:14px;padding:0 10px;font-size:13px;text-align:left">
+                        <i class="fi" aria-hidden="true" style="width:22px;font-size:20px;color:{{ a.c }}">{{ a.i }}</i>{{ a.n }}
+                      </button>
+                    </sc-for>
+                  </div>
+                </div>
+              </sc-for>
+            </div>
+          </div>
+        </sc-if>
+
+        <sc-if value="{{ settingsView }}" hint-placeholder-val="{{ false }}">
+          <div style="flex:1;min-height:0;display:flex;flex-direction:column;gap:8px;animation:left .2s cubic-bezier(.1,.9,.2,1)">
+            <div style="display:flex;justify-content:space-between;align-items:center;height:30px">
+              <h2 style="margin:0;padding-left:8px;font-size:18px;font-weight:600">Settings</h2>
+              <button class="hit" onClick="{{ showHome }}" style="height:28px;padding:0 10px;display:flex;align-items:center;gap:8px;border-radius:999px;border:1px solid transparent;background:{{ t.fill }};color:{{ t.ink }};font-size:12px"><i class="fi" aria-hidden="true" style="font-size:9px">{{ g.prev }}</i> Back</button>
+            </div>
+            <div style="flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:4px;padding-right:6px;scrollbar-width:thin;scrollbar-color:{{ t.stroke }} transparent">
+              <h3 style="margin:4px 0 2px;font-size:13px;font-weight:600">Personalization</h3>
+              <sc-for list="{{ colorRows }}" as="row" hint-placeholder-count="2">
+                <div style="flex:none;display:flex;align-items:center;gap:14px;min-height:56px;padding:0 14px;border-radius:20px;background:{{ t.fill }};border:1px solid transparent">
+                  <i class="fi" aria-hidden="true" style="font-size:18px">{{ row.i }}</i>
+                  <span style="flex:1;font-size:13px">{{ row.label }}</span>
+                  <sc-for list="{{ row.swatches }}" as="s" hint-placeholder-count="5">
+                    <button aria-label="{{ s.label }}" title="{{ s.label }}" onClick="{{ s.pick }}" style="width:26px;height:26px;border-radius:50%;border:2px solid {{ s.ring }};background:{{ s.color }}"></button>
+                  </sc-for>
+                  <input type="color" aria-label="{{ row.custom }}" value="{{ row.value }}" onChange="{{ row.set }}">
+                </div>
+              </sc-for>
+              <sc-for list="{{ sections }}" as="sec" hint-placeholder-count="3">
+                <div style="flex:none;display:flex;flex-direction:column;gap:4px">
+                  <sc-if value="{{ sec.title }}" hint-placeholder-val="{{ true }}"><h3 style="margin:10px 0 2px;font-size:13px;font-weight:600">{{ sec.title }}</h3></sc-if>
+                  <sc-for list="{{ sec.items }}" as="o" hint-placeholder-count="2">
+                    <div style="display:flex;align-items:center;gap:14px;min-height:56px;padding:0 14px;border-radius:20px;background:{{ t.fill }};border:1px solid transparent">
+                      <i class="fi" aria-hidden="true" style="font-size:18px">{{ o.i }}</i>
+                      <span style="flex:1;display:flex;flex-direction:column;gap:2px"><span style="font-size:13px">{{ o.label }}</span><span style="font-size:12px;color:{{ t.sub }}">{{ o.hint }}</span></span>
+                      <sc-if value="{{ o.isToggle }}" hint-placeholder-val="{{ true }}">
+                        <span style="font-size:13px">{{ o.state }}</span>
+                        <button aria-label="{{ o.label }}" aria-pressed="{{ o.on }}" onClick="{{ o.go }}" style="width:40px;height:20px;padding:0;position:relative;border-radius:999px;border:1px solid {{ o.border }};background:{{ o.track }}">
+                          <span aria-hidden="true" style="position:absolute;top:3px;left:{{ o.knobX }}px;width:12px;height:12px;border-radius:50%;background:{{ o.knob }};transition:left .15s"></span>
+                        </button>
+                      </sc-if>
+                      <sc-if value="{{ o.isButton }}" hint-placeholder-val="{{ false }}">
+                        <button class="hit" onClick="{{ o.go }}" style="min-width:92px;height:30px;padding:0 12px;border-radius:999px;border:1px solid transparent;background:{{ t.fill }};color:{{ t.ink }};font-size:12px">{{ o.state }}</button>
+                      </sc-if>
+                    </div>
+                  </sc-for>
+                </div>
+              </sc-for>
+            </div>
+          </div>
+        </sc-if>
+
+        <sc-if value="{{ searching }}" hint-placeholder-val="{{ false }}">
+          <div style="flex:1;min-height:0;display:flex;flex-direction:column;gap:8px">
+            <div style="display:flex;gap:6px;height:30px;align-items:center">
+              <sc-for list="{{ chips }}" as="c" hint-placeholder-count="4">
+                <button class="hit" onClick="{{ c.pick }}" style="height:28px;padding:0 14px;border-radius:999px;border:1px solid {{ c.line }};background:{{ c.bg }};color:{{ c.ink }};font-size:12px">{{ c.label }}</button>
+              </sc-for>
+            </div>
+            <div style="flex:1;position:relative">
+              <sc-if value="{{ hasRows }}" hint-placeholder-val="{{ true }}">
+                <div aria-hidden="true" style="position:absolute;left:0;right:0;top:0;height:54px;border-radius:20px;background:{{ t.fill }};border:1px solid transparent;box-sizing:border-box;transform:translateY({{ pillY }}px);transition:transform .28s cubic-bezier(.2,1.35,.35,1)">
+                  <div style="position:absolute;left:0;top:18px;width:3px;height:16px;border-radius:999px;box-shadow:0 0 12px {{ accent }};background:{{ accent }}"></div>
+                </div>
+              </sc-if>
+              <sc-for list="{{ rows }}" as="r" hint-placeholder-count="6">
+                <button onClick="{{ r.go }}" onMouseEnter="{{ r.hover }}" onContextMenu="{{ r.menu }}" style="position:absolute;left:0;right:0;top:{{ r.top }}px;height:54px;display:flex;align-items:center;gap:16px;padding:0 100px 0 18px;border:0;border-radius:20px;background:transparent;color:{{ t.ink }};text-align:left;animation:up .2s {{ r.delay }}ms both cubic-bezier(.1,.9,.2,1)">
+                  <i class="fi" aria-hidden="true" style="width:24px;font-size:22px;color:{{ r.c }}">{{ r.i }}</i>
+                  <span style="flex:1;min-width:0;display:flex;flex-direction:column;gap:3px">
+                    <span style="font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ r.pre }}<strong style="color:{{ t.link }}">{{ r.hit }}</strong>{{ r.post }}</span>
+                    <sc-if value="{{ r.meta }}" hint-placeholder-val="{{ true }}"><span style="font-size:12px;color:{{ t.sub }}">{{ r.meta }}</span></sc-if>
+                  </span>
+                </button>
+              </sc-for>
+              <sc-if value="{{ hasRows }}" hint-placeholder-val="{{ true }}">
+                <button class="hit fi" aria-label="More actions" onClick="{{ more }}" style="position:absolute;right:50px;top:{{ toolY }}px;width:34px;height:34px;border:0;border-radius:999px;background:transparent;color:{{ t.ink }};font-size:16px">{{ g.more }}</button>
+                <button class="hit fi" aria-label="Open" onClick="{{ openSel }}" style="position:absolute;right:12px;top:{{ toolY }}px;width:34px;height:34px;border:0;border-radius:999px;background:transparent;color:{{ t.ink }};font-size:16px">{{ g.open }}</button>
+              </sc-if>
+              <sc-if value="{{ none }}" hint-placeholder-val="{{ false }}"><div style="padding:18px;font-size:14px;color:{{ t.sub }}">No matches</div></sc-if>
+            </div>
+          </div>
+        </sc-if>
+      </div>
+
+      <div style="order:{{ searchOrder }};position:relative;flex:none;height:46px;box-sizing:border-box;display:flex;align-items:center;gap:12px;padding:0 18px;border-radius:14px;background:{{ t.fill }};border:1px solid transparent">
+        <span aria-hidden="true" style="position:absolute;left:14px;right:14px;bottom:-1px;height:2px;background:{{ accent }}"></span>
+        <i class="fi" aria-hidden="true" style="font-size:15px;color:{{ t.sub }}">{{ g.search }}</i>
+        <input aria-label="Search apps, settings and files" placeholder="Search for apps, settings, and files" value="{{ q }}" onChange="{{ type }}" onKeyDown="{{ key }}" style="flex:1;min-width:0;border:0;outline:0;background:transparent;color:{{ t.ink }};caret-color:{{ t.link }};font:inherit;font-size:14px">
+      </div>
+
+      <div style="order:3;flex:none;height:48px;box-sizing:border-box;display:flex;align-items:center;gap:4px">
+        <button class="hit" onClick="{{ account }}" style="height:40px;padding:0 12px 0 6px;display:flex;align-items:center;gap:12px;border:0;border-radius:999px;background:transparent;color:{{ t.ink }};font-size:13px">
+          <span aria-hidden="true" style="width:30px;height:30px;border-radius:50%;background:{{ accent }};color:{{ t.onAccent }};display:flex;align-items:center;justify-content:center;font-weight:600">N</span>neon
+        </button>
+        <span role="status" style="flex:1;min-width:0;text-align:right;padding-right:6px;font-size:12px;color:{{ t.sub }};white-space:nowrap;overflow:hidden">{{ toast }}</span>
+        <button class="hit fi" aria-label="Settings" title="Settings" onClick="{{ toggleSettings }}" style="width:40px;height:40px;border:0;border-radius:999px;background:{{ cogBg }};color:{{ t.ink }};font-size:16px">{{ g.settings }}</button>
+        <span aria-hidden="true" style="width:1px;height:20px;margin:0 4px;background:{{ t.stroke }}"></span>
+        <sc-for list="{{ power }}" as="p" hint-placeholder-count="5">
+          <button class="hit fi" aria-label="{{ p.label }}" title="{{ p.label }}" onClick="{{ p.go }}" style="width:40px;height:40px;border:0;border-radius:16px;background:transparent;color:{{ t.ink }};font-size:16px">{{ p.i }}</button>
+        </sc-for>
+      </div>
+
+      <sc-if value="{{ popOpen }}" hint-placeholder-val="{{ false }}">
+        <button aria-label="Close menu" onClick="{{ closePop }}" style="position:absolute;inset:0;z-index:1;border:0;background:transparent;cursor:default"></button>
+        <div style="position:absolute;z-index:2;left:{{ popX }}px;top:{{ popY }}px;width:230px;box-sizing:border-box;padding:6px;display:flex;flex-direction:column;gap:2px;border-radius:22px;background:{{ t.pop }};border:1px solid {{ t.stroke }};box-shadow:0 8px 24px rgba(0,0,0,.45);animation:up .15s cubic-bezier(.1,.9,.2,1)">
+          <sc-for list="{{ popItems }}" as="c" hint-placeholder-count="4">
+            <button class="hit" onClick="{{ c.go }}" style="height:34px;flex:none;display:flex;align-items:center;gap:12px;border:0;border-radius:16px;background:transparent;color:{{ t.ink }};font-size:13px;text-align:left;padding:0 10px"><i class="fi" aria-hidden="true" style="font-size:15px">{{ c.i }}</i>{{ c.label }}</button>
+          </sc-for>
+        </div>
+      </sc-if>
+    </div>
+  </sc-if>
+
+  <div style="position:absolute;left:0;right:0;bottom:0;height:48px;background:{{ t.bar }};backdrop-filter:blur(30px);border-top:1px solid {{ t.stroke }};display:flex;align-items:center;justify-content:center">
+    <button class="hit" aria-label="Start" onClick="{{ toggle }}" style="width:40px;height:40px;border:0;border-radius:14px;background:transparent;display:flex;align-items:center;justify-content:center">
+      <span aria-hidden="true" style="display:grid;grid-template-columns:repeat(2,9px);gap:2px"><span style="height:9px;background:{{ accent }}"></span><span style="height:9px;background:{{ accent }}"></span><span style="height:9px;background:{{ accent }}"></span><span style="height:9px;background:{{ accent }}"></span></span>
+    </button>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":880,"height":640}}'>
+const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+const mix = (a, b, t) => '#' + rgb(a).map((v, i) => Math.round(v + (rgb(b)[i] - v) * t).toString(16).padStart(2, '0')).join('');
+const alpha = (h, a) => 'rgba(' + rgb(h).join(',') + ',' + a + ')';
+const lum = h => rgb(h).map(v => (v /= 255) <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4).reduce((s, v, i) => s + v * [.2126, .7152, .0722][i], 0);
+const contrast = (a, b) => (Math.max(lum(a), lum(b)) + .05) / (Math.min(lum(a), lum(b)) + .05);
+// OLED black, Windows gray and light are fixed; a picked color tints a dark theme. Accent text is adjusted until 4.5:1
+function theme(picked, surface) {
+  const light = surface === 'light';
+  const toward = light ? '#000000' : '#ffffff';
+  const fix = (color, on) => { let out = color; for (let i = 1; i <= 10 && contrast(out, on) < 4.5; i++) out = mix(color, toward, i / 10); return out; };
+  const [base, card, pop, ink, sub, field, wall, blob] = {
+    oled: ['#000000', '#111111', '#141414', '#ffffff', '#b6b6b6', '#0b0b0b', '#071330', '#1d4ed8'],
+    dark: ['#2c2c2c', '#383838', '#2c2c2c', '#ffffff', '#c8c8c8', '#1f1f1f', '#071330', '#1d4ed8'],
+    light: ['#f3f3f3', '#ffffff', '#f9f9f9', '#1b1b1b', '#575757', '#ffffff', '#a9cdf2', '#5aa7ee']
+  }[surface] || [mix(surface, '#0c0d10', .84), mix(surface, '#1a1b20', .76), mix(surface, '#202127', .82), '#ffffff', mix(surface, '#ffffff', .76), mix(surface, '#05060a', .82), mix(surface, '#03040a', .88), surface];
+  const accent = light ? (picked === '#60cdff' ? '#0067c0' : fix(picked, '#ffffff')) : picked;
+  const onAccent = contrast(accent, '#000000') > contrast(accent, '#ffffff') ? '#000000' : '#ffffff';
+  return { light, base, card, pop, ink, sub, field, wall, blob, accent, onAccent, link: fix(accent, card), stroke: light ? 'rgba(0,0,0,.09)' : 'rgba(255,255,255,.11)', bar: alpha(base, .85) };
+}
+const ch = n => String.fromCharCode(n);
+const G = { search: ch(0xE721), settings: ch(0xE713), next: ch(0xE76C), prev: ch(0xE76B), more: ch(0xE712), open: ch(0xE8A7), pin: ch(0xE718), unpin: ch(0xE77A), admin: ch(0xE7EF), folder: ch(0xE838), play: ch(0xE768) };
+// name: [Segoe Fluent Icons code, color]. The real menu shows each app's own shell icon.
+const ICONS = { 'Spotifast': [0xE8D6,'#1ed760'], 'Steam': [0xE7FC,'#66b7f0'], 'Sunbird': [0xE8BD,'#8b95ff'], 'PicoShot': [0xE7A8,'#4fd0e8'], 'Terminal': [0xE756,'#d6d9e6'], 'Explorer': [0xE8B7,'#ffc83d'],
+  'Settings': [0xE713,'#c9d4f5'], 'Photos': [0xE91B,'#5cb3ff'], 'Snipping Tool': [0xE8C6,'#ff8095'], 'Calculator': [0xE8EF,'#4fd6c0'], 'VS Installer': [0xE943,'#c39bff'], 'Audio devices': [0xE767,'#7ad0ff'],
+  'Calendar': [0xE787,'#6fb1ff'], 'Clock': [0xE823,'#9bb0ff'], 'Notepad': [0xE70B,'#5fd3ee'], 'Paint': [0xE790,'#ffa066'], 'Task Manager': [0xE9D9,'#5fdc9f'],
+  'Italy 2026 Itinerary': [0xE8A5,'#6fb1ff'], 'Screenshot 2026-09-14.png': [0xE8B9,'#7fd86a'], 'Tuscany Vineyard Tour Guide': [0xE8A5,'#ff9a6b'], 'Sound settings': [0xE767,'#7ad0ff'], 'Turn on do not disturb': [0xE7ED,'#d0b4ff'], calc: [0xE8EF,'#4fd6c0'], run: [0xE756,'#d6d9e6'], web: [0xE774,'#5cb3ff'] };
+const icon = n => ({ i: ch(ICONS[n][0]), c: ICONS[n][1] });
+const ACCENTS = [['Windows blue','#60cdff'],['Violet','#b79bff'],['Mint','#4fe0b0'],['Rose','#ff8fb1'],['Amber','#ffb35c']];
+const THEMES = [['OLED black','#000000','oled'],['Windows dark','#2c2c2c','dark'],['Light','#f3f3f3','light']];
+// + - * / and brackets only; no eval
+function calc(q) {
+  if (!/^[\d+\-*/(). ]+$/.test(q) || !/\d\)?\s*[+\-*/]/.test(q)) return null;
+  const k = q.replace(/\s/g, '').match(/\d+\.?\d*|\S/g); let i = 0;
+  const atom = () => { const c = k[i++]; if (c === '-') return -atom(); if (c === '(') { const v = sum(); i++; return v; } return Number(c); };
+  const prod = () => { let v = atom(); while (k[i] === '*' || k[i] === '/') v = k[i++] === '*' ? v * atom() : v / atom(); return v; };
+  const sum = () => { let v = prod(); while (k[i] === '+' || k[i] === '-') v = k[i++] === '+' ? v + prod() : v - prod(); return v; };
+  const r = sum();
+  return i >= k.length && Number.isFinite(r) ? Math.round(r * 1e10) / 1e10 : null;
+}
+const TIMES = ['10 seconds', '30 seconds', '5 minutes', 'Never'];
+class Component extends DCLogic {
+  state = { q: '', view: 'home', sel: 0, tab: 'All', toast: '', shown: true, pop: null, accent: '#60cdff', surface: 'oled',
+    order: ['Media','Steam','Sunbird','PicoShot','Terminal','Explorer','Settings','Snipping Tool','Calculator','VS Installer','Audio devices','Notepad'],
+    glass: true, motion: true, recent: true, top: false, allPower: true, files: true, settings: true, time: 1 };
+  apps = ['Spotifast','Steam','Sunbird','PicoShot','Terminal','Explorer','Settings','Photos','Snipping Tool','Calculator','VS Installer','Audio devices','Calendar','Clock','Notepad','Paint','Task Manager'];
+  recents = [['Italy 2026 Itinerary','25 minutes ago','Word','Files'],['Screenshot 2026-09-14.png','4 hours ago','PNG File','Files'],['Tuscany Vineyard Tour Guide','1 day ago','PowerPoint','Files'],['Sound settings','5 days ago','Settings','Settings'],['Turn on do not disturb','New','Action','Settings']];
+  folders = { Media: ['Spotifast','Photos','Paint'] };
+  renderVals() {
+    const s = this.state;
+    const { q, view, surface } = s;
+    const t = theme(s.accent, surface);
+    const accent = t.accent;
+    t.fill = !s.glass ? t.card : t.light ? 'rgba(255,255,255,.5)' : 'rgba(255,255,255,.055)';
+    t.bar = s.glass ? alpha(t.base, surface === 'oled' ? .72 : .84) : t.base;
+    const ic = n => { const x = icon(n); return t.light ? { ...x, c: mix(x.c, '#000000', .42) } : x; };
+    const l = q.trim().toLowerCase();
+    const say = msg => this.setState({ toast: msg, q: '', sel: 0, pop: null });
+    const app = n => ({ n, g: n[0], ...ic(n), go: () => say('Opening ' + n) });
+    const all = this.apps.map(app).sort((a, b) => a.n.localeCompare(b.n));
+    const move = (from, to) => { const o = s.order.filter(x => x !== from); o.splice(s.order.indexOf(to), 0, from); this.setState({ order: o }); };
+    const pins = s.order.map((n, i) => {
+      const folder = !!this.folders[n];
+      const open = () => this.setState({ pop: { n, i, kind: 'folder' } });
+      return { ...(folder ? { n, go: open, mini: this.folders[n].map(ic) } : app(n)), folder, single: !folder, delay: i * 16,
+        drag: e => { this.dragged = n; if (e.dataTransfer) e.dataTransfer.setData('text', n); },
+        drop: e => { e.preventDefault(); if (this.dragged && this.dragged !== n) move(this.dragged, n); this.dragged = null; },
+        menu: e => { e.preventDefault(); this.setState({ pop: { n, i, kind: 'pin' } }); } };
+    });
+    const groups = [];
+    all.forEach(a => {
+      const last = groups[groups.length - 1];
+      if (last && last.letter === a.g) last.apps.push(a); else groups.push({ letter: a.g, apps: [a] });
+    });
+    const allowed = x => (s.files || x[3] !== 'Files') && (s.settings || x[3] !== 'Settings');
+    const recent = this.recents.slice(0, 4).map(r => ({ ...app(r[0]), when: r[1] }));
+    const index = this.apps.map(n => [n, 'Installed', 'App', 'Apps']).concat(this.recents);
+    let found = (l ? index : this.recents).filter(x => allowed(x) && (s.tab === 'All' || x[3] === s.tab) && x[0].toLowerCase().includes(l));
+    if (l) found = found.sort((a, b) => b[0].toLowerCase().startsWith(l) - a[0].toLowerCase().startsWith(l) || (b[3] === 'Apps') - (a[3] === 'Apps'));
+    if (l && s.tab === 'All') {
+      const sum = calc(l);
+      const extra = [];
+      if (sum !== null) extra.push([String(sum), q + ' =', 'Calculator', 'All', 'calc']);
+      if (/^(cmd|powershell|regedit|msconfig|services\.msc|[a-z]:\\|https?:\/\/)/.test(l)) extra.push([q.trim(), '', 'Run command', 'All', 'run']);
+      found = extra.concat(found.slice(0, 5 - extra.length), [['Search the web for "' + q.trim() + '"', '', 'Opens your browser', 'All', 'web']]);
+    }
+    found = found.slice(0, 6);
+    const sel = Math.min(s.sel, Math.max(found.length - 1, 0));
+    const open = x => x && say('Opening ' + x[0]);
+    const popRow = i => this.setState({ sel: i, pop: { n: found[i][0], i, kind: 'row' } });
+    const rows = found.map((x, i) => {
+      const at = l ? x[0].toLowerCase().indexOf(l) : 0;
+      return { ...ic(x[4] || x[0]), pre: at < 0 ? x[0] : x[0].slice(0, at), hit: at < 0 ? '' : x[0].slice(at, at + l.length), post: at < 0 ? '' : x[0].slice(at + l.length), type: x[2],
+        meta: x[2] === 'App' ? '' : [x[1], x[2]].filter(Boolean).join(' • '),
+        top: i * 56, delay: i * 18, go: () => open(x), hover: () => this.setState({ sel: i }), menu: e => { e.preventDefault(); popRow(i); } };
+    });
+    const chips = ['All', 'Apps', 'Files', 'Settings'].map(x => ({ label: x, pick: () => this.setState({ tab: x, sel: 0 }),
+      bg: x === s.tab ? accent : t.fill, ink: x === s.tab ? t.onAccent : t.ink, line: x === s.tab ? accent : 'transparent' }));
+    const swatches = (list, key) => list.map(x => ({ label: x[0], color: x[1], ring: s[key] === (x[2] || x[1]) ? t.link : t.stroke, pick: () => this.setState({ [key]: x[2] || x[1] }) }));
+    const colorRows = [
+      { i: ch(0xE790), label: 'Accent color', custom: 'Custom accent color', value: s.accent, swatches: swatches(ACCENTS, 'accent'), set: e => this.setState({ accent: e.target.value }) },
+      { i: ch(0xE771), label: 'Theme', custom: 'Custom menu color', value: surface[0] === '#' ? surface : '#2f5bd8', swatches: swatches(THEMES, 'surface'), set: e => this.setState({ surface: e.target.value }) }
+    ];
+    const toggle = (i, label, hint, key) => ({ i: ch(i), label, hint, isToggle: true, isButton: false, on: s[key], state: s[key] ? 'On' : 'Off',
+      track: s[key] ? accent : 'transparent', border: s[key] ? accent : t.sub, knob: s[key] ? t.onAccent : t.sub, knobX: s[key] ? 23 : 3,
+      go: () => this.setState({ [key]: !s[key] }) });
+    const button = (i, label, hint, state, go) => ({ i: ch(i), label, hint, isToggle: false, isButton: true, state, go });
+    const sections = [
+      { title: '', items: [toggle(0xE727, 'Transparency effects', 'Acrylic blur behind the menu', 'glass'), toggle(0xE916, 'Animations', 'Open, page and selection motion', 'motion')] },
+      { title: 'Layout', items: [toggle(0xE823, 'Show recent items', 'Files and settings under pinned apps', 'recent'),
+        button(0xE721, 'Search bar position', 'Above or below the content', s.top ? 'Top' : 'Bottom', () => this.setState({ top: !s.top })),
+        toggle(0xE7E8, 'Show all power buttons', 'Off shows one power button', 'allPower')] },
+      { title: 'Search', items: [toggle(0xE8B7, 'Search files', 'Uses the Windows Search index', 'files'), toggle(0xE713, 'Search settings', 'Windows settings pages', 'settings')] },
+      { title: 'Performance', items: [button(0xE9D9, 'Free memory after closing', 'Longer keeps the next open faster', TIMES[s.time], () => this.setState({ time: (s.time + 1) % TIMES.length }))] },
+      { title: 'More', items: [button(0xE713, 'Windows settings', 'Opens the Settings app', 'Open', () => say('Opening Settings'))] }
+    ];
+    const POWER = [['Lock', 0xE72E], ['Sign out', 0xF3B1], ['Sleep', 0xE708], ['Restart', 0xE777], ['Shut down', 0xE7E8]].map(x => ({ label: x[0], i: ch(x[1]), go: () => say(x[0]) }));
+    const power = s.allPower ? POWER : [{ label: 'Power', i: ch(0xE7E8), go: () => this.setState({ pop: { kind: 'power' } }) }];
+    const p = s.pop;
+    const item = (i, label, go) => ({ i, label, go: go || (() => say(label)) });
+    let popItems = [], popX = 0, popY = 0;
+    if (p && p.kind === 'folder') {
+      popItems = this.folders[p.n].map(n => ({ i: ic(n).i, label: n, go: () => say('Opening ' + n) }));
+      popX = Math.min(30 + (p.i % 6) * 97, 370); popY = 120 + Math.floor(p.i / 6) * 90;
+    } else if (p && p.kind === 'power') {
+      popItems = POWER; popX = 370; popY = 300;
+    } else if (p) {
+      popItems = [item(G.play, 'Open', () => say('Opening ' + p.n)), item(G.admin, 'Run as administrator'), item(G.folder, 'Open file location'),
+        p.kind === 'row' ? item(G.pin, 'Pin to Start') : item(G.unpin, 'Unpin from Start', () => this.setState({ order: s.order.filter(x => x !== p.n), pop: null }))];
+      popX = p.kind === 'row' ? 270 : Math.min(30 + (p.i % 6) * 97, 370);
+      popY = p.kind === 'row' ? Math.min(60 + p.i * 56, 300) : 120 + Math.floor(p.i / 6) * 90;
+    }
+    const searching = !!l;
+    const show = v => () => this.setState({ view: v, q: '', pop: null });
+    return {
+      t, g: G, q, accent, surface, toast: s.toast, shown: s.shown, pins, recent, groups, rows, chips, power, colorRows, sections,
+      motion: s.motion ? '' : 'still', halo: alpha(accent, .16), panel: s.glass ? alpha(t.base, surface === 'oled' ? .72 : .84) : t.base, blur: s.glass ? 'blur(48px) saturate(1.5)' : 'none',
+      showRecent: s.recent, searching, home: !searching && view === 'home', allView: !searching && view === 'all', settingsView: !searching && view === 'settings',
+      cogBg: view === 'settings' ? t.fill : 'transparent', searchOrder: s.top ? 0 : 2,
+      hasRows: rows.length > 0, none: !rows.length, pillY: sel * 56, toolY: 10 + sel * 56,
+      openSel: () => open(found[sel]), more: () => popRow(sel),
+      popOpen: !!p, popItems, popX, popY, closePop: () => this.setState({ pop: null }),
+      account: () => say('Account settings'),
+      showAll: show('all'), showHome: show('home'), toggleSettings: show(view === 'settings' && !l ? 'home' : 'settings'),
+      panelKey: e => { if (e.key === 'Escape' && p) { e.stopPropagation(); this.setState({ pop: null }); } },
+      allowDrop: e => e.preventDefault(),
+      toggle: () => this.setState({ shown: !s.shown, q: '', view: 'home', toast: '', pop: null }),
+      type: e => this.setState({ q: e.target.value, sel: 0, toast: '' }),
+      key: e => {
+        if (e.key === 'ArrowDown' && searching) { e.preventDefault(); this.setState({ sel: Math.min(sel + 1, found.length - 1) }); }
+        if (e.key === 'ArrowUp' && searching) { e.preventDefault(); this.setState({ sel: Math.max(sel - 1, 0) }); }
+        if (e.key === 'Enter' && searching) open(found[sel]);
+        if (e.key === 'Escape' && !p) this.setState(q ? { q: '' } : view !== 'home' ? { view: 'home' } : { shown: false });
+      }
+    };
+  }
+}
+</script>
+</body>
+</html>

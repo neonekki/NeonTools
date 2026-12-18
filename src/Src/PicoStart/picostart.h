@@ -1,0 +1,102 @@
+// PicoStart: shared declarations for the resident Start menu process.
+#pragma once
+#define NOMINMAX
+#include <windows.h>
+#include <d2d1_3.h>
+#include <dwrite_3.h>
+#include <wincodec.h>
+#include <shobjidl_core.h>
+#include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.Foundation.Numerics.h>
+#include <winrt/Windows.Graphics.DirectX.h>
+#include <winrt/Windows.UI.h>
+#include <winrt/Windows.UI.Composition.h>
+#include <functional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace wuc = winrt::Windows::UI::Composition;
+using winrt::Windows::Foundation::Numerics::float2;
+using winrt::Windows::Foundation::Numerics::float3;
+using Bitmap = winrt::com_ptr<IWICBitmapSource>;
+using DC = ID2D1DeviceContext;
+using Draw = std::function<void(DC*)>;
+
+// gfx.cpp: Direct2D drawing into Composition surfaces. All sizes are DIPs.
+void GfxInit(wuc::Compositor const& comp, std::function<void()> onDeviceReplaced);
+wuc::SpriteVisual Paint(float w, float h, float scale, Draw const& draw);  // new w × h sprite, rasterized at scale
+void Repaint(wuc::SpriteVisual const& sprite, float scale, Draw const& draw);
+D2D1_COLOR_F Rgb(uint32_t rgb, float alpha = 1);
+enum class Font { Text, Semibold, Icon };
+void Fill(DC* dc, D2D1_RECT_F r, float radius, D2D1_COLOR_F color);
+void Outline(DC* dc, D2D1_RECT_F r, float radius, D2D1_COLOR_F color, float width);  // rounded border inside r
+void Text(DC* dc, std::wstring_view s, float size, Font font, D2D1_RECT_F r, D2D1_COLOR_F color,
+          DWRITE_TEXT_ALIGNMENT align = DWRITE_TEXT_ALIGNMENT_LEADING);
+float TextWidth(std::wstring_view s, float size, Font font);
+// Text with characters [hit, hit + hitLen) in semibold and hitColor, for search matches.
+void TextHit(DC* dc, std::wstring_view s, float size, D2D1_RECT_F r, D2D1_COLOR_F color, size_t hit, size_t hitLen, D2D1_COLOR_F hitColor);
+void Image(DC* dc, IWICBitmapSource* bmp, D2D1_RECT_F r);
+void CircleImage(DC* dc, IWICBitmapSource* bmp, D2D1_RECT_F r);
+void Glow(DC* dc, IWICBitmapSource* bmp, D2D1_RECT_F r, float blur);  // blurred copy of bmp, for the hover shadow
+Bitmap IconOf(IWICImagingFactory* wic, IShellItem* item, int px);
+Bitmap LoadImageFile(std::wstring const& path);
+
+// shell.cpp: apps, recent files, launching, power and the signed-in user.
+struct Entry {
+  std::wstring name, target, when;  // target goes to ShellExecuteEx
+  Bitmap icon;
+};
+std::vector<Entry> LoadApps(std::vector<Entry> const& old, int iconPx);  // reuses old icons by target
+std::vector<Entry> LoadRecent(size_t count, int iconPx);
+void Launch(std::wstring const& target, bool admin = false);
+bool IsPackaged(std::wstring const& target);  // Store app: no "Run as administrator"
+void OpenLocation(std::wstring const& target);  // opens Explorer with the app's file or the file selected
+enum class Power { Lock, SignOut, Sleep, Restart, ShutDown };
+void DoPower(Power p);
+bool PowerRestricted();  // group policy "Remove Shut Down, Restart, Sleep and Hibernate"
+std::wstring UserName();
+Bitmap UserPicture();
+
+// search.cpp: the 6 search sources and their ranking.
+enum class Kind { Calc, Run, App, Setting, File, Web };
+struct Result {
+  Kind kind;
+  std::wstring name, sub, target;
+  Bitmap icon;
+  size_t hit = 0, hitLen = 0;  // matched characters in name
+};
+enum Chip { ChipAll, ChipApps, ChipFiles, ChipSettings };
+// At most 6 rows: calculator or run row, then matches, then web. `files` come from FileSearch.
+std::vector<Result> Search(std::wstring_view query, Chip chip, std::vector<Entry> const& apps, std::vector<Result> const& files,
+                           bool withSettings = true);
+// Queries the Windows Search index on a worker thread. Posts msg with wParam = gen, lParam = new std::vector<Result>.
+void FileSearch(HWND hwnd, UINT msg, std::wstring query, unsigned gen, int iconPx);
+void Run(Result const& r);
+int SelfCheck();  // failed checks; `PicoStart.exe -selftest` returns it
+
+// prefs.cpp: %LOCALAPPDATA%\PicoStart\settings.json, schema version 1.
+struct Pin {
+  std::wstring folder;             // empty: a single app
+  std::vector<std::wstring> apps;  // app targets, as in Entry
+};
+struct Settings {
+  int theme = 0;  // 0 OLED black, 1 Windows dark, 2 light, 3 custom color
+  uint32_t accent = 0x60cdff, custom = 0x2f5bd8;
+  bool glass = true, motion = true, recent = true, top = false, allPower = true, files = true, settings = true;
+  bool enabled = false;  // PicoStart replaces the Windows Start menu; off until the user turns it on from the tray
+  bool hasPins = false;  // false until the user's pins are saved once
+  std::vector<Pin> pins;
+};
+Settings LoadSettings();  // defaults when missing; a damaged file is kept as settings.json.bak
+void SaveSettings(Settings const& s);
+
+// install.cpp: per-user install to %LOCALAPPDATA%\Programs\PicoStart. Both return the process exit code.
+int Install();
+int Uninstall();
+// Blocks (on = false) or restores the stock Start and Search hosts. Needs admin: run as `PicoStart.exe -stock off|on`.
+int Stock(bool on);
+bool RunElevated(wchar_t const* args);  // runs this exe as admin and waits; false if refused or failed
+bool StockMenuPresent();                // Windows' own Start menu files exist (debloat tools often delete them)
+void Unhook();                          // asks StartMenuDLL.dll to remove its hooks and leave explorer.exe
