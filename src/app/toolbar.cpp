@@ -188,9 +188,8 @@ void TbItemName(int id, wchar_t* out, int cch)
     else if (id == TB_WIDTH) lstrcpyW(buf, L"Thickness  (mouse wheel)");
     else if (id == TB_UNDO) lstrcpyW(buf, L"Undo  (Ctrl+Z)");
     else if (id == TB_REDO) lstrcpyW(buf, L"Redo  (Ctrl+Y)");
-    else if (id == TB_SAVE) lstrcpyW(buf, L"Save to folder and copy  (Ctrl+S)");
-    else if (id == TB_COPY) lstrcpyW(buf, L"Copy  (Ctrl+C)");
-    else if (id == TB_CONFIRM) lstrcpyW(buf, L"Finish: copy  (Ctrl+C)");
+    else if (id == TB_SAVE) lstrcpyW(buf, L"Save  (Ctrl+S)");
+    else if (id == TB_CONFIRM) lstrcpyW(buf, L"Finish  (Ctrl+C)");
     else if (id == TB_CANCEL) lstrcpyW(buf, L"Cancel  (Esc)");
     else buf[0] = 0;
     lstrcpynW(out, buf, cch);
