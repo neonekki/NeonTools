@@ -4,8 +4,9 @@ PicoShot.ico (16 to 256 px, about 66 KB) goes into PicoShotd.exe, the program us
 Task Manager and Startup apps. PicoShot-small.ico (16 to 48 px, about 9 KB) goes into
 PicoShot.exe, which shows no taskbar button, to keep that exe small.
 
-16, 24 and 32 px show the S mark alone on a black rounded square with a grey edge,
-because the corner brackets and glass edge blur together at those sizes.
+16, 24 and 32 px have no background: white corner brackets (the capture frame) around
+the white S mark, redrawn for the size because the glass tile turns into a black square
+there. A soft dark outline keeps them visible on light taskbars.
 48, 64 and 256 px show the full logo, transparent outside its rounded square.
 Every entry is stored as PNG, which Windows reads since Vista.
 
@@ -14,12 +15,12 @@ Every entry is stored as PNG, which Windows reads since Vista.
 import io
 import os
 import struct
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FRAME = (65, 69, 1188, 1160)     # the glass square in logo.png, right and bottom exclusive
 FRAME_RADIUS = 205
-MARK_CENTER, MARK_HALF = (631, 602), 345   # square around the S mark
+MARK_CENTER, MARK_HALF = (632, 602), 280   # square around the S mark
 
 
 def rounded_mask(w, h, r, inset=0.0, ss=4):
@@ -39,15 +40,30 @@ def full_logo(src):
     return sq
 
 
-def small_mark(src, n):
+def small_mark(src, n, ss=8):
+    """Brackets plus S mark in white on transparent, with a soft dark outline."""
+    w = n * ss
+    alpha = Image.new("L", (w, w), 0)
+    d = ImageDraw.Draw(alpha)
+    sw = max(1.6, n / 11) * ss          # bracket line width
+    k = w * 0.20                        # bracket arm length
+    lo, hi = sw / 2, w - sw / 2
+    for x, y, dx, dy in ((lo, lo, 1, 1), (hi, lo, -1, 1), (lo, hi, 1, -1), (hi, hi, -1, -1)):
+        d.line([(x, y + dy * k), (x, y)], fill=255, width=int(sw))
+        d.line([(x, y), (x + dx * k, y)], fill=255, width=int(sw))
+        for px, py in ((x, y + dy * k), (x + dx * k, y), (x, y)):   # round ends and corner
+            d.ellipse([px - sw / 2, py - sw / 2, px + sw / 2, py + sw / 2], fill=255)
     cx, cy = MARK_CENTER
-    mark = src.crop((cx - MARK_HALF, cy - MARK_HALF, cx + MARK_HALF, cy + MARK_HALF)).convert("RGB")
-    img = mark.resize((n, n), Image.LANCZOS).convert("RGBA")
-    r = n * 0.24
+    mark = src.crop((cx - MARK_HALF, cy - MARK_HALF, cx + MARK_HALF, cy + MARK_HALF)).convert("L")
+    m = int(w * 0.60)
+    mark = mark.resize((m, m), Image.LANCZOS).point(lambda v: max(0, min(255, (v - 40) * 255 // 215)))
+    alpha.paste(255, ((w - m) // 2, (w - m) // 2), mark)
+    a = alpha.resize((n, n), Image.LANCZOS)
     out = Image.new("RGBA", (n, n), (0, 0, 0, 0))
-    out.paste(Image.new("RGBA", (n, n), (0x4A, 0x4A, 0x50, 255)), (0, 0), rounded_mask(n, n, r))
-    out.paste(img, (0, 0), rounded_mask(n, n, r, inset=1.0))
-    return out
+    out.putalpha(a.filter(ImageFilter.MaxFilter(3)).point(lambda v: v * 140 // 255))
+    white = Image.new("RGBA", (n, n), (255, 255, 255, 255))
+    white.putalpha(a)
+    return Image.alpha_composite(out, white)
 
 
 def write_ico(path, images):
