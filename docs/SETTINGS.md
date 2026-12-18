@@ -83,8 +83,8 @@ Read by PicoShot.exe at every capture.
 | `widths` | integer list | `2,4,8` | Exactly 3 values, each 1 to 64 (pixels) | Pixels at 100% scaling; on a 125% monitor a 4 becomes 5. `widths[default_width_index]` is the starting thickness. The thickness slider and the mouse wheel then set any value from 1 to 64 |
 | `default_width_index` | integer | `1` | 0, 1, 2 | |
 | `rectangle_filled` | bool | `false` | | Filled rectangles instead of outlines |
-| `font` | text | `Segoe UI` | Font family name, up to 63 characters | Text tool |
-| `font_size` | integer | `24` | 6 to 200 | Text tool, in pixels at 100% scaling, like `widths` |
+| `font` | text | `Segoe UI` | Font family name, up to 63 characters | Text tool, until a font is picked in the text format bar (remembered in `state.ini`) |
+| `font_size` | integer | `24` | 6 to 200 | Text tool, in pixels at 100% scaling, like `widths`, until a size is picked in the text format bar |
 | `blur_mode` | choice | `pixelate` | `pixelate`, `blur` | Blur tool |
 | `blur_strength` | integer | `12` | 1 to 100 | Block size for `pixelate`, radius for `blur`, in pixels at 100% scaling. The effect reads only the captured screen inside the selection |
 

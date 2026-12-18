@@ -7,6 +7,101 @@
 static const DWORD kConfirm = 0x2EA043;   // green, so it differs from the selected-tool blue
 static const DWORD kTipBack = 0x000000;
 
+// ---- the font family list: the fonts installed on this PC, read once per capture process ----
+
+struct FontName {
+    wchar_t name[LF_FACESIZE];
+    bool symbol;             // a symbol font: its row is drawn in the UI font
+};
+static const int kMaxFonts = 4096;   // raw entries; a face repeats once per character set
+static FontName* g_names;
+static int g_nameCount;
+static bool g_namesRead;
+
+static int CALLBACK OnFont(const LOGFONTW* lf, const TEXTMETRICW*, DWORD, LPARAM)
+{
+    if (lf->lfFaceName[0] == L'@' || g_nameCount >= kMaxFonts) return 1;   // @: vertical variants
+    FontName& f = g_names[g_nameCount++];
+    lstrcpynW(f.name, lf->lfFaceName, LF_FACESIZE);
+    f.symbol = lf->lfCharSet == SYMBOL_CHARSET;
+    return 1;
+}
+
+static void ReadFonts()
+{
+    if (g_namesRead) return;
+    g_namesRead = true;
+    g_names = (FontName*)HeapAlloc(GetProcessHeap(), 0, kMaxFonts * sizeof(FontName));
+    if (!g_names) return;
+    HDC dc = GetDC(nullptr);
+    LOGFONTW lf = {};
+    lf.lfCharSet = DEFAULT_CHARSET;
+    EnumFontFamiliesExW(dc, &lf, OnFont, 0, 0);
+    ReleaseDC(nullptr, dc);
+    // Shell sort by name, then drop repeats.
+    for (int gap = g_nameCount / 2; gap > 0; gap /= 2)
+        for (int i = gap; i < g_nameCount; i++) {
+            FontName t = g_names[i];
+            int j = i;
+            for (; j >= gap && lstrcmpiW(g_names[j - gap].name, t.name) > 0; j -= gap) g_names[j] = g_names[j - gap];
+            g_names[j] = t;
+        }
+    int n = 0;
+    for (int i = 0; i < g_nameCount; i++) {
+        if (n > 0 && !lstrcmpiW(g_names[n - 1].name, g_names[i].name)) {
+            g_names[n - 1].symbol = g_names[n - 1].symbol && g_names[i].symbol;
+            continue;
+        }
+        g_names[n++] = g_names[i];
+    }
+    g_nameCount = n;
+}
+
+static const int kSizes[] = { 8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 48, 56, 64, 72, 96, 128, 200 };
+static const int kSizeCount = ARRAYSIZE(kSizes);
+
+const wchar_t* TbFontAt(int row)
+{
+    return row >= 0 && row < g_nameCount ? g_names[row].name : L"";
+}
+
+int TbSizeAt(int row)
+{
+    return row >= 0 && row < kSizeCount ? kSizes[row] : 0;
+}
+
+int TbSizeStep(int size, int dir)
+{
+    if (dir > 0) {
+        for (int i = 0; i < kSizeCount; i++)
+            if (kSizes[i] > size) return kSizes[i];
+        return kSizes[kSizeCount - 1];
+    }
+    for (int i = kSizeCount - 1; i >= 0; i--)
+        if (kSizes[i] < size) return kSizes[i];
+    return kSizes[0];
+}
+
+// Fonts for the list rows, each family drawn in itself. Kept for the rows on screen.
+struct RowFont {
+    int row;
+    UINT dpi;
+    HFONT font;
+};
+static RowFont g_rowFonts[24];
+
+static HFONT RowFontFor(int row, int px, UINT dpi)
+{
+    RowFont* slot = &g_rowFonts[row % ARRAYSIZE(g_rowFonts)];
+    if (slot->font && slot->row == row && slot->dpi == dpi) return slot->font;
+    if (slot->font) DeleteObject(slot->font);
+    slot->font = CreateFontW(-px, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                             CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, g_names[row].name);
+    slot->row = row;
+    slot->dpi = dpi;
+    return slot->font;
+}
+
 void TbInit(Toolbar* tb, const Settings* s)
 {
     ZeroMemory(tb, sizeof(*tb));
@@ -19,10 +114,20 @@ void TbInit(Toolbar* tb, const Settings* s)
     else tb->colors = { 0xF7F7F8, 0xC9C9CE, 0x1E1E22, 0xE3E3E8, 0x2F6FEB, 0xFFFFFF };
 }
 
+static HFONT g_styleFonts[3];   // the B, I and U labels
+
 void TbFree(Toolbar* tb)
 {
     if (tb->tipFont) DeleteObject(tb->tipFont);
     tb->tipFont = nullptr;
+    for (HFONT& f : g_styleFonts) {
+        if (f) DeleteObject(f);
+        f = nullptr;
+    }
+    for (RowFont& r : g_rowFonts) {
+        if (r.font) DeleteObject(r.font);
+        r.font = nullptr;
+    }
 }
 
 static int S(const Toolbar* tb, int px)
@@ -73,6 +178,14 @@ static void EnsureFont(Toolbar* tb)
     tb->tipDpi = tb->dpi;
     tb->tipFont = CreateFontW(-S(tb, 12), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                               CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+    for (HFONT& f : g_styleFonts) {
+        if (f) DeleteObject(f);
+        f = nullptr;
+    }
+    for (int i = 0; i < 3; i++)
+        g_styleFonts[i] = CreateFontW(-S(tb, 16), 0, 0, 0, i == 0 ? FW_BOLD : FW_NORMAL, i == 1, i == 2, FALSE,
+                                      DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                                      DEFAULT_PITCH, i == 1 ? L"Georgia" : L"Segoe UI");
 }
 
 // The frame holding p, else the nearest one.
@@ -113,13 +226,60 @@ static int Layout(Toolbar* tb, bool withRedo, int* widths)
     add(TB_SAVE, btn);
     add(TB_CONFIRM, btn);
     add(TB_CANCEL, btn);
-    tb->count = n;
+    tb->count = tb->mainCount = n;
     return total;
 }
 
 static bool IsGroupStart(int id)
 {
-    return id == TB_COLOR || id == TB_UNDO || id == TB_SAVE;
+    return id == TB_COLOR || id == TB_UNDO || id == TB_SAVE || id == TB_BOLD;
+}
+
+// The format bar on the far side of the toolbar from the selection, or the near side when
+// the far side has no room. Its items follow the main ones.
+static void PlaceText(Toolbar* tb)
+{
+    tb->count = tb->mainCount;
+    SetRectEmpty(&tb->fbox);
+    if (!tb->visible || !tb->textBar) return;
+    EnsureFont(tb);
+    int pad = S(tb, 6), sep = S(tb, 12), btn = S(tb, 32), h = S(tb, 44), gap = S(tb, 6);
+    static const int ids[5] = { TB_FONT, TB_FONT_SIZE, TB_BOLD, TB_ITALIC, TB_UNDERLINE };
+    int widths[5] = { S(tb, 180), S(tb, 60), btn, btn, btn };
+    int total = 2 * pad + sep;
+    for (int w : widths) total += w;
+    const RECT& m = tb->monRect;
+    const RECT& b = tb->box;
+    int below = b.bottom + gap, above = b.top - gap - h;
+    int y = tb->popBelow ? (below + h <= m.bottom ? below : above) : (above >= m.top ? above : below);
+    int x = (b.left + b.right) / 2 - total / 2;
+    if (x + total > m.right - gap) x = m.right - gap - total;
+    if (x < m.left + gap) x = m.left + gap;
+    SetRect(&tb->fbox, x, y, x + total, y + h);
+    int cx = x + pad;
+    for (int i = 0; i < 5; i++) {
+        if (IsGroupStart(ids[i])) cx += sep;
+        tb->ids[tb->count] = ids[i];
+        SetRect(&tb->items[tb->count++], cx, y + pad, cx + widths[i], y + pad + btn);
+        cx += widths[i];
+    }
+}
+
+void TbShowText(Toolbar* tb, bool show)
+{
+    if (tb->textBar == show) return;
+    tb->textBar = show;
+    if (!show && (tb->pop == POP_FONT || tb->pop == POP_SIZE)) TbClosePop(tb);
+    if (!show && tb->hover >= TB_FONT) {
+        tb->hover = TB_NONE;
+        SetRectEmpty(&tb->tip);
+    }
+    PlaceText(tb);
+}
+
+bool TbContains(const Toolbar* tb, POINT p)
+{
+    return tb->visible && (PtInRect(&tb->box, p) || PtInRect(&tb->fbox, p));
 }
 
 void TbPlace(Toolbar* tb, bool show, RECT sel, const MonitorFrame* frames, int count)
@@ -173,6 +333,7 @@ void TbPlace(Toolbar* tb, bool show, RECT sel, const MonitorFrame* frames, int c
         SetRect(&tb->items[i], cx, y + pad, cx + widths[i], y + pad + S(tb, 32));
         cx += widths[i];
     }
+    PlaceText(tb);
 }
 
 void TbItemName(int id, wchar_t* out, int cch)
@@ -191,6 +352,11 @@ void TbItemName(int id, wchar_t* out, int cch)
     else if (id == TB_SAVE) lstrcpyW(buf, L"Save  (Ctrl+S)");
     else if (id == TB_CONFIRM) lstrcpyW(buf, L"Finish  (Ctrl+C)");
     else if (id == TB_CANCEL) lstrcpyW(buf, L"Cancel  (Esc)");
+    else if (id == TB_FONT) lstrcpyW(buf, L"Font");
+    else if (id == TB_FONT_SIZE) lstrcpyW(buf, L"Font size  (mouse wheel)");
+    else if (id == TB_BOLD) lstrcpyW(buf, L"Bold  (Ctrl+B)");
+    else if (id == TB_ITALIC) lstrcpyW(buf, L"Italic  (Ctrl+I)");
+    else if (id == TB_UNDERLINE) lstrcpyW(buf, L"Underline  (Ctrl+U)");
     else buf[0] = 0;
     lstrcpynW(out, buf, cch);
 }
@@ -219,8 +385,13 @@ void TbSetHover(Toolbar* tb, int hit, HDC measureDC)
     int w = ts.cx + 2 * pad, h = ts.cy + pad;
     const RECT& it = tb->items[i];
     int x = (it.left + it.right) / 2 - w / 2;
-    int y = tb->box.top - gap - h;
-    if (y < tb->monRect.top) y = tb->box.bottom + gap;   // no room above: below the toolbar
+    // Above the item's own bar, unless the other bar is there: then below it.
+    bool format = i >= tb->mainCount;
+    const RECT& bar = format ? tb->fbox : tb->box;
+    bool otherAbove = format ? tb->box.top < bar.top : (tb->textBar && tb->fbox.top < bar.top);
+    int y = otherAbove ? bar.bottom + gap : bar.top - gap - h;
+    if (y < tb->monRect.top) y = bar.bottom + gap;   // no room above: below the bar
+    if (y + h > tb->monRect.bottom) y = bar.top - gap - h;
     if (x < tb->monRect.left) x = tb->monRect.left;
     if (x + w > tb->monRect.right) x = tb->monRect.right - w;
     SetRect(&tb->tip, x, y, x + w, y + h);
@@ -228,7 +399,7 @@ void TbSetHover(Toolbar* tb, int hit, HDC measureDC)
 
 int TbHitTest(const Toolbar* tb, POINT p)
 {
-    if (!tb->visible || !PtInRect(&tb->box, p)) return TB_NONE;
+    if (!TbContains(tb, p)) return TB_NONE;
     for (int i = 0; i < tb->count; i++)
         if (PtInRect(&tb->items[i], p)) return tb->ids[i];
     return TB_NONE;
@@ -239,6 +410,7 @@ RECT TbExtent(const Toolbar* tb)
     RECT r = {};
     if (!tb->visible) return r;
     UnionRect(&r, &tb->box, &tb->tip);
+    UnionRect(&r, &r, &tb->fbox);
     UnionRect(&r, &r, &tb->popBox);
     return r;
 }
@@ -377,6 +549,113 @@ void TbClosePop(Toolbar* tb)
     SetRectEmpty(&tb->popBox);
 }
 
+// Puts a w x h popover under item it, outside both bars: away from the selection when it fits.
+static void PlacePop(Toolbar* tb, const RECT& it, int w, int h)
+{
+    const RECT& m = tb->monRect;
+    int gap = S(tb, 6);
+    RECT group = tb->box;
+    UnionRect(&group, &group, &tb->fbox);
+    int x = (it.left + it.right) / 2 - w / 2;
+    if (x + w > m.right) x = m.right - w;
+    if (x < m.left) x = m.left;
+    int below = group.bottom + gap, above = group.top - gap - h;
+    int y = tb->popBelow ? (below + h <= m.bottom ? below : above) : (above >= m.top ? above : below);
+    SetRect(&tb->popBox, x, y, x + w, y + h);
+}
+
+int TbListCount(const Toolbar* tb)
+{
+    return tb->pop == POP_FONT ? g_nameCount : tb->pop == POP_SIZE ? kSizeCount : 0;
+}
+
+static void ClampScroll(Toolbar* tb)
+{
+    int maxScroll = TbListCount(tb) - tb->rowsShown;
+    if (tb->listScroll > maxScroll) tb->listScroll = maxScroll;
+    if (tb->listScroll < 0) tb->listScroll = 0;
+}
+
+void TbListScroll(Toolbar* tb, int rows)
+{
+    tb->listScroll += rows;
+    ClampScroll(tb);
+}
+
+void TbListSelect(Toolbar* tb, int row)
+{
+    int n = TbListCount(tb);
+    if (n <= 0) return;
+    if (row < 0) row = 0;
+    if (row >= n) row = n - 1;
+    tb->listSel = row;
+    if (row < tb->listScroll) tb->listScroll = row;
+    if (row >= tb->listScroll + tb->rowsShown) tb->listScroll = row - tb->rowsShown + 1;
+    ClampScroll(tb);
+}
+
+bool TbListFind(Toolbar* tb, const wchar_t* prefix)
+{
+    int len = lstrlenW(prefix);
+    if (len <= 0) return false;
+    for (int i = 0; i < TbListCount(tb); i++) {
+        wchar_t label[LF_FACESIZE];
+        if (tb->pop == POP_FONT) lstrcpynW(label, g_names[i].name, LF_FACESIZE);
+        else wsprintfW(label, L"%d", kSizes[i]);
+        if (lstrlenW(label) >= len && CompareStringW(LOCALE_USER_DEFAULT, NORM_IGNORECASE, label, len, prefix, len) == CSTR_EQUAL) {
+            TbListSelect(tb, i);
+            return true;
+        }
+    }
+    return false;
+}
+
+void TbOpenList(Toolbar* tb, int kind, const wchar_t* face, int size)
+{
+    TbClosePop(tb);
+    int i = IndexOf(tb, kind == POP_FONT ? TB_FONT : TB_FONT_SIZE);
+    if (!tb->visible || i < 0) return;
+    if (kind == POP_FONT) ReadFonts();
+    EnsureFont(tb);
+    SetRectEmpty(&tb->tip);
+    tb->pop = kind;
+    int n = TbListCount(tb);
+    if (n <= 0) {   // no fonts could be read: nothing to list
+        tb->pop = POP_NONE;
+        return;
+    }
+    int pad = S(tb, 6);
+    tb->rowH = S(tb, kind == POP_FONT ? 28 : 24);
+    tb->rowsShown = n < 12 ? n : 12;
+    int w = kind == POP_FONT ? S(tb, 280) : S(tb, 84);
+    int h = 2 * pad + tb->rowsShown * tb->rowH;
+    PlacePop(tb, tb->items[i], w, h);
+    const RECT& b = tb->popBox;
+    bool bar = n > tb->rowsShown;
+    int barW = bar ? S(tb, 10) : 0;
+    SetRect(&tb->popRows, b.left + pad, b.top + pad, b.right - pad - barW, b.bottom - pad);
+    SetRect(&tb->popBar, b.right - pad - barW + S(tb, 3), b.top + pad, b.right - pad, b.bottom - pad);
+    if (!bar) SetRectEmpty(&tb->popBar);
+    tb->listHover = -1;
+    tb->listScroll = 0;
+    int sel = -1;   // the face, or the largest listed size not above size
+    for (int k = 0; k < n; k++) {
+        if (kind == POP_FONT) {
+            if (!lstrcmpiW(g_names[k].name, face)) {
+                sel = k;
+                break;
+            }
+        } else if (kSizes[k] <= size) {
+            sel = k;
+        }
+    }
+    tb->listSel = sel;
+    if (sel >= 0) {
+        tb->listScroll = sel - tb->rowsShown / 2;   // the current value in the middle
+        ClampScroll(tb);
+    }
+}
+
 void TbOpenPop(Toolbar* tb, int kind, DWORD color)
 {
     TbClosePop(tb);
@@ -384,7 +663,7 @@ void TbOpenPop(Toolbar* tb, int kind, DWORD color)
     if (!tb->visible || i < 0) return;
     EnsureFont(tb);
     SetRectEmpty(&tb->tip);
-    int pad = S(tb, 10), gap = S(tb, 6), w, h;
+    int pad = S(tb, 10), w, h;
     if (kind == POP_COLOR) {
         w = pad + S(tb, 150) + S(tb, 10) + S(tb, 16) + pad;
         h = pad + S(tb, 150) + S(tb, 10) + S(tb, 22) + pad;
@@ -393,13 +672,8 @@ void TbOpenPop(Toolbar* tb, int kind, DWORD color)
         h = S(tb, 44);
     }
     const RECT& it = tb->items[i];
-    const RECT& m = tb->monRect;
-    int x = (it.left + it.right) / 2 - w / 2;
-    if (x + w > m.right) x = m.right - w;
-    if (x < m.left) x = m.left;
-    int below = tb->box.bottom + gap, above = tb->box.top - gap - h;
-    int y = tb->popBelow ? (below + h <= m.bottom ? below : above) : (above >= m.top ? above : below);
-    SetRect(&tb->popBox, x, y, x + w, y + h);
+    PlacePop(tb, it, w, h);
+    int x = tb->popBox.left, y = tb->popBox.top;
     tb->pop = kind;
     if (kind == POP_COLOR) {
         RgbToHsv(color, &tb->hue, &tb->sat, &tb->val);
@@ -418,6 +692,14 @@ int TbPopHit(const Toolbar* tb, POINT p)
     if (tb->pop == POP_NONE || !PtInRect(&tb->popBox, p)) return POPHIT_OUTSIDE;
     int k = S(tb, 4);   // a little slack around the parts, so their edges are easy to grab
     RECT r;
+    if (tb->pop == POP_FONT || tb->pop == POP_SIZE) {
+        r = tb->popBar;
+        InflateRect(&r, S(tb, 3), 0);
+        if (!IsRectEmpty(&tb->popBar) && PtInRect(&r, p)) return POPHIT_SCROLL;
+        if (!PtInRect(&tb->popRows, p)) return POPHIT_BACK;
+        int row = tb->listScroll + (p.y - tb->popRows.top) / tb->rowH;
+        return row < TbListCount(tb) ? POPHIT_ROW + row : POPHIT_BACK;
+    }
     if (tb->pop == POP_COLOR) {
         r = tb->popSv;
         InflateRect(&r, k, k);
@@ -440,8 +722,29 @@ static float Unit(int v, int lo, int hi)
     return t < 0 ? 0 : t > 1 ? 1 : t;
 }
 
+// The scroll bar's thumb: its height and top for the current scroll position.
+static void Thumb(const Toolbar* tb, int* top, int* height)
+{
+    int n = TbListCount(tb), track = tb->popBar.bottom - tb->popBar.top;
+    int th = n > 0 ? track * tb->rowsShown / n : track;
+    if (th < S(tb, 20)) th = S(tb, 20);
+    int range = n - tb->rowsShown;
+    *height = th;
+    *top = tb->popBar.top + (range > 0 ? (track - th) * tb->listScroll / range : 0);
+}
+
 bool TbPopDrag(Toolbar* tb, int part, POINT p, DWORD* color, int* widthPx)
 {
+    if (part == POPHIT_SCROLL) {
+        int top, th;
+        Thumb(tb, &top, &th);
+        int track = tb->popBar.bottom - tb->popBar.top - th, range = TbListCount(tb) - tb->rowsShown;
+        if (track <= 0 || range <= 0) return false;
+        int old = tb->listScroll;
+        tb->listScroll = MulDiv(p.y - tb->popBar.top - th / 2, range, track);
+        ClampScroll(tb);
+        return tb->listScroll != old;
+    }
     if (part == POPHIT_TRACK && tb->pop == POP_WIDTH) {
         int w = SliderWidth(Unit(p.x, tb->popTrack.left, tb->popTrack.right));
         if (w == *widthPx) return false;
@@ -475,17 +778,73 @@ template <class F> static void FillPixels(Canvas* c, const RECT& r, F rgb)
     }
 }
 
-static void DrawText1(const Toolbar* tb, Canvas* c, const wchar_t* text, RECT r, DWORD rgb, UINT align)
+static void DrawText1(const Toolbar* tb, Canvas* c, const wchar_t* text, RECT r, DWORD rgb, UINT align,
+                      HFONT font = nullptr)
 {
-    if (!c->dc || !tb->tipFont) return;
+    if (!font) font = tb->tipFont;
+    if (!c->dc || !font) return;
     int saved = SaveDC(c->dc);
     IntersectClipRect(c->dc, c->clip.left, c->clip.top, c->clip.right, c->clip.bottom);
-    SelectObject(c->dc, tb->tipFont);
+    IntersectClipRect(c->dc, r.left, r.top, r.right, r.bottom);
+    SelectObject(c->dc, font);
     SetBkMode(c->dc, TRANSPARENT);
     SetTextColor(c->dc, RgbToColorref(rgb));
-    DrawTextW(c->dc, text, -1, &r, align | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    DrawTextW(c->dc, text, -1, &r, align | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
     RestoreDC(c->dc, saved);
     GdiFlush();
+}
+
+// A family or size list: rows, the current value in the accent color, the hovered row
+// lighter, and a scroll bar when the rows do not all fit.
+static void DrawList(const Toolbar* tb, Canvas* c)
+{
+    const TbColors& k = tb->colors;
+    float ir = (float)S(tb, 5);
+    int n = TbListCount(tb);
+    RECT test;
+    for (int v = 0; v < tb->rowsShown; v++) {
+        int row = tb->listScroll + v;
+        if (row >= n) break;
+        RECT r = { tb->popRows.left, tb->popRows.top + v * tb->rowH, tb->popRows.right, tb->popRows.top + (v + 1) * tb->rowH };
+        if (!IntersectRect(&test, &r, &c->clip)) continue;
+        DWORD ink = k.icon;
+        if (row == tb->listSel) {
+            CanvasRoundRect(c, (float)r.left, (float)r.top, (float)r.right, (float)r.bottom, ir);
+            CanvasFill(c, k.accent, row == tb->listHover ? 220 : 255);
+            ink = k.accentIcon;
+        } else if (row == tb->listHover) {
+            CanvasRoundRect(c, (float)r.left, (float)r.top, (float)r.right, (float)r.bottom, ir);
+            CanvasFill(c, k.hover);
+        }
+        RECT tr = { r.left + S(tb, 8), r.top, r.right - S(tb, 6), r.bottom };
+        if (tb->pop == POP_FONT) {
+            HFONT f = g_names[row].symbol ? nullptr : RowFontFor(row, S(tb, 15), tb->dpi);
+            DrawText1(tb, c, g_names[row].name, tr, ink, DT_LEFT, f);
+        } else {
+            wchar_t text[8];
+            wsprintfW(text, L"%d", kSizes[row]);
+            DrawText1(tb, c, text, tr, ink, DT_LEFT);
+        }
+    }
+    if (!IsRectEmpty(&tb->popBar)) {
+        const RECT& b = tb->popBar;
+        float r = (b.right - b.left) * 0.5f;
+        CanvasRoundRect(c, (float)b.left, (float)b.top, (float)b.right, (float)b.bottom, r);
+        CanvasFill(c, k.edge, 120);
+        int top, th;
+        Thumb(tb, &top, &th);
+        CanvasRoundRect(c, (float)b.left, (float)top, (float)b.right, (float)(top + th), r);
+        CanvasFill(c, k.icon, 150);
+    }
+}
+
+// A small down chevron at the right of r: the button opens a list.
+static void Chevron(const Toolbar* tb, Canvas* c, const RECT& r, DWORD ink)
+{
+    float cx = r.right - (float)S(tb, 12), cy = (r.top + r.bottom) * 0.5f, d = (float)S(tb, 3), hw = S(tb, 1) * 0.75f;
+    CanvasSegment(c, cx - d, cy - d * 0.5f, cx, cy + d * 0.5f, hw);
+    CanvasSegment(c, cx, cy + d * 0.5f, cx + d, cy - d * 0.5f, hw);
+    CanvasFill(c, ink);
 }
 
 static void DrawPop(const Toolbar* tb, Canvas* c, const TbState* st)
@@ -497,7 +856,9 @@ static void DrawPop(const Toolbar* tb, Canvas* c, const TbState* st)
     float r = (float)S(tb, 10);
     Panel(tb, c, b, r);
     wchar_t text[16];
-    if (tb->pop == POP_COLOR) {
+    if (tb->pop == POP_FONT || tb->pop == POP_SIZE) {
+        DrawList(tb, c);
+    } else if (tb->pop == POP_COLOR) {
         const RECT& sv = tb->popSv;
         float w = (float)(sv.right - sv.left - 1), h = (float)(sv.bottom - sv.top - 1);
         float hue = tb->hue;
@@ -570,6 +931,39 @@ void TbDraw(const Toolbar* tb, Canvas* c, const TbState* st)
                 CanvasFill(c, k.hover);
             }
             DrawItemIcon(tb, c, id, it, ink, st);
+        }
+    }
+    const RECT& f = tb->fbox;
+    if (tb->textBar && st->text && IntersectRect(&test, &f, &c->clip)) {
+        Panel(tb, c, f, r);
+        float ir = (float)S(tb, 6);
+        const TextStyle& ts = *st->text;
+        for (int i = tb->mainCount; i < tb->count; i++) {
+            const RECT& it = tb->items[i];
+            if (!IntersectRect(&test, &it, &c->clip)) continue;
+            int id = tb->ids[i];
+            bool on = (id == TB_BOLD && ts.bold) || (id == TB_ITALIC && ts.italic) || (id == TB_UNDERLINE && ts.underline);
+            bool open = (id == TB_FONT && tb->pop == POP_FONT) || (id == TB_FONT_SIZE && tb->pop == POP_SIZE);
+            DWORD ink = k.icon;
+            if (on) {
+                CanvasRoundRect(c, (float)it.left, (float)it.top, (float)it.right, (float)it.bottom, ir);
+                CanvasFill(c, k.accent, id == tb->hover ? 220 : 255);
+                ink = k.accentIcon;
+            } else if (id == tb->hover || open) {
+                CanvasRoundRect(c, (float)it.left, (float)it.top, (float)it.right, (float)it.bottom, ir);
+                CanvasFill(c, k.hover);
+            }
+            if (id == TB_FONT || id == TB_FONT_SIZE) {
+                wchar_t text[LF_FACESIZE];
+                if (id == TB_FONT) lstrcpynW(text, ts.face[0] ? ts.face : st->defaultFace, LF_FACESIZE);
+                else wsprintfW(text, L"%d", ts.size);
+                RECT tr = { it.left + S(tb, 10), it.top, it.right - S(tb, 22), it.bottom };
+                DrawText1(tb, c, text, tr, ink, DT_LEFT);
+                Chevron(tb, c, it, ink);
+            } else {
+                const wchar_t* label = id == TB_BOLD ? L"B" : id == TB_ITALIC ? L"I" : L"U";
+                DrawText1(tb, c, label, it, ink, DT_CENTER, g_styleFonts[id - TB_BOLD]);
+            }
         }
     }
     const RECT& t = tb->tip;

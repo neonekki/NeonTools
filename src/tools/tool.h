@@ -8,11 +8,20 @@
 #include "common/settings.h"
 #include "tools/canvas.h"
 
+// The text format bar's values: what the next text gets and what a restyle applies.
+struct TextStyle {
+    wchar_t face[LF_FACESIZE];   // font family, empty for [annotation] font
+    int size;                    // text height in pixels at 100% scaling
+    bool bold, italic, underline;
+};
+
 struct Shape {
     int tool;           // TOOL_* from settings.h
     DWORD color;        // 0xRRGGBB
     int width;          // stroke width in physical pixels
     int fontPx;         // text height in physical pixels
+    wchar_t face[LF_FACESIZE];   // text font family, empty for [annotation] font
+    bool bold, italic, underline;   // text only
     bool filled;
     int effect;         // blur tool: BLUR_PIXELATE or BLUR_GAUSSIAN; width holds the strength
     POINT* pts;         // meaning depends on the tool: pen path, two corners, tail and head, text anchor

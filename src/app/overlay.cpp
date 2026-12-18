@@ -71,6 +71,11 @@ struct OverlayState {
     DWORD customColor;    // 0xRRGGBB, from the color popover
     int widthPx;          // stroke thickness at 100% scaling
     int popPart;          // POPHIT_* being dragged while grab is GRAB_POP
+    TextStyle text;       // the text format bar: what new text gets
+    wchar_t typeAhead[LF_FACESIZE];   // letters typed into an open font or size list
+    int typeLen;
+    DWORD typeTick;       // GetTickCount of the last letter; a pause of 1 s starts over
+    bool eatReturn;       // Enter picked a list row; its WM_CHAR must not commit the text
     OverlayExportFn exportNow;
     void* exportCtx;
     bool exporting;       // exportNow is running (a dialog may be up); input is ignored
@@ -340,7 +345,8 @@ static void ComposeRect(OverlayWindow* w, int index, HDC dc, RECT c)
     OffsetRect(&barLocal, -m.left, -m.top);
     bool barHere = g.bar.monitor == index;
     bool handles = Finished();
-    TbState st = { g.tool, g.colorIndex, g.customColor, g.widthPx, DocCanUndo(&g.doc), DocCanRedo(&g.doc) };
+    TbState st = { g.tool, g.colorIndex, g.customColor, g.widthPx, DocCanUndo(&g.doc), DocCanRedo(&g.doc),
+                   &g.text, g.s->font };
 
     for (int top = c.top; top < c.bottom; top += kBand) {
         RECT b = { c.left, top, c.right, top + kBand < c.bottom ? top + kBand : c.bottom };
@@ -549,14 +555,18 @@ static void LogPop()
 }
 
 // The toolbar follows the selection; it is hidden while a selection is drawn or resized.
+// The text format bar shows with the Text tool, while typing, and for a picked text.
 static void UpdateToolbar()
 {
     bool show = Finished() && g.grab != GRAB_HANDLE;
-    if (show == g.tbShown && (!show || EqualRect(&g.tbSel, &g.sel))) return;
-    g.tbShown = show;
-    g.tbSel = g.sel;
-    TbPlace(&g.tb, show, g.sel, g.frames, g.count);
-    LogToolbar();
+    if (show != g.tbShown || (show && !EqualRect(&g.tbSel, &g.sel))) {
+        g.tbShown = show;
+        g.tbSel = g.sel;
+        TbPlace(&g.tb, show, g.sel, g.frames, g.count);
+        LogToolbar();
+    }
+    bool pickedText = g.picked >= 0 && g.picked < g.doc.count && g.doc.shapes[g.picked].tool == TOOL_TEXT;
+    TbShowText(&g.tb, show && (g.tool == TOOL_TEXT || g.editingText || pickedText));
 }
 
 // Applies a state change made by f and repaints what it changed: the highlight and its
@@ -685,7 +695,7 @@ static int StrokeWidth(POINT p)
 
 static int FontPx(POINT p)
 {
-    return MulDiv(g.s->fontSize, (int)DpiAt(p), 96);
+    return MulDiv(g.text.size, (int)DpiAt(p), 96);
 }
 
 static void SetTool(int tool)
@@ -725,6 +735,52 @@ static void Restyle(bool color, bool width)
     if (!g.editingText && !ShapeCopy(&before, sh)) return;
     ApplyStyle(sh, color, width);
     if (!g.editingText) DocModify(&g.doc, g.picked, &before);
+}
+
+// Gives a text shape the format bar's font, size, bold, italic and underline.
+static void ApplyText(Shape* sh)
+{
+    DirtyShape(sh);
+    lstrcpynW(sh->face, g.text.face, LF_FACESIZE);
+    sh->bold = g.text.bold;
+    sh->italic = g.text.italic;
+    sh->underline = g.text.underline;
+    if (sh->count > 0) sh->fontPx = FontPx(sh->pts[0]);
+    ShapeUpdate(sh);
+    DirtyShape(sh);
+}
+
+// Applies the format bar to the text being typed or the picked text, as one undo step.
+static void RestyleText()
+{
+    Shape* sh = StyleTarget();
+    if (!sh || sh->tool != TOOL_TEXT) return;
+    Shape before = {};
+    if (!g.editingText && !ShapeCopy(&before, sh)) return;
+    ApplyText(sh);
+    if (!g.editingText) DocModify(&g.doc, g.picked, &before);
+}
+
+// A row of the open font or size list becomes the format bar's value.
+static void PickRow(int row)
+{
+    if (g.tb.pop == POP_FONT) {
+        const wchar_t* face = TbFontAt(row);
+        if (!*face) return;
+        lstrcpynW(g.text.face, face, LF_FACESIZE);
+    } else if (g.tb.pop == POP_SIZE) {
+        int size = TbSizeAt(row);
+        if (size <= 0) return;
+        g.text.size = size;
+    } else {
+        return;
+    }
+    RestyleText();
+}
+
+static bool ListOpen()
+{
+    return g.tb.pop == POP_FONT || g.tb.pop == POP_SIZE;
 }
 
 static void Undo(bool redo)
@@ -856,7 +912,7 @@ static bool BarClick(POINT p)
 // A click on the toolbar. Returns false if p is not on it.
 static bool ToolbarClick(POINT p)
 {
-    if (!g.tb.visible || !PtInRect(&g.tb.box, p)) return false;
+    if (!TbContains(&g.tb, p)) return false;
     int hit = TbHitTest(&g.tb, p);
     if (hit == TB_SAVE) Act(OVERLAY_SAVE);
     else if (hit == TB_CONFIRM) Finish(OVERLAY_CONFIRM);
@@ -880,6 +936,22 @@ static bool ToolbarClick(POINT p)
             } else if (hit == TB_WIDTH) {
                 if (pop != POP_WIDTH) TbOpenPop(&g.tb, POP_WIDTH, 0);
                 LogPop();
+            } else if (hit == TB_FONT || hit == TB_FONT_SIZE) {
+                int kind = hit == TB_FONT ? POP_FONT : POP_SIZE;
+                if (pop != kind) {
+                    TbOpenList(&g.tb, kind, g.text.face[0] ? g.text.face : g.s->font, g.text.size);
+                    g.typeLen = 0;
+                    if (g.tb.pop != kind) LogError(L"the installed fonts could not be read");
+                }
+            } else if (hit == TB_BOLD) {
+                g.text.bold = !g.text.bold;
+                RestyleText();
+            } else if (hit == TB_ITALIC) {
+                g.text.italic = !g.text.italic;
+                RestyleText();
+            } else if (hit == TB_UNDERLINE) {
+                g.text.underline = !g.text.underline;
+                RestyleText();
             } else if (hit == TB_UNDO) {
                 Undo(false);
             } else if (hit == TB_REDO) {
@@ -992,6 +1064,10 @@ static void AnnotateDown(HWND hwnd, POINT p)
         g.live.color = CurrentColor();
         g.live.width = StrokeWidth(p);
         g.live.fontPx = FontPx(p);
+        lstrcpynW(g.live.face, g.text.face, LF_FACESIZE);
+        g.live.bold = g.text.bold;
+        g.live.italic = g.text.italic;
+        g.live.underline = g.text.underline;
         g.live.filled = g.s->rectangleFilled;
         if (g.tool == TOOL_BLUR) {   // width is the block size or radius, scaled like the stroke widths
             g.live.width = MulDiv(g.s->blurStrength, (int)DpiAt(p), 96);
@@ -1015,6 +1091,10 @@ static void PopDrag(POINT p)
 {
     DWORD color = g.customColor;
     int width = g.widthPx;
+    if (g.popPart == POPHIT_SCROLL) {   // a list's scroll bar: no style changes
+        TbPopDrag(&g.tb, g.popPart, p, &color, &width);
+        return;
+    }
     bool isColor = g.popPart != POPHIT_TRACK;
     TbPopDrag(&g.tb, g.popPart, p, &color, &width);   // repaints even when only the hue marker moved
     bool changed = color != g.customColor || width != g.widthPx || (isColor && g.colorIndex != g.s->paletteCount);
@@ -1105,17 +1185,25 @@ static void OnMouseDown(HWND hwnd, POINT p)
     if (g.tb.pop != POP_NONE) {
         int part = TbPopHit(&g.tb, p);
         if (part == POPHIT_BACK) return;
+        if (part >= POPHIT_ROW) {   // a font or size: pick it and close the list
+            Change(CH_TB, [&] {
+                PickRow(part - POPHIT_ROW);
+                TbClosePop(&g.tb);
+            });
+            return;
+        }
         if (part > POPHIT_BACK) {
             SetCapture(hwnd);
             Change(CH_TB, [&] {
                 g.grab = GRAB_POP;
                 g.popPart = part;
-                g.popRecord = !g.editingText && g.picked >= 0 && ShapeCopy(&g.pickedBefore, &g.doc.shapes[g.picked]);
+                g.popRecord = part != POPHIT_SCROLL && !g.editingText && g.picked >= 0 &&
+                              ShapeCopy(&g.pickedBefore, &g.doc.shapes[g.picked]);
                 PopDrag(p);
             });
             return;
         }
-        if (!PtInRect(&g.tb.box, p)) {   // a click outside the popover only closes it
+        if (!TbContains(&g.tb, p)) {   // a click outside the popover only closes it
             Change(CH_TB, [] { TbClosePop(&g.tb); });
             return;
         }
@@ -1188,6 +1276,11 @@ static void OnMouseMove(POINT p)
         }
         return;
     }
+    if (ListOpen()) {   // the row under the cursor in an open font or size list
+        int part = TbPopHit(&g.tb, p);
+        int row = part >= POPHIT_ROW ? part - POPHIT_ROW : -1;
+        if (row != g.tb.listHover) Change(CH_TB, [&] { g.tb.listHover = row; });
+    }
     // Hover: bar segments, toolbar items, the window or monitor under the cursor, and the
     // bar following the cursor to another monitor.
     int hover = BarHitTest(&g.bar, p);
@@ -1247,6 +1340,24 @@ static void OnMouseUp(POINT p)
 
 static void OnChar(wchar_t ch)
 {
+    if (ch == L'\r' && g.eatReturn) {
+        g.eatReturn = false;
+        return;
+    }
+    g.eatReturn = false;
+    if (ListOpen()) {   // typing in an open list jumps to the first row that starts with it
+        DWORD now = GetTickCount();
+        if (now - g.typeTick > 1000) g.typeLen = 0;
+        g.typeTick = now;
+        if (ch == L'\b') {
+            if (g.typeLen > 0) g.typeLen--;
+        } else if (ch >= 0x20 && ch != 0x7F && g.typeLen < LF_FACESIZE - 1) {
+            g.typeAhead[g.typeLen++] = ch;
+        }
+        g.typeAhead[g.typeLen] = 0;
+        Change(CH_TB, [] { TbListFind(&g.tb, g.typeAhead); });
+        return;
+    }
     if (!g.editingText) return;
     bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
     Change(CH_TB, [&] {
@@ -1267,6 +1378,35 @@ static void OnKey(WPARAM vk)
 {
     bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
     bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+    if (ListOpen()) {   // an open font or size list takes Esc, the arrows and Enter
+        if (vk == VK_ESCAPE) {
+            Change(CH_TB, [] { TbClosePop(&g.tb); });
+            return;
+        }
+        if (vk == VK_UP || vk == VK_DOWN || vk == VK_PRIOR || vk == VK_NEXT) {
+            int page = g.tb.rowsShown;
+            int step = vk == VK_UP ? -1 : vk == VK_DOWN ? 1 : vk == VK_PRIOR ? -page : page;
+            int from = g.tb.listSel >= 0 ? g.tb.listSel : g.tb.listScroll - (step > 0 ? 1 : 0);
+            Change(CH_TB, [&] { TbListSelect(&g.tb, from + step); });
+            return;
+        }
+        if (vk == VK_RETURN) {
+            g.eatReturn = true;
+            Change(CH_TB, [] {
+                if (g.tb.listSel >= 0) PickRow(g.tb.listSel);
+                TbClosePop(&g.tb);
+            });
+            return;
+        }
+    }
+    if (ctrl && !shift && (vk == 'B' || vk == 'I' || vk == 'U') && g.tb.textBar) {
+        Change(CH_TB, [&] {
+            bool& flag = vk == 'B' ? g.text.bold : vk == 'I' ? g.text.italic : g.text.underline;
+            flag = !flag;
+            RestyleText();
+        });
+        return;
+    }
     if (g.editingText) {
         // Characters arrive as WM_CHAR. Esc drops the text; Ctrl+C and Ctrl+S keep it.
         if (vk == VK_ESCAPE) Change(0, [] { DiscardLive(); });
@@ -1314,7 +1454,26 @@ static void OnKey(WPARAM vk)
 
 static void OnWheel(int delta)
 {
+    if (ListOpen() && PtInRect(&g.tb.popBox, g.cursor)) {
+        Change(CH_TB, [&] {
+            TbListScroll(&g.tb, delta > 0 ? -3 : 3);
+            int part = TbPopHit(&g.tb, g.cursor);
+            g.tb.listHover = part >= POPHIT_ROW ? part - POPHIT_ROW : -1;
+        });
+        return;
+    }
     if (!Finished()) return;
+    // With text, the wheel steps the font size through the size list.
+    if (g.tb.textBar && (g.tool == TOOL_TEXT || g.editingText || TbHitTest(&g.tb, g.cursor) == TB_FONT_SIZE ||
+                         (StyleTarget() && StyleTarget()->tool == TOOL_TEXT))) {
+        int size = TbSizeStep(g.text.size, delta > 0 ? 1 : -1);
+        if (size == g.text.size) return;
+        Change(CH_TB, [&] {
+            g.text.size = size;
+            RestyleText();
+        });
+        return;
+    }
     // 1 px steps up to 10, 2 px up to 20, 4 px above: the slider's range in about 25 notches.
     int w = g.widthPx;
     if (delta > 0) w += w < 10 ? 1 : w < 20 ? 2 : 4;
@@ -1331,7 +1490,7 @@ static void OnWheel(int delta)
 static LPCWSTR CursorFor(POINT p)
 {
     if (g.grab == GRAB_POP || TbPopHit(&g.tb, p) != POPHIT_OUTSIDE) return IDC_ARROW;
-    if (OverBar(p) || (g.tb.visible && PtInRect(&g.tb.box, p))) return IDC_ARROW;
+    if (OverBar(p) || TbContains(&g.tb, p)) return IDC_ARROW;
     int h = g.grab == GRAB_HANDLE ? g.handle : SelHandleAt(p);
     if (h >= 0 && g.grab != GRAB_DRAW && g.grab != GRAB_MOVE && g.grab != GRAB_SHAPE_HANDLE) {
         static const LPCWSTR kSize[8] = { IDC_SIZENWSE, IDC_SIZENS, IDC_SIZENESW, IDC_SIZEWE,
@@ -1373,7 +1532,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         // Double-click confirms with the Select tool, on an empty part of the selection.
         // With a drawing tool a double-click draws.
         if (msg == WM_LBUTTONDBLCLK && Finished() && g.tool == TOOL_SELECT && !OverBar(p) &&
-            !(g.tb.visible && PtInRect(&g.tb.box, p)) && PtInRect(&g.sel, p) && SelHandleAt(p) < 0 &&
+            !TbContains(&g.tb, p) && PtInRect(&g.sel, p) && SelHandleAt(p) < 0 &&
             DocHitTest(&g.doc, p, HandleHalfAt(p) + 2) < 0) {
             Finish(OVERLAY_CONFIRM);
             return 0;
@@ -1496,6 +1655,8 @@ OverlayAction OverlayRun(const OverlayInput* in, OverlayResult* out)
     g.colorIndex = g.s->defaultColorIndex < g.s->paletteCount ? g.s->defaultColorIndex : 0;
     g.widthPx = g.s->widths[g.s->defaultWidthIndex];
     g.customColor = in->customColor & 0xFFFFFF;
+    g.text = in->textStyle;
+    if (g.text.size < 6 || g.text.size > 200) g.text.size = g.s->fontSize;
 
     HDC screen = GetDC(nullptr);
     g.bandDC = CreateCompatibleDC(screen);
@@ -1584,6 +1745,7 @@ static void FillResult(OverlayResult* out)
     out->selection = g.sel;
     out->mode = g.mode;
     out->customColor = g.customColor;
+    out->textStyle = g.text;
     out->shapes = g.doc.shapes;
     out->shapeCount = g.doc.count;
 }

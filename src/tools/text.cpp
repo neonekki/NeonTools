@@ -1,10 +1,13 @@
 // Text: click to place, type, Enter or a click elsewhere commits (the overlay decides).
-// Shift+Enter starts a new line. Drawn with GDI grayscale anti-aliasing, which works on
+// Shift+Enter starts a new line. Font family, size, bold, italic and underline come from
+// the shape (the text format bar); an empty face means [annotation] font. Drawn with GDI grayscale anti-aliasing, which works on
 // the 32-bit pixels of a DIB section.
 #include "tools/tool.h"
 
 struct FontEntry {
     int px;
+    wchar_t face[LF_FACESIZE];
+    bool bold, italic, underline;
     HFONT font;
 };
 
@@ -13,19 +16,31 @@ static FontEntry g_fonts[8];
 static int g_fontCount;
 static HDC g_measure;
 
-static HFONT FontFor(int px)
+static HFONT FontFor(const Shape* s)
 {
-    for (int i = 0; i < g_fontCount; i++)
-        if (g_fonts[i].px == px) return g_fonts[i].font;
-    HFONT f = CreateFontW(-px, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-                          CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, g_face);
+    const wchar_t* face = s->face[0] ? s->face : g_face;
+    for (int i = 0; i < g_fontCount; i++) {
+        const FontEntry& e = g_fonts[i];
+        if (e.px == s->fontPx && e.bold == s->bold && e.italic == s->italic && e.underline == s->underline &&
+            !lstrcmpiW(e.face, face))
+            return e.font;
+    }
+    HFONT f = CreateFontW(-s->fontPx, 0, 0, 0, s->bold ? FW_BOLD : FW_NORMAL, s->italic, s->underline, FALSE,
+                          DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH,
+                          face);
     if (!f) return (HFONT)GetStockObject(DEFAULT_GUI_FONT);
     if (g_fontCount == 8) {   // full: drop the oldest
         DeleteObject(g_fonts[0].font);
         MoveMemory(g_fonts, g_fonts + 1, 7 * sizeof(FontEntry));
         g_fontCount = 7;
     }
-    g_fonts[g_fontCount++] = FontEntry{ px, f };
+    FontEntry& e = g_fonts[g_fontCount++];
+    e.px = s->fontPx;
+    lstrcpynW(e.face, face, LF_FACESIZE);
+    e.bold = s->bold;
+    e.italic = s->italic;
+    e.underline = s->underline;
+    e.font = f;
     return f;
 }
 
@@ -48,7 +63,7 @@ static RECT TextBox(const Shape* s)
     RECT r = { s->pts[0].x, s->pts[0].y, s->pts[0].x + 1, s->pts[0].y + s->fontPx };
     if (!g_measure) g_measure = CreateCompatibleDC(nullptr);
     if (!g_measure) return r;
-    HGDIOBJ old = SelectObject(g_measure, FontFor(s->fontPx));
+    HGDIOBJ old = SelectObject(g_measure, FontFor(s));
     TEXTMETRICW tm;
     if (GetTextMetricsW(g_measure, &tm)) r.bottom = r.top + tm.tmHeight;
     if (s->len) {
@@ -68,7 +83,7 @@ RECT TextCaretRect(const Shape* s)
     RECT box = TextBox(s);
     RECT caret = box;
     if (!g_measure) return caret;
-    HGDIOBJ old = SelectObject(g_measure, FontFor(s->fontPx));
+    HGDIOBJ old = SelectObject(g_measure, FontFor(s));
     TEXTMETRICW tm = {};
     GetTextMetricsW(g_measure, &tm);
     int line = 0, start = 0;
@@ -115,7 +130,7 @@ public:
         RECT box = TextBox(s);
         int saved = SaveDC(c->dc);
         IntersectClipRect(c->dc, c->clip.left, c->clip.top, c->clip.right, c->clip.bottom);
-        SelectObject(c->dc, FontFor(s->fontPx));
+        SelectObject(c->dc, FontFor(s));
         SetBkMode(c->dc, TRANSPARENT);
         SetTextColor(c->dc, RgbToColorref(s->color));
         DrawTextW(c->dc, s->text, s->len, &box, DT_NOPREFIX | DT_NOCLIP | DT_LEFT | DT_TOP);
@@ -128,6 +143,7 @@ public:
         RECT r = TextBox(s);
         InflateRect(&r, 2, 2);
         r.right += s->fontPx / 16 + 3;   // room for the caret
+        if (s->italic) r.right += s->fontPx / 4;   // italic letters lean past the measured box
         return r;
     }
 

@@ -36,6 +36,10 @@ public:
             h = Mix(h, &sh.color, sizeof(sh.color));
             h = Mix(h, &sh.width, sizeof(sh.width));
             h = Mix(h, &sh.fontPx, sizeof(sh.fontPx));
+            h = Mix(h, sh.face, sizeof(sh.face));
+            h = Mix(h, &sh.bold, sizeof(sh.bold));
+            h = Mix(h, &sh.italic, sizeof(sh.italic));
+            h = Mix(h, &sh.underline, sizeof(sh.underline));
             h = Mix(h, &sh.filled, sizeof(sh.filled));
             h = Mix(h, &sh.effect, sizeof(sh.effect));
             h = Mix(h, &sh.count, sizeof(sh.count));

@@ -60,12 +60,14 @@ struct OverlayInput {
     DWORD customColor;           // 0xRRGGBB the custom color swatch starts with (state.ini)
     OverlayExportFn exportNow;   // may be null: Save and Copy then always close first
     void* exportCtx;
+    TextStyle textStyle;         // the text format bar starts with this (state.ini)
 };
 
 struct OverlayResult {
     RECT selection;              // virtual-screen pixels
     int mode;                    // mode when the user finished, for {mode} and state.ini
     DWORD customColor;           // custom color when the user finished, for state.ini
+    TextStyle textStyle;         // text format bar values when the user finished, for state.ini
     LARGE_INTEGER shown;         // QPC after the compositor has shown every overlay window
     int foregroundStep;          // how the overlay got keyboard focus: 1 directly, 2 after an
                                  // injected zero mouse move, 3 by thread-input attach, 0 failed

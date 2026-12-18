@@ -64,18 +64,28 @@ static const wchar_t* ModeName(int mode)
 }
 
 // state.ini: what PicoShot remembers between captures. [capture] last_mode is what
-// remember_last_mode restores; [annotation] custom_color is the custom color swatch.
+// remember_last_mode restores; [annotation] custom_color is the custom color swatch, and
+// text_font, text_size, text_bold, text_italic, text_underline the text format bar.
 // Kept out of settings.ini so PicoShot never rewrites the user's settings on its own.
 struct AppState {
     int lastMode;          // -1 if none
     DWORD customColor;
     wchar_t saveAsFolder[MAX_PATH];   // [saving] last_save_as_folder, empty if none
+    TextStyle text;        // size 0: [annotation] font_size
 };
+
+static bool SameText(const TextStyle& a, const TextStyle& b)
+{
+    return !lstrcmpW(a.face, b.face) && a.size == b.size && a.bold == b.bold && a.italic == b.italic &&
+           a.underline == b.underline;
+}
 static const DWORD kDefaultCustomColor = 0xFFFFFF;
 
 static AppState LoadState()
 {
-    AppState st = { -1, kDefaultCustomColor, L"" };
+    AppState st = {};
+    st.lastMode = -1;
+    st.customColor = kDefaultCustomColor;
     IniDoc doc;
     IniInit(&doc);
     wchar_t v[32];
@@ -86,6 +96,11 @@ static AppState LoadState()
         COLORREF c;
         if (IniGet(&doc, L"annotation", L"custom_color", v, 32) && ParseHexColor(v, &c)) st.customColor = c;
         IniGet(&doc, L"saving", L"last_save_as_folder", st.saveAsFolder, MAX_PATH);
+        IniGet(&doc, L"annotation", L"text_font", st.text.face, LF_FACESIZE);
+        if (IniGet(&doc, L"annotation", L"text_size", v, 32)) st.text.size = _wtoi(v);
+        if (IniGet(&doc, L"annotation", L"text_bold", v, 32)) st.text.bold = !lstrcmpiW(v, L"true");
+        if (IniGet(&doc, L"annotation", L"text_italic", v, 32)) st.text.italic = !lstrcmpiW(v, L"true");
+        if (IniGet(&doc, L"annotation", L"text_underline", v, 32)) st.text.underline = !lstrcmpiW(v, L"true");
     }
     IniFree(&doc);
     return st;
@@ -95,7 +110,8 @@ static AppState LoadState()
 static void SaveState(const AppState& old, const AppState& now)
 {
     bool folderChanged = lstrcmpW(old.saveAsFolder, now.saveAsFolder) != 0;
-    if (old.lastMode == now.lastMode && old.customColor == now.customColor && !folderChanged) return;
+    bool textChanged = !SameText(old.text, now.text);
+    if (old.lastMode == now.lastMode && old.customColor == now.customColor && !folderChanged && !textChanged) return;
     IniDoc doc;
     IniInit(&doc);
     IniLoadFile(&doc, PathStateFile());   // missing is fine: the file is created
@@ -108,6 +124,14 @@ static void SaveState(const AppState& old, const AppState& now)
         ok = IniSet(&doc, L"annotation", L"custom_color", hex);
     }
     if (ok && folderChanged) ok = IniSet(&doc, L"saving", L"last_save_as_folder", now.saveAsFolder);
+    if (ok && textChanged) {
+        wchar_t size[12];
+        wsprintfW(size, L"%d", now.text.size);
+        ok = IniSet(&doc, L"annotation", L"text_font", now.text.face) && IniSet(&doc, L"annotation", L"text_size", size) &&
+             IniSet(&doc, L"annotation", L"text_bold", now.text.bold ? L"true" : L"false") &&
+             IniSet(&doc, L"annotation", L"text_italic", now.text.italic ? L"true" : L"false") &&
+             IniSet(&doc, L"annotation", L"text_underline", now.text.underline ? L"true" : L"false");
+    }
     if (!ok || !IniSaveFile(&doc, PathStateFile())) LogError(L"could not write %s", PathStateFile());
     IniFree(&doc);
 }
@@ -331,7 +355,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
     AppState current = state;   // Save As updates the folder while the overlay is open
     int startMode = s.rememberLastMode && state.lastMode >= 0 ? state.lastMode : s.defaultMode;
     ExportCtx ctx = { &s, frames, count, now, &current, false };
-    OverlayInput oin = { frames, count, windows, windowCount, &s, startMode, state.customColor, ExportNow, &ctx };
+    OverlayInput oin = { frames, count, windows, windowCount, &s, startMode, state.customColor, ExportNow, &ctx, state.text };
+    if (oin.textStyle.size <= 0) oin.textStyle.size = s.fontSize;
     OverlayResult res;
     OverlayAction action = OverlayRun(&oin, &res);
     RECT sel = res.selection;
@@ -350,6 +375,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
         AppState next = current;
         if (s.rememberLastMode && res.mode != startMode) next.lastMode = res.mode;
         next.customColor = res.customColor;
+        next.text = res.textStyle;
         SaveState(state, next);
     }
     for (int i = 0; i < count; i++)

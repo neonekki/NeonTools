@@ -195,6 +195,8 @@ Two buttons open a popover on the side of the toolbar away from the selection (t
 
 A click outside the popover or Esc closes it; that click does nothing else. Any toolbar button also closes it. The custom color is saved to `state.ini` `[annotation] custom_color` at exit, so it carries to the next capture.
 
+The text format bar is a second rounded row on the far side of the toolbar from the selection (the near side when the far side has no room). It shows with the Text tool, while text is typed, and when the Select tool has picked a text. Its items: font family (the current name and a chevron), font size, then Bold, Italic and Underline toggles (blue when on). Family and size open a scrolling list under the bar: the family list holds every font installed on this PC (`EnumFontFamiliesExW`, read once per capture, sorted, vertical `@` faces and repeats dropped), each name drawn in its own font except symbol fonts. The size list holds 8 to 200 px. In an open list the wheel scrolls, the scroll bar drags, typing jumps to the first name that starts with the typed letters (a 1 s pause starts over), the arrows and Page Up/Down move the pick, Enter takes it and Esc closes. A change applies to the text being typed or the picked text (one undo step) and to every new text. Clicking the format bar while typing keeps the text open. The values go to `state.ini` `[annotation] text_font`, `text_size`, `text_bold`, `text_italic`, `text_underline` at exit; `text_font` empty and a missing `text_size` mean `[annotation] font` and `font_size`.
+
 Placement (`[ui] toolbar_position`): below the selection 10 px (scaled) away; above it when there is no room below; inside at the bottom when there is room on neither side, such as a full-screen selection. It is centered on the selection and kept on that monitor. Redo is left out when the monitor is too narrow for the whole row. The toolbar hides while the selection is drawn or resized.
 
 ### Mode bar
@@ -224,6 +226,8 @@ The dropdown lists `Current monitor`, `Monitor n    W × H` for each monitor in 
 | Color dot, custom swatch, thickness slider, keys 1 to palette size + 1 (the last is the custom color), mouse wheel | Sets the color or thickness; also restyles the picked shape or the text being typed. The wheel steps 1 px up to 10, 2 px up to 20, 4 px above |
 | V, P, B, A, T | Select, Pen, Rectangle, Arrow, Text |
 | Ctrl+Z; Ctrl+Y or Ctrl+Shift+Z | Undo; redo |
+| Ctrl+B, Ctrl+I, Ctrl+U | Bold, italic, underline, while the text format bar shows |
+| Mouse wheel with text | Steps the font size through the size list, with the Text tool, while typing, over the size button, or with a text picked |
 | Finish button (green check), Ctrl+C | Finish: copy, then close (Ctrl+C keeps the overlay with `close_after_copy=false`). Enter does not finish |
 | Double-click on an empty spot of the selection, Select tool | Finish. With a drawing tool a double-click draws |
 | Ctrl+S, Save button | Save to `folder` and copy, then close |
@@ -240,7 +244,7 @@ The readout shows the highlighted size in physical pixels: next to the cursor wh
 
 ### state.ini
 
-`state.ini` next to settings.ini holds what PicoShot remembers between captures: `[capture] last_mode` and `[annotation] custom_color` (`#RRGGBB`, default `#FFFFFF`). It is written only when one of them changed. PicoShot never writes settings.ini on its own; the daemon writes only `[general] enabled` on ENABLE and DISABLE.
+`state.ini` next to settings.ini holds what PicoShot remembers between captures: `[capture] last_mode`, `[annotation] custom_color` (`#RRGGBB`, default `#FFFFFF`) and the text format bar (`text_font`, `text_size`, `text_bold`, `text_italic`, `text_underline`). It is written only when one of them changed. PicoShot never writes settings.ini on its own; the daemon writes only `[general] enabled` on ENABLE and DISABLE.
 
 ### Foreground
 
