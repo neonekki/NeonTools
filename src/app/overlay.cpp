@@ -879,17 +879,34 @@ static bool ToolbarClick(POINT p)
     return true;   // the toolbar's own padding swallows the click too
 }
 
-// Selection handle under p, -1 if none. Corners win over edge midpoints.
+// Selection handle under p, -1 if none. The whole border is grabbable: a band along each
+// edge (10 px outside, 5 px inside, at 100% scaling) resizes that edge, and a larger box at
+// each corner (12 px inside) resizes both. Corners win over edges. The inside part stays
+// thin so drawing near the border still draws.
 static int SelHandleAt(POINT p)
 {
     if (!Finished()) return -1;
-    static const int kOrder[8] = { 0, 2, 4, 6, 1, 3, 5, 7 };
-    for (int k = 0; k < 8; k++) {
-        int i = kOrder[k];
-        POINT hp = HandlePoint(g.sel, i);
-        int d = HandleHalfAt(hp) + 2;
-        if (p.x >= hp.x - d && p.x <= hp.x + d && p.y >= hp.y - d && p.y <= hp.y + d) return i;
-    }
+    int mi = MonitorIndexAt(p);
+    int dpi = mi < 0 ? 96 : (int)g.frames[mi].dpi;
+    int out = MulDiv(10, dpi, 96), in = MulDiv(5, dpi, 96), corner = MulDiv(12, dpi, 96);
+    const RECT& r = g.sel;
+    // Small selections: the inside reach never passes the middle, so both edges stay reachable.
+    int w = r.right - r.left, h = r.bottom - r.top;
+    int inX = in < w / 3 ? in : w / 3, inY = in < h / 3 ? in : h / 3;
+    int cX = corner < w / 3 ? corner : w / 3, cY = corner < h / 3 ? corner : h / 3;
+    if (p.x < r.left - out || p.x >= r.right + out || p.y < r.top - out || p.y >= r.bottom + out) return -1;
+    bool cl = p.x < r.left + cX, cr = p.x >= r.right - cX, ct = p.y < r.top + cY, cb = p.y >= r.bottom - cY;
+    bool nearL = p.x < r.left + inX, nearR = p.x >= r.right - inX;
+    bool nearT = p.y < r.top + inY, nearB = p.y >= r.bottom - inY;
+    // A corner needs the point near both of its edges, within the larger corner reach.
+    if ((nearL || nearT) && cl && ct) return 0;
+    if ((nearR || nearT) && cr && ct) return 2;
+    if ((nearR || nearB) && cr && cb) return 4;
+    if ((nearL || nearB) && cl && cb) return 6;
+    if (nearT) return 1;
+    if (nearR) return 3;
+    if (nearB) return 5;
+    if (nearL) return 7;
     return -1;
 }
 
