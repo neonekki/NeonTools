@@ -47,15 +47,31 @@ void Unhook() {  // Open-Shell's own exit request: MSG_EXIT is 8 in StartMenuDLL
   if (HWND tray = FindWindowW(L"Shell_TrayWnd", nullptr)) PostMessageW(tray, RegisterWindowMessageW(L"OpenShellMenu.StartMenuMsg"), 8, 0);
 }
 
+// Explorer keeps an old StartMenuDLL.dll loaded until it restarts. A loaded file cannot be overwritten, but it can be
+// renamed: the old one moves aside as *.old and is deleted by a later install once Explorer has let go of it.
+static bool Replace(std::wstring const& from, std::wstring const& to) {
+  if (CopyFileW(from.c_str(), to.c_str(), FALSE)) return true;
+  const std::wstring old = to + L"." + std::to_wstring(GetTickCount64()) + L".old";
+  return MoveFileExW(to.c_str(), old.c_str(), 0) && CopyFileW(from.c_str(), to.c_str(), FALSE);
+}
+
 int Install() {
   const std::wstring from = ExeDir(), to = InstallDir();
   if (to.empty()) return 1;
+  Unhook();  // an older PicoStart DLL left hooked would open a second menu on each Start press
   CloseRunning();
+  Sleep(300);  // lets Explorer handle the unhook before -enable hooks the new DLL
   SHCreateDirectoryExW(nullptr, to.c_str(), nullptr);
+  WIN32_FIND_DATAW fd;
+  if (HANDLE h = FindFirstFileW((to + L"\\*.old").c_str(), &fd); h != INVALID_HANDLE_VALUE) {
+    do DeleteFileW((to + L"\\" + fd.cFileName).c_str());  // fails quietly while still loaded
+    while (FindNextFileW(h, &fd));
+    FindClose(h);
+  }
   if (_wcsicmp(from.c_str(), to.c_str()))
     for (auto f : kFiles)
-      if (!CopyFileW((from + L"\\" + f).c_str(), (to + L"\\" + f).c_str(), FALSE)) {
-        MessageBoxW(nullptr, (std::wstring(L"Could not copy ") + f + L". Is an old PicoStart still loaded in Explorer? Restart Explorer and try again.").c_str(),
+      if (!Replace(from + L"\\" + f, to + L"\\" + f)) {
+        MessageBoxW(nullptr, (std::wstring(L"Could not copy ") + f + L" into " + to + L". Close any program using it, then try again.").c_str(),
                     L"PicoStart", MB_ICONERROR);
         return 1;
       }
