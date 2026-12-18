@@ -1971,9 +1971,9 @@ static void Show(HMONITOR mon = nullptr) {  // the Start button's monitor; the c
   const auto from = reopening ? std::nullopt : std::optional(float3{0, H + EDGE, 0});
   auto batch = g.comp.CreateScopedBatch(wuc::CompositionBatchTypes::Animation);
   if (g.set.anim == 1)  // bouncy: overshoots about 3% of the travel, then settles
-    Animate(g.panel, L"Offset", from, float3{0, 0, 0}, 560ms, Ease(.2f, 1.18f, .32f, 1));
+    Animate(g.panel, L"Offset", from, float3{0, 0, 0}, 440ms, Ease(.2f, 1.18f, .32f, 1));
   else  // calm: a long, soft deceleration
-    Animate(g.panel, L"Offset", from, float3{0, 0, 0}, 420ms, Ease(.16f, 1, .3f, 1));
+    Animate(g.panel, L"Offset", from, float3{0, 0, 0}, 330ms, Ease(.16f, 1, .3f, 1));
   batch.End();
   batch.Completed([gen = ++g.closeGen](auto&&, auto&&) {
     if (!g.shown || gen != g.closeGen) return;

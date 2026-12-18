@@ -352,7 +352,7 @@ Start highlight fix (2026-12-18):
 - Start logo press: the DLL eats the Start click (WM_LBUTTONDOWN to WM_NULL), so the native squish never plays. On each open the overlay captures the 40 x 40 button (BitBlt, which skips layered windows), covers it with the taskbar color, and draws the logo scaled 100% to 84% in 100 ms, then back with a 1% overshoot by 320 ms. After that the overlay goes back to the translucent box. It does not run with animations off.
 
 Motion and scrolling pass (2026-12-18):
-- Open: the window reaches down to the taskbar and the whole panel slides up from the taskbar edge (Calm 420 ms expo-out, Bouncy 560 ms with about 3% overshoot). Close slides it back down in 180 ms. The window region covers the gap only while the panel moves.
+- Open: the window reaches down to the taskbar and the whole panel slides up from the taskbar edge (Calm 330 ms expo-out, Bouncy 440 ms with about 3% overshoot). Close slides it back down in 180 ms. The window region covers the gap only while the panel moves.
 - All apps and search results are full-height surfaces in clipped containers. Scrolling animates the Offset (260 ms), so the compositor draws it at the display refresh rate. Timer 9 and the per-tick list repaint are gone.
 - Search returns up to 60 rows (All: 3 apps, 1 setting, 2 files lead, then the rest by rank). File search returns up to 40. Arrow keys scroll the selected row into view.
 - The Start press squish draws on DwmFlush frames, with the 64 Hz timer as fallback.
