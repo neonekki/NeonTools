@@ -421,7 +421,7 @@ static void OnTrayMenu()
         : nullptr;
     IniFree(&user);
     IniFree(&defaults);
-    int cmd = TrayShowMenu(g.hwnd, g.settings.enabled, version, settings);
+    int cmd = TrayShowMenu(g.hwnd, g.settings.enabled, version, settings, g.settings.theme);
     const wchar_t *section, *key, *value;
     switch (cmd) {
     case IDM_ENABLED: SetEnabled(!g.settings.enabled); break;
