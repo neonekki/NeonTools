@@ -1,8 +1,124 @@
 #include "tools/render.h"
 #include "tools/effect.h"
 
+namespace {
+
+// FNV-1a, 64 bit.
+unsigned long long Mix(unsigned long long h, const void* p, SIZE_T n)
+{
+    const BYTE* b = (const BYTE*)p;
+    for (SIZE_T i = 0; i < n; i++) h = (h ^ b[i]) * 1099511628211ULL;
+    return h;
+}
+
+// What a blur reads: the screen from base with shapes[0..count) drawn over it.
+class LayeredSource : public PixelSource {
+public:
+    const PixelSource* base;
+    const Shape* shapes;
+    int count;
+    unsigned long long rev;
+
+    // area: the blur's bounds. The revision covers the shapes that touch it.
+    LayeredSource(const PixelSource* b, const Shape* s, int n, const RECT& area) : base(b), shapes(s), count(n)
+    {
+        unsigned long long h = 14695981039346656037ULL;
+        unsigned long long br = base->Revision();
+        h = Mix(h, &base, sizeof(base));
+        h = Mix(h, &br, sizeof(br));
+        h = Mix(h, &count, sizeof(count));
+        for (int i = 0; i < count; i++) {
+            const Shape& sh = shapes[i];
+            RECT t;
+            if (!IntersectRect(&t, &sh.bounds, &area)) continue;
+            h = Mix(h, &i, sizeof(i));
+            h = Mix(h, &sh.tool, sizeof(sh.tool));
+            h = Mix(h, &sh.color, sizeof(sh.color));
+            h = Mix(h, &sh.width, sizeof(sh.width));
+            h = Mix(h, &sh.fontPx, sizeof(sh.fontPx));
+            h = Mix(h, &sh.filled, sizeof(sh.filled));
+            h = Mix(h, &sh.effect, sizeof(sh.effect));
+            h = Mix(h, &sh.count, sizeof(sh.count));
+            if (sh.pts) h = Mix(h, sh.pts, (SIZE_T)sh.count * sizeof(POINT));
+            h = Mix(h, &sh.len, sizeof(sh.len));
+            if (sh.text) h = Mix(h, sh.text, (SIZE_T)sh.len * sizeof(wchar_t));
+        }
+        rev = h ? h : 1;
+    }
+
+    void Read(const RECT& r, DWORD* out) const override
+    {
+        base->Read(r, out);
+        bool any = false;
+        RECT t;
+        for (int i = 0; i < count && !any; i++) any = IntersectRect(&t, &shapes[i].bounds, &r) != FALSE;
+        if (!any) return;
+        int w = r.right - r.left, h = r.bottom - r.top;
+        SIZE_T n = (SIZE_T)w * h;
+        HDC dc = CreateCompatibleDC(nullptr);
+        BITMAPINFO bi = {};
+        bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
+        bi.bmiHeader.biWidth = w;
+        bi.bmiHeader.biHeight = -h;
+        bi.bmiHeader.biPlanes = 1;
+        bi.bmiHeader.biBitCount = 32;
+        void* bits = nullptr;
+        HBITMAP bmp = dc ? CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0) : nullptr;
+        BYTE* mask = n <= 0x7FFFFFFF ? (BYTE*)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, n) : nullptr;
+        bool drawn = false;
+        if (bmp && mask) {
+            HGDIOBJ old = SelectObject(dc, bmp);
+            CopyMemory(bits, out, n * sizeof(DWORD));
+            SetViewportOrgEx(dc, -r.left, -r.top, nullptr);
+            Canvas c;
+            if (CanvasInit(&c, (DWORD*)bits, w, r.left, r.top, r, dc, mask, (int)n)) {
+                c.source = base;
+                DrawShapes(shapes, count, &c);
+                GdiFlush();
+                CopyMemory(out, bits, n * sizeof(DWORD));
+                drawn = true;
+            }
+            SelectObject(dc, old);
+        }
+        // Out of memory: grey, so what the blur should hide does not show sharp.
+        if (!drawn)
+            for (SIZE_T i = 0; i < n; i++) out[i] = 0x808080;
+        if (bmp) DeleteObject(bmp);
+        if (dc) DeleteDC(dc);
+        if (mask) HeapFree(GetProcessHeap(), 0, mask);
+    }
+
+    RECT Bounds() const override { return base->Bounds(); }
+    unsigned long long Revision() const override { return rev; }
+};
+
+}   // namespace
+
+void DrawShapeOver(const Shape* s, const Shape* below, int count, Canvas* c)
+{
+    const ITool* tool = ToolById(s->tool);
+    if (!tool) return;
+    if (s->tool != TOOL_BLUR || !c->source || count <= 0) {
+        tool->Draw(s, c);
+        return;
+    }
+    LayeredSource src(c->source, below, count, s->bounds);
+    const PixelSource* keep = c->source;
+    c->source = &src;
+    tool->Draw(s, c);
+    c->source = keep;
+}
+
+void DrawShapes(const Shape* shapes, int count, Canvas* c)
+{
+    RECT t;
+    for (int i = 0; i < count; i++)
+        if (IntersectRect(&t, &shapes[i].bounds, &c->clip)) DrawShapeOver(&shapes[i], shapes, i, c);
+}
+
 // The image before any annotation is drawn, for the blur tool: a copy of the part under
 // blur shapes, because the image itself changes band by band while shapes are drawn.
+// DrawShapes adds the shapes under each blur on top of it.
 class CopySource : public PixelSource {
 public:
     RECT image;          // the whole image, virtual-screen pixels
@@ -85,11 +201,7 @@ bool RenderShapes(const Shape* shapes, int count, Image* img, POINT origin)
         Canvas c;
         CanvasInit(&c, px, w, clip.left, clip.top, clip, dc, mask, maskCap);
         c.source = src.px ? &src : nullptr;
-        for (int i = 0; i < count; i++) {
-            RECT t;
-            const ITool* tool = ToolById(shapes[i].tool);
-            if (tool && IntersectRect(&t, &shapes[i].bounds, &clip)) tool->Draw(&shapes[i], &c);
-        }
+        DrawShapes(shapes, count, &c);
         GdiFlush();
         DWORD* dst = img->px + (SIZE_T)top * w;
         for (int i = 0; i < rows * w; i++) dst[i] = px[i] | 0xFF000000;   // GDI text clears alpha

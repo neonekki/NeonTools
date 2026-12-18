@@ -1,5 +1,6 @@
 #include "app/overlay.h"
 #include "tools/effect.h"
+#include "tools/render.h"
 #include <windowsx.h>
 #include <dwmapi.h>
 #include <string.h>
@@ -295,14 +296,9 @@ static void DrawAnnotations(Canvas* band, const RECT& hl)
     Canvas c = *band;
     if (!CanvasClip(&c, hl)) return;
     RECT t;
-    for (int i = 0; i < g.doc.count; i++) {
-        const Shape* sh = &g.doc.shapes[i];
-        const ITool* tool = ToolById(sh->tool);
-        if (tool && IntersectRect(&t, &sh->bounds, &c.clip)) tool->Draw(sh, &c);
-    }
+    DrawShapes(g.doc.shapes, g.doc.count, &c);
     if (g.liveActive) {
-        const ITool* tool = ToolById(g.live.tool);
-        if (tool && IntersectRect(&t, &g.live.bounds, &c.clip)) tool->Draw(&g.live, &c);
+        if (IntersectRect(&t, &g.live.bounds, &c.clip)) DrawShapeOver(&g.live, g.doc.shapes, g.doc.count, &c);
         if (g.editingText) {
             RECT k = TextCaretRect(&g.live);
             CanvasRoundRect(&c, (float)k.left, (float)k.top, (float)k.right, (float)k.bottom, 0.0f);
@@ -622,6 +618,21 @@ static void PlaceBar(int monitor)
 static void DirtyRect(const RECT& r)
 {
     UnionRect(&g.dirty, &g.dirty, &r);
+    // A blur shows the shapes under it, and its effect spreads past their edges. A change
+    // that touches a blur repaints the whole blur.
+    for (bool grew = true; grew;) {
+        grew = false;
+        for (int i = 0; i <= g.doc.count; i++) {
+            const Shape* s = i < g.doc.count ? &g.doc.shapes[i] : g.liveActive ? &g.live : nullptr;
+            RECT t, u;
+            if (!s || s->tool != TOOL_BLUR || !IntersectRect(&t, &s->bounds, &g.dirty)) continue;
+            UnionRect(&u, &g.dirty, &s->bounds);
+            if (!EqualRect(&u, &g.dirty)) {
+                g.dirty = u;
+                grew = true;
+            }
+        }
+    }
 }
 
 // A shape plus the room for its Select decoration (outline and handles).

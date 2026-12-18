@@ -1,6 +1,6 @@
-// Blur: drag a rectangle; the screen under it is pixelated or blurred ([annotation]
-// blur_mode and blur_strength). The effect reads the captured screen only, so a blur
-// drawn over an earlier annotation covers it with blurred screen pixels.
+// Blur: drag a rectangle; what is under it is pixelated or blurred ([annotation]
+// blur_mode and blur_strength). c->source holds the screen with the earlier annotations
+// drawn in (DrawShapes), so paint, boxes and text under a blur are blurred with it.
 #include "tools/tool.h"
 #include "tools/effect.h"
 

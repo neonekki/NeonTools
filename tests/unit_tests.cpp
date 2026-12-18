@@ -594,6 +594,34 @@ static void TestRenderShapes()
     ImageFree(&img);
 }
 
+// A blur over an earlier shape blurs that shape too; a shape after the blur stays sharp.
+static void TestBlurOverShapes()
+{
+    Image img;
+    CHECK(ImageAlloc(&img, 40, 40));   // black, at virtual (0, 0)
+    Shape sh[3] = {};
+    sh[0] = MakeRect(0, 0, 39, 39, 0xFF0000);
+    sh[0].filled = true;
+    ShapeUpdate(&sh[0]);
+    sh[1].tool = TOOL_BLUR;
+    sh[1].effect = BLUR_PIXELATE;
+    sh[1].width = 8;
+    const ITool* blur = ToolById(TOOL_BLUR);
+    blur->Begin(&sh[1], POINT{ 0, 0 });
+    blur->Drag(&sh[1], POINT{ 39, 19 });
+    blur->End(&sh[1]);
+    ShapeUpdate(&sh[1]);
+    sh[2] = MakeRect(20, 20, 39, 39, 0x00FF00);
+    sh[2].filled = true;
+    ShapeUpdate(&sh[2]);
+    CHECK(RenderShapes(sh, 3, &img, POINT{ 0, 0 }));
+    CHECK((img.px[10 * 40 + 10] & 0xFFFFFF) == 0xFF0000);   // red under the blur, still red
+    CHECK((img.px[30 * 40 + 30] & 0xFFFFFF) == 0x00FF00);   // green after the blur, sharp
+    for (Shape& x : sh) ShapeFree(&x);
+    ImageFree(&img);
+    EffectReset();
+}
+
 int main()
 {
     TestIniRead();
@@ -613,6 +641,7 @@ int main()
     TestCanvas();
     TestDocUndo();
     TestRenderShapes();
+    TestBlurOverShapes();
     printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures;
 }

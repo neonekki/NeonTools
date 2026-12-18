@@ -8,9 +8,11 @@ struct Entry {
     RECT r;
     POINT grid;
     int mode, strength;
+    unsigned long long rev;
     DWORD* px;
     SIZE_T cap;          // pixels allocated
     unsigned stamp;      // last use, for eviction
+    bool busy;           // its source's Read is running; a nested EffectGet must not take it
 };
 
 const int kEntries = 8;
@@ -100,16 +102,18 @@ const DWORD* EffectGet(const PixelSource* src, RECT r, POINT grid, int mode, int
     int w = r.right - r.left, h = r.bottom - r.top;
     if (!src || w <= 0 || h <= 0) return nullptr;
     g_clock++;
-    Entry* slot = &g_cache[0];
+    unsigned long long rev = src->Revision();
+    Entry* slot = nullptr;
     for (Entry& e : g_cache) {
-        if (e.px && e.src == src && EqualRect(&e.r, &r) && e.grid.x == grid.x && e.grid.y == grid.y &&
-            e.mode == mode && e.strength == strength) {
+        if (e.busy) continue;
+        if (e.px && e.src == src && e.rev == rev && EqualRect(&e.r, &r) && e.grid.x == grid.x &&
+            e.grid.y == grid.y && e.mode == mode && e.strength == strength) {
             e.stamp = g_clock;
             return e.px;
         }
-        if (!e.px) slot = &e;   // a free slot wins
-        else if (slot->px && e.stamp < slot->stamp) slot = &e;
+        if (!slot || (slot->px && (!e.px || e.stamp < slot->stamp))) slot = &e;   // a free slot wins, else the oldest
     }
+    if (!slot) return nullptr;   // every entry is filling a blur under this one
     SIZE_T need = (SIZE_T)w * h;
     if (slot->cap < need) {
         if (slot->px) HeapFree(GetProcessHeap(), 0, slot->px);
@@ -117,8 +121,12 @@ const DWORD* EffectGet(const PixelSource* src, RECT r, POINT grid, int mode, int
         slot->cap = slot->px ? need : 0;
         if (!slot->px) return nullptr;
     }
+    slot->src = nullptr;   // not a valid result until Read and the effect are done
+    slot->busy = true;
     src->Read(r, slot->px);
+    slot->busy = false;
     slot->src = src;
+    slot->rev = rev;
     slot->r = r;
     slot->grid = grid;
     slot->mode = mode;

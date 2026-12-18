@@ -16,6 +16,9 @@ public:
     // The part of the screen that ends up in the image: the selection. Effects read only
     // inside it, so the overlay and the export (which has only the crop) agree.
     virtual RECT Bounds() const = 0;
+    // Changes whenever Read would return other pixels for the same rectangle. The effect
+    // cache keys on it together with the source's address.
+    virtual unsigned long long Revision() const { return 0; }
 };
 
 struct Canvas {

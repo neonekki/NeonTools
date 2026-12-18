@@ -1,8 +1,10 @@
 // Pixels for the blur tool: pixelated or blurred copies of the captured screen.
 //
-// The effect reads the screen through a PixelSource, never the annotations drawn under it,
-// so the overlay and the export compute the same pixels. Results are cached per source,
-// rectangle, mode and strength, because the overlay repaints the same shape many times.
+// The effect reads through a PixelSource: the screen plus the annotations drawn before the
+// blur (DrawShapes in render.h), so the overlay and the export compute the same pixels.
+// Results are cached per source, revision, rectangle, mode and strength, because the
+// overlay repaints the same shape many times. A source may call EffectGet from its Read
+// (a blur under a blur); the entry being filled is skipped meanwhile.
 #pragma once
 #include <windows.h>
 #include "tools/canvas.h"
