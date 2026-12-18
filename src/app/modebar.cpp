@@ -41,6 +41,46 @@ static int S(const ModeBar* bar, int px)
     return MulDiv(px, (int)bar->dpi, 96);
 }
 
+static const int kIcon = 16, kIconGap = 8;   // mode icon size and the space after it, at 100%
+
+// Mode icons, drawn in a sz x sz box at (x, y) in rgb (0xRRGGBB). Line half width hw.
+static void ModeIcon(Canvas* c, int mode, float x, float y, float sz, float hw, DWORD rgb)
+{
+    float l = x + hw, t = y + hw, r = x + sz - hw, b = y + sz - hw;
+    if (mode == BAR_REGION) {
+        // Four corner brackets around a small center cross: a selection being drawn.
+        float k = sz * 0.32f;
+        CanvasSegment(c, l, t, l + k, t, hw);
+        CanvasSegment(c, l, t, l, t + k, hw);
+        CanvasSegment(c, r, t, r - k, t, hw);
+        CanvasSegment(c, r, t, r, t + k, hw);
+        CanvasSegment(c, l, b, l + k, b, hw);
+        CanvasSegment(c, l, b, l, b - k, hw);
+        CanvasSegment(c, r, b, r - k, b, hw);
+        CanvasSegment(c, r, b, r, b - k, hw);
+        float cx = x + sz / 2, cy = y + sz / 2, a = sz * 0.14f;
+        CanvasSegment(c, cx - a, cy, cx + a, cy, hw);
+        CanvasSegment(c, cx, cy - a, cx, cy + a, hw);
+    } else if (mode == BAR_WINDOW) {
+        // A window: outline plus a filled title bar.
+        float top = y + sz * 0.12f, bot = y + sz * 0.88f;
+        CanvasRectStroke(c, l, top, r, bot, hw);
+        CanvasRoundRect(c, l, top, r, top + sz * 0.22f, 0.0f);
+    } else {
+        // A monitor on a stand.
+        float bot = y + sz * 0.70f, cx = x + sz / 2;
+        CanvasRectStroke(c, l, t + sz * 0.04f, r, bot, hw);
+        CanvasSegment(c, cx, bot, cx, b - hw, hw);
+        CanvasSegment(c, cx - sz * 0.25f, b - hw, cx + sz * 0.25f, b - hw, hw);
+    }
+    CanvasFill(c, rgb);
+}
+
+static DWORD ToRgb(COLORREF c)
+{
+    return ((DWORD)GetRValue(c) << 16) | ((DWORD)GetGValue(c) << 8) | GetBValue(c);
+}
+
 static void EnsureFont(ModeBar* bar, UINT dpi)
 {
     if (bar->font && bar->dpi == dpi) return;
@@ -67,7 +107,7 @@ void BarPlace(ModeBar* bar, HDC dc, const MonitorFrame* frames, int count, int m
     EnsureFont(bar, frames[monitor].dpi);
     int pad = S(bar, 14), h = S(bar, 34), arrow = S(bar, 26), inset = S(bar, 3);
     int w[4];
-    for (int i = 0; i < 3; i++) w[i] = TextWidth(dc, bar->font, kSegLabels[i]) + 2 * pad;
+    for (int i = 0; i < 3; i++) w[i] = S(bar, kIcon + kIconGap) + TextWidth(dc, bar->font, kSegLabels[i]) + 2 * pad;
     w[3] = arrow;
     int total = w[0] + w[1] + w[2] + w[3] + 2 * inset;
     const RECT& m = frames[monitor].rc;
@@ -161,7 +201,7 @@ static void Label(HDC dc, const RECT& r, const wchar_t* s, COLORREF c, UINT alig
     DrawTextW(dc, s, -1, &t, align | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 }
 
-void BarDraw(const ModeBar* bar, HDC dc, int mode, bool frosted)
+void BarDraw(const ModeBar* bar, HDC dc, int mode, bool frosted, Canvas* cv)
 {
     if (bar->monitor < 0) return;
     const BarColors& c = bar->colors;
@@ -177,7 +217,19 @@ void BarDraw(const ModeBar* bar, HDC dc, int mode, bool frosted)
         else if (bar->hover == i) Fill(dc, bar->seg[i], c.hover, inner);
         COLORREF tc = selected ? c.selectedText : c.text;
         if (i < 3) {
-            Label(dc, bar->seg[i], kSegLabels[i], tc, DT_CENTER);
+            // Icon, then the label to its right; the pair is centered in the segment.
+            const RECT& sr = bar->seg[i];
+            int icon = S(bar, kIcon), gap = S(bar, kIconGap);
+            SIZE ts = {};
+            GetTextExtentPoint32W(dc, kSegLabels[i], lstrlenW(kSegLabels[i]), &ts);
+            int x0 = (sr.left + sr.right - (icon + gap + ts.cx)) / 2;
+            if (cv) {
+                GdiFlush();   // the fills above must land before the canvas writes the same pixels
+                float hw = 0.8f * (float)bar->dpi / 96.0f;
+                ModeIcon(cv, i, (float)x0, (float)((sr.top + sr.bottom - icon) / 2), (float)icon, hw, ToRgb(tc));
+            }
+            RECT lr = { x0 + icon + gap, sr.top, sr.right, sr.bottom };
+            Label(dc, lr, kSegLabels[i], tc, DT_LEFT);
         } else {
             // A small down-pointing triangle.
             const RECT& r = bar->seg[i];

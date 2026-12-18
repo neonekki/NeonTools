@@ -407,7 +407,7 @@ static void ComposeRect(OverlayWindow* w, int index, HDC dc, RECT c)
                     frosted = DrawFrost(&cv, g.bar.menu, r, blurPx, tint, FrostAlpha(dark), edge);
             }
             SetViewportOrgEx(g.bandDC, -b.left - m.left, -b.top - m.top, nullptr);
-            BarDraw(&g.bar, g.bandDC, g.mode, frosted);
+            BarDraw(&g.bar, g.bandDC, g.mode, frosted, canvas ? &cv : nullptr);
         }
         if (canvas && g.tb.visible) {
             SetViewportOrgEx(g.bandDC, -vb.left, -vb.top, nullptr);

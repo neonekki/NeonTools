@@ -197,7 +197,7 @@ Placement (`[ui] toolbar_position`): below the selection 10 px (scaled) away; ab
 
 ### Mode bar
 
-`Region | Window | Fullscreen | v` at the top center of the monitor under the cursor, 16 px (scaled) below its top edge. It moves to another monitor when the cursor does, except while its dropdown is open. It is drawn by the overlay into the frozen image's band buffer, so it is never part of a capture. Colors follow `[ui] theme`; `system` reads `AppsUseLightTheme` from `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize`.
+`Region | Window | Fullscreen | v` (each mode with a 16 px icon left of its name: corner brackets, a window with a title bar, a monitor on a stand; drawn anti-aliased on the canvas) at the top center of the monitor under the cursor, 16 px (scaled) below its top edge. It moves to another monitor when the cursor does, except while its dropdown is open. It is drawn by the overlay into the frozen image's band buffer, so it is never part of a capture. Colors follow `[ui] theme`; `system` reads `AppsUseLightTheme` from `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize`.
 
 The dropdown lists `Current monitor`, `Monitor n    W × H` for each monitor in frame order, and `All monitors`.
 

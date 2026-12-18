@@ -4,6 +4,7 @@
 // that virtual-screen pixels can be used directly.
 #pragma once
 #include <windows.h>
+#include "tools/canvas.h"
 #include "core/capture.h"
 
 // Hit test results. Dropdown items are BAR_ITEM + index: 0 is Current monitor, 1..n the
@@ -46,4 +47,5 @@ RECT BarExtent(const ModeBar* bar);   // bar plus the open dropdown
 
 // Draws the bar into dc; dc's coordinates are virtual-screen pixels. mode: MODE_* from settings.h.
 // frosted: the panels' backgrounds were already drawn (DrawFrost); only their contents are drawn.
-void BarDraw(const ModeBar* bar, HDC dc, int mode, bool frosted = false);
+// cv: the canvas on the same pixels, for the anti-aliased mode icons; null draws no icons.
+void BarDraw(const ModeBar* bar, HDC dc, int mode, bool frosted = false, Canvas* cv = nullptr);
