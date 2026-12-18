@@ -123,22 +123,15 @@ int TrayShowMenu(HWND hwnd, bool enabled, const wchar_t* versionText, HMENU sett
     AppendMenuW(menu, MF_STRING, IDM_RESTART, L"&Restart");
     AppendMenuW(menu, MF_STRING, IDM_QUIT, L"&Quit");
 
-    // [ui] theme: dark menus, with a jet black background like the capture bars.
+    // [ui] theme: Windows' dark menu. A custom background brush is not used: Windows still
+    // draws the menu border and gutter in its own grey, which gave a two-tone menu.
     bool dark = theme == THEME_DARK || (theme == THEME_SYSTEM && SystemUsesDark());
     ApplyMenuTheme(hwnd, dark);
-    HBRUSH black = dark ? CreateSolidBrush(RGB(0, 0, 0)) : nullptr;
-    if (black) {
-        MENUINFO mi = { sizeof(mi) };
-        mi.fMask = MIM_BACKGROUND | MIM_APPLYTOSUBMENUS;
-        mi.hbrBack = black;
-        SetMenuInfo(menu, &mi);
-    }
     POINT pt;
     GetCursorPos(&pt);
     SetForegroundWindow(hwnd);   // so the menu closes when the user clicks elsewhere
     int cmd = (int)TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY, pt.x, pt.y, 0, hwnd, nullptr);
     PostMessageW(hwnd, WM_NULL, 0, 0);
     DestroyMenu(menu);
-    if (black) DeleteObject(black);
     return cmd;
 }

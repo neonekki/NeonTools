@@ -24,5 +24,5 @@ void TrayBalloon(HWND hwnd, DWORD flags, const wchar_t* title, const wchar_t* te
 
 // Builds the menu, shows it at the cursor, destroys it (settings too). Returns the chosen
 // command id or 0. settings: the Settings submenu, or null to leave it out.
-// theme: [ui] theme (THEME_*); dark gives a dark menu on a black background.
+// theme: [ui] theme (THEME_*); dark gives Windows' dark menu.
 int TrayShowMenu(HWND hwnd, bool enabled, const wchar_t* versionText, HMENU settings, int theme);
