@@ -31,6 +31,7 @@ spikes/       Phase 0 measurement programs, not shipped
 | `src/common/log.*` | Optional log file, opened per line |
 | `src/common/protocol.h` | Window class, message name, command numbers, status bits, error codes |
 | `src/daemon/main.cpp` | State, settings apply, spawn, commands, tray menu actions |
+| `src/daemon/settings_menu.cpp` | Tray Settings submenu: a table of 32 settings with fixed values, shown as check marks and radio lists |
 | `src/daemon/hotkey.*` | The two ways to arm the hotkey |
 | `src/daemon/tray.*` | Tray icon, balloons, on-demand menu |
 | `src/daemon/startup.*` | `HKCU\...\Run` value |
@@ -60,6 +61,7 @@ spikes/       Phase 0 measurement programs, not shipped
 - No Direct2D, DirectWrite, WIC or GDI+. The tray menu is built when opened and destroyed after.
 - Folders and files open through `explorer.exe "<path>"` in a new process. `ShellExecute` would load the shell's COM handlers into the daemon for good.
 - The working set is trimmed after startup and after each tray menu use.
+- Tray menu, Settings: `Open settings.ini`, then one submenu per section. Current values come from the user's file, else from the embedded defaults. A pick writes that one key with `IniSet` (comments and other lines kept) and reloads like RELOAD. A value set by hand that is not in the list shows as checked and greyed. `Change save folder...` opens a folder picker (COM is started only for it). Palette, font, file name pattern and widths stay file-only.
 - Runs as the normal user. The manifest asks for `asInvoker`.
 
 Windows itself starts up to 3 thread-pool workers in the process during startup (loader and shell calls). They exit after about 30 seconds without work. PicoShot creates no threads.

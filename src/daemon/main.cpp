@@ -13,11 +13,13 @@
 //   PicoShotd.exe --settings <path>   use another settings.ini (development and tests)
 #include <windows.h>
 #include <shellapi.h>
+#include <shobjidl.h>
 #include "common/log.h"
 #include "common/paths.h"
 #include "common/protocol.h"
 #include "common/settings.h"
 #include "daemon/hotkey.h"
+#include "daemon/settings_menu.h"
 #include "daemon/startup.h"
 #include "daemon/tray.h"
 #include "resource_ids.h"
@@ -336,16 +338,101 @@ static void Restart()
     Notify(NIIF_ERROR, L"Restart failed (error %lu). PicoShot keeps running.", err);
 }
 
+// Writes one key to settings.ini, keeping every other line, then reloads and applies it
+// (hotkey, startup entry, tray). The capture process reads the file at every capture.
+static void WriteSetting(const wchar_t* section, const wchar_t* key, const wchar_t* value)
+{
+    IniDoc doc;
+    IniInit(&doc);
+    bool saved = EnsureSettingsFile();
+    IniLoadResult lr = saved ? IniLoadFile(&doc, PathSettingsFile()) : INI_READ_ERROR;
+    saved = lr == INI_OK && IniSet(&doc, section, key, value) && IniSaveFile(&doc, PathSettingsFile());
+    IniFree(&doc);
+    if (!saved) {
+        g.lastError = PICOSHOT_ERR_SETTINGS_WRITE;
+        Notify(NIIF_WARNING, L"Could not save %s=%s to %s.", key, value, PathSettingsFile());
+        return;
+    }
+    LogDebug(L"tray menu: [%s] %s=%s", section, key, value);
+    LoadAndApply();
+}
+
+// "Change save folder...": a folder picker starting in the current folder.
+static void ChooseSaveFolder()
+{
+    if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE))) {
+        Notify(NIIF_WARNING, L"Could not open the folder picker.");
+        return;
+    }
+    IFileOpenDialog* dlg = nullptr;
+    HRESULT hr = CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg));
+    if (SUCCEEDED(hr)) {
+        DWORD opts = 0;
+        dlg->GetOptions(&opts);
+        dlg->SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+        dlg->SetTitle(L"PicoShot save folder");
+        wchar_t cur[MAX_PATH];
+        IShellItem* start = nullptr;
+        if (PathExpandFolder(g.settings.folder, cur, MAX_PATH) &&
+            SUCCEEDED(SHCreateItemFromParsingName(cur, nullptr, IID_PPV_ARGS(&start)))) {
+            dlg->SetFolder(start);
+            start->Release();
+        }
+        hr = dlg->Show(g.hwnd);
+        if (SUCCEEDED(hr)) {
+            IShellItem* item = nullptr;
+            PWSTR path = nullptr;
+            if (SUCCEEDED(dlg->GetResult(&item)) && SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
+                WriteSetting(L"saving", L"folder", path);
+                CoTaskMemFree(path);
+            } else {
+                Notify(NIIF_WARNING, L"That folder cannot be used for saving.");
+            }
+            if (item) item->Release();
+        } else if (hr != HRESULT_FROM_WIN32(ERROR_CANCELLED)) {
+            Notify(NIIF_WARNING, L"The folder picker failed (0x%08lX).", (unsigned long)hr);
+        }
+        dlg->Release();
+    } else {
+        Notify(NIIF_WARNING, L"Could not open the folder picker (0x%08lX).", (unsigned long)hr);
+    }
+    CoUninitialize();
+}
+
+// The embedded settings.default.ini, for the values of keys missing from the user's file.
+static bool LoadDefaults(IniDoc* doc)
+{
+    HRSRC res = FindResourceW(g.inst, MAKEINTRESOURCEW(IDR_DEFAULT_SETTINGS), RT_RCDATA);
+    HGLOBAL mem = res ? LoadResource(g.inst, res) : nullptr;
+    const char* data = mem ? (const char*)LockResource(mem) : nullptr;
+    return data && IniLoadUtf8(doc, data, (int)SizeofResource(g.inst, res));
+}
+
 static void OnTrayMenu()
 {
     wchar_t version[64];
     wsprintfW(version, L"PicoShot %s", PICOSHOT_VERSION_W);
-    switch (TrayShowMenu(g.hwnd, g.settings.enabled, version)) {
+    IniDoc user, defaults;
+    IniInit(&user);
+    IniInit(&defaults);
+    bool haveUser = IniLoadFile(&user, PathSettingsFile()) == INI_OK;
+    HMENU settings = LoadDefaults(&defaults)
+        ? SettingsMenuBuild(haveUser ? &user : nullptr, &defaults, IDM_OPEN_SETTINGS, IDM_CHOOSE_FOLDER)
+        : nullptr;
+    IniFree(&user);
+    IniFree(&defaults);
+    int cmd = TrayShowMenu(g.hwnd, g.settings.enabled, version, settings);
+    const wchar_t *section, *key, *value;
+    switch (cmd) {
     case IDM_ENABLED: SetEnabled(!g.settings.enabled); break;
     case IDM_OPEN_SETTINGS: OpenSettings(); break;
     case IDM_OPEN_FOLDER: OpenSaveFolder(); break;
+    case IDM_CHOOSE_FOLDER: ChooseSaveFolder(); break;
     case IDM_RESTART: Restart(); return;
     case IDM_QUIT: DestroyWindow(g.hwnd); return;
+    default:
+        if (SettingsMenuChoice(cmd, &section, &key, &value)) WriteSetting(section, key, value);
+        break;
     }
     TrimWorkingSet();   // the menu pulls in some pages; give them back
 }

@@ -52,6 +52,7 @@ add_executable(PicoShotd WIN32
     src/daemon/hotkey.cpp
     src/daemon/tray.cpp
     src/daemon/startup.cpp
+    src/daemon/settings_menu.cpp
     res/daemon.rc
     ${GEN_DIR}/PicoShotd.manifest
 )

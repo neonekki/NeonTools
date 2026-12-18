@@ -74,14 +74,18 @@ void TrayBalloon(HWND hwnd, DWORD flags, const wchar_t* title, const wchar_t* te
     Shell_NotifyIconW(NIM_MODIFY, &nid);
 }
 
-int TrayShowMenu(HWND hwnd, bool enabled, const wchar_t* versionText)
+int TrayShowMenu(HWND hwnd, bool enabled, const wchar_t* versionText, HMENU settings)
 {
     HMENU menu = CreatePopupMenu();
-    if (!menu) return 0;
+    if (!menu) {
+        if (settings) DestroyMenu(settings);
+        return 0;
+    }
     AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, versionText);
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING | (enabled ? MF_CHECKED : MF_UNCHECKED), IDM_ENABLED, L"&Enabled");
-    AppendMenuW(menu, MF_STRING, IDM_OPEN_SETTINGS, L"Open &settings.ini");
+    if (settings) AppendMenuW(menu, MF_POPUP, (UINT_PTR)settings, L"&Settings");
+    else AppendMenuW(menu, MF_STRING, IDM_OPEN_SETTINGS, L"Open &settings.ini");
     AppendMenuW(menu, MF_STRING, IDM_OPEN_FOLDER, L"Open save &folder");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, IDM_RESTART, L"&Restart");

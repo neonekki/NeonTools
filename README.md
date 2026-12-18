@@ -4,7 +4,7 @@ A small screenshot tool for Windows 10 22H2 and Windows 11 that replaces Win+Shi
 
 - `PicoShotd.exe` stays in the tray and waits for the hotkey (about 0.5 MB private working set when idle).
 - `PicoShot.exe` starts for one capture and exits when it is done.
-- Settings: `%APPDATA%\PicoShot\settings.ini`, documented in [docs/SETTINGS.md](docs/SETTINGS.md).
+- Settings: right-click the tray icon, Settings. Everything else is in `%APPDATA%\PicoShot\settings.ini`, documented in [docs/SETTINGS.md](docs/SETTINGS.md).
 - No network access, telemetry or auto-update.
 
 ## Install

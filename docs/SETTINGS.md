@@ -34,7 +34,7 @@ Booleans accept `true`, `false`, `1`, `0`, `yes`, `no`, `on` and `off`. Names in
 
 | Keys | Applies |
 |---|---|
-| `[general] enabled`, `start_with_windows`, `log_level`, all of `[hotkey]` | After the daemon reloads: Toolkit sends RELOAD, or the user picks Restart in the tray menu |
+| `[general] enabled`, `start_with_windows`, `log_level`, all of `[hotkey]` | After the daemon reloads: Toolkit sends RELOAD, the user picks Restart in the tray menu, or the change is made from the tray menu's Settings submenu (it reloads at once) |
 | Everything else | At the next capture. PicoShot.exe reads the file every time it starts |
 
 ## [meta]
