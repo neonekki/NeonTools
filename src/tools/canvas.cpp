@@ -181,6 +181,32 @@ void CanvasFill(Canvas* c, DWORD rgb, int alpha)
     SetRectEmpty(&c->used);
 }
 
+void CanvasFillImage(Canvas* c, const DWORD* img, const RECT& imgRect)
+{
+    RECT u = c->used;
+    if (IsRectEmpty(&u)) return;
+    int iw = imgRect.right - imgRect.left;
+    for (int y = u.top; y < u.bottom; y++) {
+        BYTE* m = &c->mask[(y - c->maskY) * c->maskW + (u.left - c->maskX)];
+        DWORD* d = &c->px[(y - c->oy) * c->stride + (u.left - c->ox)];
+        bool rowIn = y >= imgRect.top && y < imgRect.bottom;
+        for (int x = u.left; x < u.right; x++, m++, d++) {
+            int v = *m;
+            if (!v) continue;
+            *m = 0;
+            if (!rowIn || x < imgRect.left || x >= imgRect.right) continue;
+            DWORD s = img[(SIZE_T)(y - imgRect.top) * iw + (x - imgRect.left)];
+            int na = 255 - v;
+            DWORD p = *d;
+            int dr = (((p >> 16) & 0xFF) * na + ((s >> 16) & 0xFF) * v + 127) / 255;
+            int dg = (((p >> 8) & 0xFF) * na + ((s >> 8) & 0xFF) * v + 127) / 255;
+            int db = ((p & 0xFF) * na + (s & 0xFF) * v + 127) / 255;
+            *d = (p & 0xFF000000) | (dr << 16) | (dg << 8) | db;
+        }
+    }
+    SetRectEmpty(&c->used);
+}
+
 DWORD HsvToRgb(float h, float s, float v)
 {
     while (h >= 360.0f) h -= 360.0f;

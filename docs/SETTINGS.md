@@ -78,7 +78,7 @@ Read by PicoShot.exe at every capture.
 | Key | Type | Default | Valid values | Notes |
 |---|---|---|---|---|
 | `default_tool` | choice | `pen` | `pen`, `rectangle`, `arrow`, `text`, `blur`, `select` | Tool selected when the toolbar appears |
-| `palette` | color list | `#FF3B30,#FFCC00,#32ADE6` | 1 to 6 colors, each `#RRGGBB` | One toolbar dot per color. A custom color swatch follows the dots; its color comes from a picker and is kept in `state.ini` |
+| `palette` | color list | `#FF3B30,#34C759,#FFFFFF` (red, green, white) | 1 to 6 colors, each `#RRGGBB` | One toolbar dot per color. A custom color swatch follows the dots; its color comes from a picker and is kept in `state.ini` |
 | `default_color_index` | integer | `0` | 0 to palette size minus 1 | |
 | `widths` | integer list | `2,4,8` | Exactly 3 values, each 1 to 64 (pixels) | Pixels at 100% scaling; on a 125% monitor a 4 becomes 5. `widths[default_width_index]` is the starting thickness. The thickness slider and the mouse wheel then set any value from 1 to 64 |
 | `default_width_index` | integer | `1` | 0, 1, 2 | |
@@ -140,4 +140,5 @@ Any other `{word}` stays in the name as typed.
 | Key | Type | Default | Valid values | Notes |
 |---|---|---|---|---|
 | `theme` | choice | `system` | `system`, `dark`, `light` | Mode bar and toolbar colors. `system` follows the Windows app theme (Settings, Personalization, Colors, app mode) |
+| `bar_style` | choice | `blur` | `blur`, `solid` | Mode bar, toolbar and popover background. `blur`: the frozen screen under the bar, blurred and tinted with the theme color (like Windows 11 Mica Alt; works on Windows 10 too). `solid`: the plain theme color |
 | `toolbar_position` | choice | `auto` | `auto`, `below`, `above` | `auto`: below the selection, above if there is no room, inside for a full-screen selection. `below` and `above` go inside when their side has no room |

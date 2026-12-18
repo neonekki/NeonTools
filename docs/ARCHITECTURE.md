@@ -184,7 +184,7 @@ Annotations and the toolbar draw through `tools/canvas`, a small coverage raster
 
 ### Toolbar
 
-One rounded row: Select, Pen, Rectangle, Arrow, Text | the palette dots, the custom color swatch, thickness | Undo, Redo | Save, Copy, Confirm, Cancel. The selected tool has a blue background, Confirm a green one. Hovering an item shows its name and key above the toolbar. In the dark theme the toolbar, the mode bar, the tooltips and the size readout are black (#000000) with a #3A3A3E edge.
+One rounded row: Select, Pen, Rectangle, Arrow, Text | the palette dots, the custom color swatch, thickness | Undo, Redo | Save, Copy, Confirm, Cancel. The selected tool has a blue background, Confirm a green one. Hovering an item shows its name and key above the toolbar. In the dark theme the toolbar, the mode bar, the tooltips and the size readout are black (#000000) with a #3A3A3E edge. With `[ui] bar_style=blur` (default) the toolbar, its popovers and the mode bar are frosted instead: the frozen screen under them plus a 40 px margin (scaled), blurred with the blur tool's effect code (radius 20, three passes), drawn inside the edge, then tinted black at alpha 165 (light theme: #F7F7F8 at 200). It reads the frames, never the annotations, and is cached like the blur tool, so a still bar costs only the blend. Out of memory falls back to the solid color. Windows' own Mica Alt cannot be used: it applies to whole windows and samples the wallpaper, and each overlay window covers a monitor.
 
 Two buttons open a popover on the side of the toolbar away from the selection (the other side when the monitor has no room):
 
@@ -275,6 +275,10 @@ PicoShot.exe has no tray icon. It sends errors to the daemon with `WM_COPYDATA` 
 | Out of memory for the crop | "Screenshot not copied or saved: out of memory." |
 | Out of memory while drawing annotations into the export | "Some annotations could not be drawn: out of memory." (warning). A blur that cannot get memory is drawn as a grey box, so nothing under it shows |
 | Save As dialog cannot open, or its file cannot be written | "Save As could not open the file dialog" or "Screenshot not saved to <file> (error n)." The overlay stays open for another try |
+
+## Installer
+
+`installer/PicoShot.iss` (Inno Setup 6.3+): per-machine to Program Files, x64, Windows 10 22H2 or newer. It installs both exes and a reference `settings.default.ini`, writes the HKLM detection key (INTEGRATION.md section 1), adds a Start menu entry, and has one task, "Start PicoShot when I sign in to Windows". The daemon has two options for it: `--startup on|off` writes `start_with_windows` and exits (exit code 1 on failure, which setup shows), and `--uninstall` quits a running daemon and removes the Run value. Setup starts the daemon through `explorer.exe` so it runs unelevated. See INTEGRATION.md section 5.
 
 ## Settings file sharing
 

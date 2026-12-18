@@ -34,6 +34,8 @@ struct TbState {             // what the buttons show
 
 struct Toolbar {
     bool visible;
+    bool frost;              // bar_style=blur
+    bool dark;
     int monitor;
     UINT dpi;
     RECT monRect;            // the monitor the toolbar is on
@@ -70,6 +72,14 @@ RECT TbExtent(const Toolbar* tb);   // box plus the tooltip, empty when hidden
 
 // Draws into c; c->dc is needed for the tooltip text.
 void TbDraw(const Toolbar* tb, Canvas* c, const TbState* st);
+
+// Frosted panel for bar_style=blur: the frozen screen under box (c->source), blurred by
+// blurPx, tinted with tint at tintAlpha, inside an edge line. Corner radius r.
+// True when drawn or when box is outside the clip (nothing to draw). False when there is
+// no source or no memory; the caller then draws a solid panel.
+bool DrawFrost(Canvas* c, RECT box, float r, int blurPx, DWORD tint, int tintAlpha, DWORD edge);
+// The tint alpha for a theme: dark panels keep more of the screen than light ones.
+int FrostAlpha(bool dark);
 
 // Name and shortcut of an item, for tooltips and logs.
 void TbItemName(int id, wchar_t* out, int cch);

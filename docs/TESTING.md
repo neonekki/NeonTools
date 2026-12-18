@@ -113,6 +113,21 @@ Machine 1: Windows 11 Pro 26H2 build 26300, RTX 3080. Phase 1: 1920x1080 + 1080x
 | Icon in Explorer, Task Manager, tray at 100%, 125%, 150% | Manual | [ ] | [ ] |
 | Taskbar shows above the overlay while Save As is open (known, cosmetic) | Manual | [ ] | [ ] |
 
+## Phase 6: ship
+
+Inno Setup 6.7.3 (per user, winget) builds the setup on machine 1. The rest is manual.
+
+| Check | How | Machine 1 | Windows 10 22H2 |
+|---|---|---|---|
+| `installer\build_installer.cmd` writes `PicoShot-0.1.0-setup.exe` (2,363,362 B) | Auto | [x] | [ ] |
+| Install: files in Program Files, HKLM key with InstallPath, Version, SchemaVersion; daemon runs unelevated (Task Manager, Elevated column) | Manual | [ ] | [ ] |
+| "Start with Windows" ticked and unticked: `start_with_windows` and the Run value follow | Manual | [ ] | [ ] |
+| Update over a running daemon: no "file in use" prompt, settings kept | Manual | [ ] | [ ] |
+| `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART` install and uninstall | Manual | [ ] | [ ] |
+| Uninstall: daemon gone, Run value gone, HKLM key gone; settings kept unless chosen or `/REMOVEUSERDATA` | Manual | [ ] | [ ] |
+| Frosted bars (`bar_style=blur`) look right in dark and light; `solid` gives the old look | Manual | [ ] | [ ] |
+| Palette dots are red, green, white | Manual | [ ] | [ ] |
+
 ## PLAN.md section 13 matrix
 
 | Row | Phase 1 | Later |

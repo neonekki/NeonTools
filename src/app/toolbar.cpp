@@ -1,6 +1,7 @@
 #include "app/toolbar.h"
 #include <math.h>
 #include "app/modebar.h"
+#include "tools/effect.h"
 #include "tools/tool.h"
 
 static const DWORD kConfirm = 0x2EA043;   // green, so it differs from the selected-tool blue
@@ -12,7 +13,9 @@ void TbInit(Toolbar* tb, const Settings* s)
     tb->s = s;
     tb->monitor = -1;
     tb->hover = TB_NONE;
-    if (ThemeIsDark(s->theme)) tb->colors = { 0x000000, 0x3A3A3E, 0xF2F2F2, 0x2A2A2E, 0x2F6FEB, 0xFFFFFF };
+    tb->frost = s->barStyle == BAR_BLUR;
+    tb->dark = ThemeIsDark(s->theme);
+    if (tb->dark) tb->colors = { 0x000000, 0x3A3A3E, 0xF2F2F2, 0x2A2A2E, 0x2F6FEB, 0xFFFFFF };
     else tb->colors = { 0xF7F7F8, 0xC9C9CE, 0x1E1E22, 0xE3E3E8, 0x2F6FEB, 0xFFFFFF };
 }
 
@@ -25,6 +28,42 @@ void TbFree(Toolbar* tb)
 static int S(const Toolbar* tb, int px)
 {
     return MulDiv(px, (int)tb->dpi, 96);
+}
+
+int FrostAlpha(bool dark)
+{
+    return dark ? 165 : 200;
+}
+
+bool DrawFrost(Canvas* c, RECT box, float r, int blurPx, DWORD tint, int tintAlpha, DWORD edge)
+{
+    RECT test;
+    if (!c->source) return false;
+    if (!IntersectRect(&test, &box, &c->clip)) return true;
+    // Read a margin around the panel so its edges blur with what is next to it. The
+    // result is cached, so repaints of a still panel cost only the blend.
+    RECT src = box;
+    InflateRect(&src, blurPx, blurPx);
+    const DWORD* img = EffectGet(c->source, src, POINT{ src.left, src.top }, BLUR_GAUSSIAN, blurPx);
+    if (!img) return false;
+    CanvasRoundRect(c, (float)box.left, (float)box.top, (float)box.right, (float)box.bottom, r);
+    CanvasFill(c, edge);
+    CanvasRoundRect(c, box.left + 1.0f, box.top + 1.0f, box.right - 1.0f, box.bottom - 1.0f, r - 1.0f);
+    CanvasFillImage(c, img, src);
+    CanvasRoundRect(c, box.left + 1.0f, box.top + 1.0f, box.right - 1.0f, box.bottom - 1.0f, r - 1.0f);
+    CanvasFill(c, tint, tintAlpha);
+    return true;
+}
+
+// Toolbar and popover background: frosted, or solid when bar_style=solid or frost fails.
+static void Panel(const Toolbar* tb, Canvas* c, const RECT& b, float r)
+{
+    const TbColors& k = tb->colors;
+    if (tb->frost && DrawFrost(c, b, r, MulDiv(40, (int)tb->dpi, 96), k.back, FrostAlpha(tb->dark), k.edge)) return;
+    CanvasRoundRect(c, (float)b.left, (float)b.top, (float)b.right, (float)b.bottom, r);
+    CanvasFill(c, k.edge);
+    CanvasRoundRect(c, b.left + 1.0f, b.top + 1.0f, b.right - 1.0f, b.bottom - 1.0f, r - 1.0f);
+    CanvasFill(c, k.back);
 }
 
 static void EnsureFont(Toolbar* tb)
@@ -458,10 +497,7 @@ static void DrawPop(const Toolbar* tb, Canvas* c, const TbState* st)
     if (tb->pop == POP_NONE || !IntersectRect(&test, &b, &c->clip)) return;
     const TbColors& k = tb->colors;
     float r = (float)S(tb, 10);
-    CanvasRoundRect(c, (float)b.left, (float)b.top, (float)b.right, (float)b.bottom, r);
-    CanvasFill(c, k.edge);
-    CanvasRoundRect(c, b.left + 1.0f, b.top + 1.0f, b.right - 1.0f, b.bottom - 1.0f, r - 1.0f);
-    CanvasFill(c, k.back);
+    Panel(tb, c, b, r);
     wchar_t text[16];
     if (tb->pop == POP_COLOR) {
         const RECT& sv = tb->popSv;
@@ -519,10 +555,7 @@ void TbDraw(const Toolbar* tb, Canvas* c, const TbState* st)
     const RECT& b = tb->box;
     RECT test;
     if (IntersectRect(&test, &b, &c->clip)) {
-        CanvasRoundRect(c, (float)b.left, (float)b.top, (float)b.right, (float)b.bottom, r);
-        CanvasFill(c, k.edge);
-        CanvasRoundRect(c, b.left + 1.0f, b.top + 1.0f, b.right - 1.0f, b.bottom - 1.0f, r - 1.0f);
-        CanvasFill(c, k.back);
+        Panel(tb, c, b, r);
         float ir = (float)S(tb, 6);
         for (int i = 0; i < tb->count; i++) {
             const RECT& it = tb->items[i];

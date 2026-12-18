@@ -171,12 +171,15 @@ Messages from an elevated Toolkit reach the non-elevated daemon, because Windows
 
 | Task | Command (run elevated) |
 |---|---|
-| Install or update | `PicoShot-Setup-<version>.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART` |
+| Install or update | `PicoShot-<version>-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART` |
+| Install without start with Windows | add `/TASKS="!startup"` |
 | Uninstall | `"<InstallPath>\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART` |
+| Uninstall and remove settings | add `/REMOVEUSERDATA` |
 
-- The installer quits a running daemon before replacing files, and starts it again afterwards as the signed-in user.
-- An update is a newer installer run over the old one. `%APPDATA%\PicoShot` is never touched.
-- Uninstall removes the program files, the HKLM detection key and the HKCU Run entry. settings.ini and saved screenshots stay.
+- The installer runs `PicoShotd.exe --quit` before replacing files. Afterwards it runs `PicoShotd.exe --startup on|off` as the signed-in user (writes `start_with_windows`), then starts the daemon through `explorer.exe`, so the daemon never inherits setup's elevation.
+- An update is a newer installer run over the old one. `%APPDATA%\PicoShot` keeps every setting; only `start_with_windows` follows the "Start with Windows" task, which Inno remembers from the last install.
+- Uninstall runs `PicoShotd.exe --uninstall` (quits the daemon, removes the HKCU Run value), then removes the program files and the HKLM detection key. It asks whether to remove `%APPDATA%\PicoShot` (settings, state, log); silent uninstall keeps it unless `/REMOVEUSERDATA` is given. Saved screenshots are never removed.
+- An uninstall elevated with another administrator's account sees that account's HKCU and %APPDATA%; the signed-in user's Run value and settings then stay.
 - PicoShot never changes Explorer settings. The Win+Shift+S takeover is a keyboard hook that exists only while the daemon runs, so nothing needs undoing at uninstall.
 - The installer is not code-signed in v1. Windows SmartScreen may warn on the first run.
 

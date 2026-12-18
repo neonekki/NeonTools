@@ -8,6 +8,8 @@
 // Command line:
 //   PicoShotd.exe                     normal start
 //   PicoShotd.exe --quit              ask a running daemon to exit, wait up to 5 s
+//   PicoShotd.exe --startup on|off    write [general] start_with_windows and exit (installer)
+//   PicoShotd.exe --uninstall         quit a running daemon and remove the Run value (uninstaller)
 //   PicoShotd.exe --settings <path>   use another settings.ini (development and tests)
 #include <windows.h>
 #include <shellapi.h>
@@ -419,6 +421,20 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
+// --startup: the installer's "Start with Windows" task. Writes the setting, keeping every
+// other line. The daemon start that follows adds or removes the Run value from it.
+static bool WriteStartupSetting(bool on)
+{
+    if (!EnsureSettingsFile()) return false;
+    IniDoc doc;
+    IniInit(&doc);
+    IniLoadResult lr = IniLoadFile(&doc, PathSettingsFile());
+    bool saved = lr == INI_OK && IniSet(&doc, L"general", L"start_with_windows", on ? L"true" : L"false")
+              && IniSaveFile(&doc, PathSettingsFile());
+    IniFree(&doc);
+    return saved;
+}
+
 // --quit: ask a running daemon to exit and wait for it.
 static int QuitRunning()
 {
@@ -441,9 +457,12 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
     int argc = 0;
     wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     const wchar_t* settingsOverride = nullptr;
-    bool quit = false;
+    bool quit = false, uninstall = false;
+    int startup = -1;   // -1 unchanged, 0 off, 1 on
     for (int i = 1; argv && i < argc; i++) {
         if (!lstrcmpiW(argv[i], L"--quit")) quit = true;
+        else if (!lstrcmpiW(argv[i], L"--uninstall")) uninstall = true;
+        else if (!lstrcmpiW(argv[i], L"--startup") && i + 1 < argc) startup = lstrcmpiW(argv[++i], L"off") ? 1 : 0;
         else if (!lstrcmpiW(argv[i], L"--settings") && i + 1 < argc) settingsOverride = argv[++i];
     }
 
@@ -453,6 +472,16 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
     }
     if (argv) LocalFree(argv);
     if (quit) return QuitRunning();
+    if (uninstall) {
+        // Settings and screenshots stay; the uninstaller asks about user data itself.
+        int r = QuitRunning();
+        return StartupApply(false) ? r : 1;
+    }
+    if (startup >= 0) {
+        if (WriteStartupSetting(startup == 1)) return 0;
+        LogError(L"could not save start_with_windows to %s", PathSettingsFile());
+        return 1;   // setup shows the failure
+    }
 
     g.instanceMutex = CreateMutexW(nullptr, FALSE, PICOSHOT_DAEMON_MUTEX);
     if (GetLastError() == ERROR_ALREADY_EXISTS) {

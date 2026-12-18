@@ -45,4 +45,5 @@ int BarHitTest(const ModeBar* bar, POINT p);
 RECT BarExtent(const ModeBar* bar);   // bar plus the open dropdown
 
 // Draws the bar into dc; dc's coordinates are virtual-screen pixels. mode: MODE_* from settings.h.
-void BarDraw(const ModeBar* bar, HDC dc, int mode);
+// frosted: the panels' backgrounds were already drawn (DrawFrost); only their contents are drawn.
+void BarDraw(const ModeBar* bar, HDC dc, int mode, bool frosted = false);

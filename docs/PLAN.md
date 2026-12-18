@@ -1,6 +1,6 @@
 # PicoShot: Plan and Specification
 
-Status: Phase 0 (spikes) through Phase 4 (annotation) are done. Phase 5 (finishing) is built and awaits review. See docs/PHASE0.md and docs/PERF.md. This file is the authoritative spec. If anything in the Opus prompt disagrees with this file, this file wins unless the prompt says otherwise.
+Status: Phase 0 (spikes) through Phase 4 (annotation) are done. Phase 5 (finishing) and Phase 6 (installer, docs) are built and await manual testing. See docs/PHASE0.md and docs/PERF.md. This file is the authoritative spec. If anything in the Opus prompt disagrees with this file, this file wins unless the prompt says otherwise.
 
 Authors: neonekki and kwanteks. Repo: Synergy-Tweaks/PicoShot. Companion app: Toolkit (WinUI 3 / C#), integration comes later but must be possible without redesign.
 

@@ -46,6 +46,9 @@ void CanvasRectStroke(Canvas* c, float l, float t, float r, float b, float halfW
                                                                                            // centered on the edges
 // Blends the built coverage in color (0xRRGGBB) at alpha 0..255, then clears the mask.
 void CanvasFill(Canvas* c, DWORD rgb, int alpha = 255);
+// Same, with the color of each pixel taken from img, which holds the virtual-screen
+// rectangle imgRect. Coverage outside imgRect is cleared without drawing.
+void CanvasFillImage(Canvas* c, const DWORD* img, const RECT& imgRect);
 
 DWORD HsvToRgb(float h, float s, float v);                 // 0..360, 0..1, 0..1 to 0xRRGGBB
 void RgbToHsv(DWORD rgb, float* h, float* s, float* v);

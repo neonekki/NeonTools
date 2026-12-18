@@ -393,9 +393,21 @@ static void ComposeRect(OverlayWindow* w, int index, HDC dc, RECT c)
             SelectObject(g.bandDC, of);
         }
         if (barHere && IntersectRect(&part, &barLocal, &b)) {
-            // The bar draws in virtual-screen pixels.
+            // bar_style=blur: frosted backgrounds first, on the canvas, then the bar's
+            // contents with GDI. The bar draws in virtual-screen pixels.
+            bool frosted = false;
+            if (canvas && g.s->barStyle == BAR_BLUR) {
+                GdiFlush();
+                bool dark = ThemeIsDark(g.s->theme);
+                int blurPx = MulDiv(40, (int)g.bar.dpi, 96);
+                float r = (float)(MulDiv(12, (int)g.bar.dpi, 96) / 2);
+                DWORD tint = dark ? 0x000000 : 0xF7F7F8, edge = dark ? 0x3A3A3E : 0xC9C9CE;
+                frosted = DrawFrost(&cv, g.bar.box, r, blurPx, tint, FrostAlpha(dark), edge);
+                if (frosted && g.bar.menuOpen)
+                    frosted = DrawFrost(&cv, g.bar.menu, r, blurPx, tint, FrostAlpha(dark), edge);
+            }
             SetViewportOrgEx(g.bandDC, -b.left - m.left, -b.top - m.top, nullptr);
-            BarDraw(&g.bar, g.bandDC, g.mode);
+            BarDraw(&g.bar, g.bandDC, g.mode, frosted);
         }
         if (canvas && g.tb.visible) {
             SetViewportOrgEx(g.bandDC, -vb.left, -vb.top, nullptr);

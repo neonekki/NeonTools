@@ -488,7 +488,7 @@ SelectBox
 Key 0x32
 [Cap]::Drag($fx + 60, $fy + 100, $fx + 300, $fy + 100, $false)
 $b = Confirm
-Check 'pen stroke in color 2 (#FFCC00)' ($b -and (Got $b ($fx + 150) ($fy + 100)) -eq 0xFFCC00) "$(if ($b) { Hex (Got $b ($fx + 150) ($fy + 100)) })"
+Check 'pen stroke in color 2 (#34C759)' ($b -and (Got $b ($fx + 150) ($fy + 100)) -eq 0x34C759) "$(if ($b) { Hex (Got $b ($fx + 150) ($fy + 100)) })"
 Check 'pixels 10 px off the stroke unchanged' ($b -and (Got $b ($fx + 150) ($fy + 110)) -eq (Want ($fx + 150) ($fy + 110)) -and (Got $b ($fx + 150) ($fy + 90)) -eq (Want ($fx + 150) ($fy + 90)))
 Check 'annotations log line' ((LastLog 'annotations:') -match '1 shapes')
 if ($b) { $b.Dispose() }

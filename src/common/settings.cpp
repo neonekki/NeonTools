@@ -25,7 +25,7 @@ void SettingsDefaults(Settings* s)
     s->includeCursor = false;
 
     s->defaultTool = TOOL_PEN;
-    static const COLORREF kPalette[3] = { 0xFF3B30, 0xFFCC00, 0x32ADE6 };   // red, yellow, blue
+    static const COLORREF kPalette[3] = { 0xFF3B30, 0x34C759, 0xFFFFFF };   // red, green, white
     for (int i = 0; i < 3; i++) s->palette[i] = kPalette[i];
     s->paletteCount = 3;
     s->defaultColorIndex = 0;
@@ -59,6 +59,7 @@ void SettingsDefaults(Settings* s)
     s->clipboardFormats = CLIP_PNG | CLIP_DIB;
 
     s->theme = THEME_SYSTEM;
+    s->barStyle = BAR_BLUR;
     s->toolbarPosition = TOOLBAR_AUTO;
 }
 
@@ -312,6 +313,8 @@ void SettingsLoad(Settings* s, const IniDoc* doc, SettingsReport* report)
     L.section = L"ui";
     static const wchar_t* const kThemes[] = { L"system", L"dark", L"light" };
     L.Enum(L"theme", kThemes, 3, &s->theme);
+    static const wchar_t* const kBarStyles[] = { L"solid", L"blur" };
+    L.Enum(L"bar_style", kBarStyles, 2, &s->barStyle);
     static const wchar_t* const kToolbar[] = { L"auto", L"below", L"above" };
     L.Enum(L"toolbar_position", kToolbar, 3, &s->toolbarPosition);
 }

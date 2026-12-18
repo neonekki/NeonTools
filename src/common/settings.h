@@ -14,6 +14,7 @@ enum BlurMode { BLUR_PIXELATE = 0, BLUR_GAUSSIAN = 1 };
 enum ImageFormat { FORMAT_PNG = 0, FORMAT_JPG = 1, FORMAT_BMP = 2 };
 enum ConflictMode { CONFLICT_APPEND_NUMBER = 0 };
 enum Theme { THEME_SYSTEM = 0, THEME_DARK = 1, THEME_LIGHT = 2 };
+enum BarStyle { BAR_SOLID = 0, BAR_BLUR = 1 };
 enum ToolbarPosition { TOOLBAR_AUTO = 0, TOOLBAR_BELOW = 1, TOOLBAR_ABOVE = 2 };
 
 // Bit flags for lists.
@@ -81,6 +82,7 @@ struct Settings {
 
     // [ui]
     int theme;
+    int barStyle;                    // BAR_*
     int toolbarPosition;
 };
 

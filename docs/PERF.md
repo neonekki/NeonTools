@@ -104,3 +104,5 @@ Phase 5 notes:
 - Blur paint and export cost are not measured yet.
 - Daemon idle: one 30 s run showed 46.9 ms CPU (3 scheduler ticks) and failed the zero-CPU check. A game was running and the daemon's keyboard hook sees every key press, so the cause is not settled. Rerun when the machine is idle; the new `MsgWaitForMultipleObjectsEx` loop is the other suspect.
 
+
+Phase 6 and frosted bars (2026-12-18): `PicoShot.exe` 259,072 B (+2,560 B for the frosted panels), `PicoShotd.exe` 225,792 B (+1,024 B for `--startup` and `--uninstall`). Frost paint cost is not measured: the user asked to skip test runs and test by hand. Each frosted panel keeps one cached buffer of about (width + 80) x (height + 80) x 4 bytes, about 330 KB for the toolbar at 100% scaling.

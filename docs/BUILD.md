@@ -8,7 +8,7 @@
 | Visual Studio 2022 or Build Tools 2022 | Workload "Desktop development with C++" (MSVC v143, Windows 11 SDK, CMake and Ninja are included) |
 | Git | any |
 
-No third-party libraries. The installer (Phase 6) adds Inno Setup 6.
+No third-party libraries. The installer needs Inno Setup 6.3 or newer: `winget install JRSoftware.InnoSetup` (per user or machine-wide, both are found).
 
 ## Build
 
@@ -54,6 +54,14 @@ ctest --test-dir C:\b\picoshot --output-on-failure
 | `/GS` (default, kept) | Stack buffer checks, a few bytes per function |
 
 Manifests (`res/*.manifest.in`) set per-monitor DPI awareness v2, `asInvoker`, and Windows 10 and 11 compatibility. The version comes from `project(VERSION)` in `CMakeLists.txt`.
+
+## Installer
+
+```powershell
+installer\build_installer.cmd C:\b\picoshot
+```
+
+Builds Release, runs the unit tests, then compiles `installer\PicoShot.iss` with ISCC into `installer\out\PicoShot-<version>-setup.exe`. The version comes from the exe's version resource, so it follows `project(... VERSION)` in CMakeLists.txt. The installer and the exes are not code-signed; SmartScreen warns on first run.
 
 ## Tests
 

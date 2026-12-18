@@ -141,8 +141,9 @@ static void Fill(HDC dc, const RECT& r, COLORREF c, int radius)
     DeleteObject(b);
 }
 
-static void Panel(HDC dc, const RECT& r, const BarColors& c, int radius)
+static void Panel(HDC dc, const RECT& r, const BarColors& c, int radius, bool frosted)
 {
+    if (frosted) return;
     HBRUSH b = CreateSolidBrush(c.back);
     HPEN p = CreatePen(PS_SOLID, 1, c.edge);
     HGDIOBJ ob = SelectObject(dc, b), op = SelectObject(dc, p);
@@ -160,7 +161,7 @@ static void Label(HDC dc, const RECT& r, const wchar_t* s, COLORREF c, UINT alig
     DrawTextW(dc, s, -1, &t, align | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 }
 
-void BarDraw(const ModeBar* bar, HDC dc, int mode)
+void BarDraw(const ModeBar* bar, HDC dc, int mode, bool frosted)
 {
     if (bar->monitor < 0) return;
     const BarColors& c = bar->colors;
@@ -168,7 +169,7 @@ void BarDraw(const ModeBar* bar, HDC dc, int mode)
     HGDIOBJ of = SelectObject(dc, bar->font);
     SetBkMode(dc, TRANSPARENT);
 
-    Panel(dc, bar->box, c, radius);
+    Panel(dc, bar->box, c, radius, frosted);
     for (int i = 0; i < 4; i++) {
         bool selected = (i == BAR_REGION && mode == MODE_REGION) || (i == BAR_WINDOW && mode == MODE_WINDOW) ||
                         (i == BAR_FULLSCREEN && mode == MODE_FULLSCREEN) || (i == BAR_ARROW && bar->menuOpen);
@@ -192,7 +193,7 @@ void BarDraw(const ModeBar* bar, HDC dc, int mode)
     }
 
     if (bar->menuOpen) {
-        Panel(dc, bar->menu, c, radius);
+        Panel(dc, bar->menu, c, radius, frosted);
         int pad = S(bar, 14);
         for (int i = 0; i < bar->itemCount; i++) {
             if (bar->hover == BAR_ITEM + i) Fill(dc, bar->items[i], c.hover, inner);

@@ -183,7 +183,7 @@ static void TestSettingsDefaultFile()
         { L"saving", L"auto_save" }, { L"saving", L"folder" }, { L"saving", L"subfolder_by_date" },
         { L"saving", L"format" }, { L"saving", L"jpeg_quality" }, { L"saving", L"filename_pattern" },
         { L"saving", L"on_conflict" }, { L"saving", L"save_as_remember_last_folder" },
-        { L"clipboard", L"formats" }, { L"ui", L"theme" }, { L"ui", L"toolbar_position" },
+        { L"clipboard", L"formats" }, { L"ui", L"theme" }, { L"ui", L"bar_style" }, { L"ui", L"toolbar_position" },
     };
     for (auto& k : kKeys) {
         wchar_t v[256];
@@ -412,7 +412,7 @@ static void TestColors()
     CHECK(!ParseHexColor(L"00FF7F", &c) && !ParseHexColor(L"#00FF7", &c) && !ParseHexColor(L"#00FF7G", &c));
     Settings d;
     SettingsDefaults(&d);
-    CHECK(d.paletteCount == 3 && d.palette[0] == 0xFF3B30 && d.palette[2] == 0x32ADE6);
+    CHECK(d.paletteCount == 3 && d.palette[0] == 0xFF3B30 && d.palette[1] == 0x34C759 && d.palette[2] == 0xFFFFFF);
 }
 
 // A 8 x 4 screen at virtual (100, 50): pixel value 0x0000xy.
