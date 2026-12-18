@@ -24,6 +24,13 @@ std::vector<Entry> LoadApps(std::vector<Entry> const& old, int iconPx) {
   for (com_ptr<IShellItem> it; items->Next(1, it.put(), nullptr) == S_OK; it = nullptr) {
     PWSTR name = nullptr, parse = nullptr;
     if (SUCCEEDED(it->GetDisplayName(SIGDN_NORMALDISPLAY, &name)) && SUCCEEDED(it->GetDisplayName(SIGDN_PARENTRELATIVEPARSING, &parse))) {
+      const std::wstring_view p = parse;  // web links ("Samples for Desktop Apps"): http(s) or a .url file; steam:// games stay
+      if (p.starts_with(L"http:") || p.starts_with(L"https:") ||
+          (p.size() > 4 && CompareStringOrdinal(p.data() + p.size() - 4, 4, L".url", 4, TRUE) == CSTR_EQUAL)) {
+        CoTaskMemFree(name);
+        CoTaskMemFree(parse);
+        continue;
+      }
       Entry e{name, L"shell:AppsFolder\\" + std::wstring(parse)};  // launches Win32 and Store apps alike
       auto k = known.find(e.target);
       e.icon = k != known.end() && k->second ? k->second : IconOf(wic.get(), it.get(), iconPx);
@@ -39,7 +46,7 @@ std::vector<Entry> LoadApps(std::vector<Entry> const& old, int iconPx) {
   return apps;
 }
 
-static std::wstring Ago(FILETIME ft) {
+std::wstring Ago(FILETIME ft) {
   FILETIME now;
   GetSystemTimeAsFileTime(&now);
   auto ticks = [](FILETIME f) { return (int64_t(f.dwHighDateTime) << 32 | f.dwLowDateTime) / 10'000'000; };
@@ -75,7 +82,7 @@ std::vector<Entry> LoadRecent(size_t count, int iconPx) {
     PWSTR name = nullptr;
     if (SUCCEEDED(SHCreateItemFromParsingName(path.c_str(), nullptr, IID_PPV_ARGS(item.put()))) &&
         SUCCEEDED(item->GetDisplayName(SIGDN_NORMALDISPLAY, &name)))
-      recent.push_back({name, path, Ago(time), IconOf(wic.get(), item.get(), iconPx)});
+      recent.push_back({name, path, Ago(time), IconOf(wic.get(), item.get(), iconPx), uint64_t(time.dwHighDateTime) << 32 | time.dwLowDateTime});
     CoTaskMemFree(name);
   }
   return recent;
@@ -86,7 +93,7 @@ void Launch(std::wstring const& target, bool admin) {
   sei.lpFile = target.c_str();
   sei.lpVerb = admin ? L"runas" : nullptr;
   sei.nShow = SW_SHOWNORMAL;
-  ShellExecuteExW(&sei);
+  if (ShellExecuteExW(&sei)) Used(target);
 }
 
 bool IsPackaged(std::wstring const& target) { return target.find(L'!') != target.npos; }  // Store apps: Family!App
@@ -141,6 +148,7 @@ void DoPower(Power p) {
     case Power::Lock: LockWorkStation(); break;
     case Power::SignOut: ExitWindowsEx(EWX_LOGOFF, reason); break;
     case Power::Sleep: SetSuspendState(FALSE, FALSE, FALSE); break;
+    case Power::Hibernate: SetSuspendState(TRUE, FALSE, FALSE); break;
     case Power::Restart:
       EnableShutdownPrivilege();
       ExitWindowsEx(EWX_REBOOT, reason);
@@ -153,6 +161,7 @@ void DoPower(Power p) {
 }
 
 bool PowerRestricted() { return SHRestricted(REST_NOCLOSE) != 0; }
+bool CanHibernate() { return IsPwrHibernateAllowed() != FALSE; }
 
 std::wstring UserName() {
   wchar_t name[256];

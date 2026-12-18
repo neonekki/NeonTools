@@ -113,6 +113,8 @@ struct Setting {
 };
 static constexpr Setting kSettings[] = {
     {L"Display", L"resolution brightness scale monitor", L"ms-settings:display"},
+    {L"Advanced display", L"refresh rate hz monitor info", L"ms-settings:display-advanced"},
+    {L"HDR", L"high dynamic range", L"ms-settings:display-hdr"},
     {L"Night light", L"blue light warm", L"ms-settings:nightlight"},
     {L"Graphics", L"gpu", L"ms-settings:display-advancedgraphics"},
     {L"Sound", L"volume audio speakers microphone", L"ms-settings:sound"},
@@ -126,7 +128,7 @@ static constexpr Setting kSettings[] = {
     {L"About", L"pc name specs system info", L"ms-settings:about"},
     {L"Bluetooth & devices", L"bt pair", L"ms-settings:bluetooth"},
     {L"Printers & scanners", L"print", L"ms-settings:printers"},
-    {L"Mouse", L"pointer cursor scroll", L"ms-settings:mousetouchpad"},
+    {L"Mouse", L"pointer cursor scroll speed sensitivity buttons wheel", L"ms-settings:mousetouchpad"},
     {L"Touchpad", L"trackpad gestures", L"ms-settings:devices-touchpad"},
     {L"Typing", L"keyboard autocorrect", L"ms-settings:typing"},
     {L"AutoPlay", L"", L"ms-settings:autoplay"},
@@ -172,6 +174,33 @@ static constexpr Setting kSettings[] = {
     {L"Recovery", L"reset reinstall", L"ms-settings:recovery"},
     {L"Activation", L"product key license", L"ms-settings:activation"},
     {L"Troubleshoot", L"fix problems", L"ms-settings:troubleshoot"},
+    {L"Mouse pointer", L"cursor size color", L"ms-settings:easeofaccess-mousepointer"},
+    {L"Text cursor", L"caret thickness indicator", L"ms-settings:easeofaccess-cursor"},
+    {L"Keyboard accessibility", L"sticky keys filter keys toggle keys on-screen keyboard", L"ms-settings:easeofaccess-keyboard"},
+    {L"Color filters", L"colorblind grayscale invert", L"ms-settings:easeofaccess-colorfilter"},
+    {L"Visual effects", L"animation transparency scrollbars", L"ms-settings:easeofaccess-visualeffects"},
+    {L"Sound devices", L"output input playback recording", L"ms-settings:sound-devices"},
+    {L"Volume mixer", L"app volume", L"ms-settings:apps-volume"},
+    {L"Power mode", L"best performance battery saver plan", L"ms-settings:powersleep"},
+    {L"Storage Sense", L"temporary files free up", L"ms-settings:storagepolicies"},
+    {L"For developers", L"developer mode sudo terminal", L"ms-settings:developers"},
+    {L"Windows Update advanced", L"active hours delivery optimization", L"ms-settings:windowsupdate-options"},
+    {L"Apps for websites", L"links", L"ms-settings:appsforwebsites"},
+    // Classic Control Panel pages, still where the detailed controls live
+    {L"Mouse properties", L"pointer speed acceleration enhance pointer precision double-click", L"main.cpl"},
+    {L"Keyboard properties", L"repeat rate delay cursor blink", L"shell:::{725BE8F7-668E-4C7B-8F90-46BDB0936430}"},
+    {L"Sound control panel", L"playback recording devices exclusive mode sample rate", L"mmsys.cpl"},
+    {L"Power options", L"power plan ultimate performance", L"powercfg.cpl"},
+    {L"Network connections", L"adapter ipv4 dns ethernet properties", L"ncpa.cpl"},
+    {L"System properties", L"advanced performance virtual memory pagefile environment variables", L"SystemPropertiesAdvanced.exe"},
+    {L"Device Manager", L"drivers hardware", L"devmgmt.msc"},
+    {L"Disk Management", L"partition format drive letter", L"diskmgmt.msc"},
+    {L"Services", L"service startup type", L"services.msc"},
+    {L"Programs and Features", L"uninstall classic", L"appwiz.cpl"},
+    {L"Firewall", L"windows defender firewall rules", L"firewall.cpl"},
+    {L"Internet options", L"proxy ie", L"inetcpl.cpl"},
+    {L"Region", L"date format", L"intl.cpl"},
+    {L"User accounts", L"netplwiz password", L"netplwiz.exe"},
 };
 
 // ---- ranking
@@ -182,15 +211,35 @@ static std::wstring Lower(std::wstring_view s) {
   return out;
 }
 
-// 0: name starts with the query, 1: a word starts with it, 2: contains it, -1: no match.
+// 0: name starts with the query, 1: a later word starts with it, -1: no match. Mid-word hits ("s" in "Discord") don't count.
 static int Match(std::wstring_view name, std::wstring const& lowerQuery, size_t* at) {
   const std::wstring n = Lower(name);
-  int best = -1;
-  for (size_t pos = n.find(lowerQuery); pos != n.npos; pos = n.find(lowerQuery, pos + 1)) {
-    const int cls = pos == 0 ? 0 : !iswalnum(n[pos - 1]) ? 1 : 2;
-    if (best < 0 || cls < best) best = cls, *at = pos;
-  }
-  return best;
+  for (size_t pos = n.find(lowerQuery); pos != n.npos; pos = n.find(lowerQuery, pos + 1))
+    if (pos == 0 || !iswalnum(n[pos - 1])) return *at = pos, pos == 0 ? 0 : 1;
+  return -1;
+}
+
+// What a file is, shown under its name in place of its folder.
+static std::wstring TypeOf(std::wstring const& path) {
+  const DWORD attr = GetFileAttributesW(path.c_str());
+  if (attr != INVALID_FILE_ATTRIBUTES && attr & FILE_ATTRIBUTE_DIRECTORY) return L"Folder";
+  const size_t dot = path.rfind(L'.'), slash = path.find_last_of(L"\\/");
+  const std::wstring ext = L" " + (dot != path.npos && (slash == path.npos || dot > slash) ? Lower(path.substr(dot)) : L"") + L" ";
+  static constexpr std::pair<wchar_t const*, wchar_t const*> kTypes[] = {
+      {L" .mp4 .mkv .mov .avi .webm .wmv .m4v .flv ", L"Video"},
+      {L" .png .jpg .jpeg .gif .bmp .webp .heic .tif .tiff .svg .ico ", L"Image"},
+      {L" .mp3 .wav .flac .m4a .aac .ogg .opus .wma ", L"Audio"},
+      {L" .pdf .doc .docx .txt .md .rtf .odt ", L"Document"},
+      {L" .xls .xlsx .csv .ods ", L"Spreadsheet"},
+      {L" .ppt .pptx .odp ", L"Presentation"},
+      {L" .zip .rar .7z .tar .gz .xz .iso ", L"Archive"},
+      {L" .exe .msi .bat .cmd .ps1 ", L"Application"},
+      {L" .lnk .url ", L"Shortcut"},
+      {L" .c .cpp .h .hpp .cs .py .js .ts .tsx .jsx .json .html .css .java .rs .go .lua .xml .yml .yaml .ini ", L"Code"}};
+  if (ext.size() > 3)
+    for (auto [list, name] : kTypes)
+      if (wcsstr(list, ext.c_str())) return name;
+  return L"File";
 }
 
 static std::wstring UrlEncode(std::wstring_view s) {
@@ -209,8 +258,25 @@ static std::wstring UrlEncode(std::wstring_view s) {
   return out;
 }
 
+// Apps most people open, best first; a match ranks by this when the user has not opened it from PicoStart yet.
+static constexpr std::wstring_view kPopular[] = {
+    L"google chrome", L"file explorer", L"visual studio code", L"discord", L"spotify", L"microsoft edge", L"firefox", L"steam",
+    L"settings", L"terminal", L"thorium", L"brave", L"opera", L"whatsapp", L"telegram", L"notepad", L"calculator", L"task manager",
+    L"obs studio", L"word", L"excel", L"powerpoint", L"outlook", L"teams", L"zoom", L"slack", L"epic games launcher", L"battle.net",
+    L"paint", L"photos", L"snipping tool", L"command prompt", L"windows powershell", L"control panel", L"vlc media player"};
+
+// Higher is better: opened from PicoStart (newest highest), then popular, then 0.
+static int Boost(Entry const& e, std::vector<std::pair<std::wstring, uint64_t>> const& used) {
+  for (size_t i = 0; i < used.size(); ++i)
+    if (used[i].first == e.target) return 1000 - int(i);
+  const std::wstring n = Lower(e.name);
+  for (size_t i = 0; i < std::size(kPopular); ++i)
+    if (n == kPopular[i] || (n.starts_with(kPopular[i]) && n[kPopular[i].size()] == L' ')) return int(std::size(kPopular) - i);
+  return 0;
+}
+
 std::vector<Result> Search(std::wstring_view query, Chip chip, std::vector<Entry> const& apps, std::vector<Result> const& files,
-                           bool withSettings) {
+                           std::vector<std::pair<std::wstring, uint64_t>> const& used, bool withSettings) {
   const size_t a = query.find_first_not_of(L' '), b = query.find_last_not_of(L' ');
   const std::wstring q(a == query.npos ? L"" : query.substr(a, b - a + 1)), lq = Lower(q);
   std::vector<Result> out;
@@ -222,16 +288,19 @@ std::vector<Result> Search(std::wstring_view query, Chip chip, std::vector<Entry
   struct Candidate {
     int cls, kind;  // name starts with the query first, then apps before settings before files
     Result r;
+    int boost = 0;  // within a class: often used and popular apps first
   };
   std::vector<Candidate> found;
   size_t at = 0;
   if (chip == ChipAll || chip == ChipApps)
     for (auto& e : apps)
-      if (int m = Match(e.name, lq, &at); m >= 0) found.push_back({m > 0, 0, {Kind::App, e.name, L"", e.target, e.icon, at, q.size()}});
+      if (int m = Match(e.name, lq, &at); m >= 0) {
+        found.push_back({m, 0, {Kind::App, e.name, L"Application", e.target, e.icon, at, q.size()}, Boost(e, used)});
+      }
   if ((chip == ChipAll || chip == ChipSettings) && withSettings)
     for (auto& s : kSettings) {
       int m = Match(s.name, lq, &at);
-      Result r{Kind::Setting, s.name, L"Settings", s.uri, nullptr, m >= 0 ? at : 0, m >= 0 ? q.size() : 0};
+      Result r{Kind::Setting, s.name, std::wstring_view(s.uri).starts_with(L"ms-settings:") ? L"Settings" : L"Control Panel", s.uri, nullptr, m >= 0 ? at : 0, m >= 0 ? q.size() : 0};
       if (m >= 0 || Match(s.words, lq, &at) >= 0) found.push_back({m != 0, 1, r});
     }
   if (chip == ChipAll || chip == ChipFiles)
@@ -240,11 +309,21 @@ std::vector<Result> Search(std::wstring_view query, Chip chip, std::vector<Entry
       int m = Match(f.name, lq, &at);
       r.hit = m >= 0 ? at : 0;
       r.hitLen = m >= 0 ? q.size() : 0;
-      found.push_back({m != 0, 2, r});
+      if (m >= 0 || chip == ChipFiles) found.push_back({m != 0, 2, r});  // index hits on folder or content only under Files
     }
-  std::stable_sort(found.begin(), found.end(), [](auto& x, auto& y) { return std::tie(x.cls, x.kind) < std::tie(y.cls, y.kind); });
-  const size_t room = 6 - out.size() - (chip == ChipAll);
-  for (size_t i = 0; i < found.size() && i < room; ++i) out.push_back(std::move(found[i].r));
+  std::stable_sort(found.begin(), found.end(), [](auto& x, auto& y) { return std::tie(x.cls, x.kind, y.boost) < std::tie(y.cls, y.kind, x.boost); });
+  // The list scrolls, so it holds up to 60 rows. All leads with a mix of up to 3 apps, 1 setting and 2 files,
+  // then everything else in rank order.
+  const size_t cap = 60 - (chip == ChipAll);
+  std::vector<bool> lead(found.size());
+  if (chip == ChipAll) {
+    int left[3] = {3, 1, 2};
+    for (size_t i = 0; i < found.size(); ++i)
+      if (left[found[i].kind] > 0) --left[found[i].kind], lead[i] = true;
+  }
+  for (bool pass : {true, false})
+    for (size_t i = 0; i < found.size() && out.size() < cap; ++i)
+      if (lead[i] == pass) out.push_back(std::move(found[i].r));
   if (chip == ChipAll)
     out.push_back({Kind::Web, L"Search the web for \"" + q + L"\"", L"Opens your browser", L"https://www.bing.com/search?q=" + UrlEncode(q)});
   return out;
@@ -293,7 +372,7 @@ static std::vector<Result> Walk(std::wstring const& lq, IWICImagingFactory* wic,
   std::vector<Hit> hits;
   int starts = 0;
   const ULONGLONG deadline = GetTickCount64() + 400;  // shortcut: big folders get cut off after 400 ms, add a name cache if users miss files
-  for (size_t i = 0; i < dirs.size() && starts < 6 && GetTickCount64() < deadline && !Superseded(); ++i) {
+  for (size_t i = 0; i < dirs.size() && starts < 40 && GetTickCount64() < deadline && !Superseded(); ++i) {
     WIN32_FIND_DATAW fd;
     HANDLE h = FindFirstFileExW((dirs[i] + L"\\*").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
     if (h == INVALID_HANDLE_VALUE) continue;
@@ -310,8 +389,9 @@ static std::vector<Result> Walk(std::wstring const& lq, IWICImagingFactory* wic,
   }
   std::stable_sort(hits.begin(), hits.end(), [](auto& a, auto& b) { return a.cls < b.cls; });
   std::vector<Result> out;
-  for (size_t i = 0; i < hits.size() && i < 6; ++i) {
-    Result r{Kind::File, hits[i].name, hits[i].dir, hits[i].dir + L"\\" + hits[i].name};
+  for (size_t i = 0; i < hits.size() && i < 40; ++i) {
+    Result r{Kind::File, hits[i].name, L"", hits[i].dir + L"\\" + hits[i].name};
+    r.sub = TypeOf(r.target);
     if (r.name.size() > 4 && !_wcsicmp(r.name.c_str() + r.name.size() - 4, L".lnk")) r.name.resize(r.name.size() - 4);  // Explorer hides it too
     winrt::com_ptr<IShellItem> item;
     if (SUCCEEDED(SHCreateItemFromParsingName(r.target.c_str(), nullptr, IID_PPV_ARGS(item.put())))) r.icon = IconOf(wic, item.get(), px);
@@ -337,7 +417,7 @@ static std::vector<Result> QueryIndex(std::wstring const& q, IWICImagingFactory*
   helper->put_QueryWhereRestrictions(
       L"AND SCOPE='file:' AND NOT System.Shell.SFGAOFlagsStrings = SOME ARRAY['superhidden'] AND System.Shell.OmitFromView!='true'");
   helper->put_QuerySorting(L"System.Search.Rank DESC");
-  helper->put_QueryMaxResults(6);
+  helper->put_QueryMaxResults(40);
   LPWSTR sql = nullptr;
   if (FAILED(helper->GenerateSQLFromUserQuery(q.c_str(), &sql))) return out;  // the helper escapes the user's text
   ATL::CCommand<ATL::CDynamicStringAccessorW, ATL::CRowset> rows;
@@ -346,7 +426,8 @@ static std::vector<Result> QueryIndex(std::wstring const& q, IWICImagingFactory*
   if (FAILED(hr)) return out;
   for (hr = rows.MoveFirst(); hr == S_OK && out.size() < 6; hr = rows.MoveNext()) {
     auto text = [&](DBORDINAL col) { auto s = rows.GetString(col); return std::wstring(s ? s : L""); };
-    Result r{Kind::File, text(1), text(3), text(2)};
+    Result r{Kind::File, text(1), L"", text(2)};
+    r.sub = TypeOf(r.target);
     winrt::com_ptr<IShellItem> item;
     if (SUCCEEDED(SHCreateItemFromParsingName(r.target.c_str(), nullptr, IID_PPV_ARGS(item.put())))) r.icon = IconOf(wic, item.get(), px);
     out.push_back(std::move(r));
@@ -430,8 +511,13 @@ int SelfCheck() {
 
   std::vector<Entry> apps{{L"Visual Studio Code"}, {L"Code Writer"}, {L"Xcode"}, {L"Display Fusion"}};
   auto r = Search(L"code", ChipApps, apps, {});
-  check(r.size() == 3 && r[0].name == L"Code Writer" && r[1].name == L"Visual Studio Code" && r[2].name == L"Xcode");
-  check(r.size() == 3 && r[1].hit == 14 && r[1].hitLen == 4);
+  check(r.size() == 2 && r[0].name == L"Code Writer" && r[1].name == L"Visual Studio Code");  // name start first, no mid-word "Xcode"
+  check(r.size() == 2 && r[1].hit == 14 && r[1].hitLen == 4 && r[0].sub == L"Application");
+  std::vector<Entry> s{{L"Samples Viewer", L"a"}, {L"Spotify", L"b"}, {L"Steam", L"c"}, {L"Sticky Notes", L"d"}};
+  r = Search(L"s", ChipApps, s, {});
+  check(r.size() == 4 && r[0].name == L"Spotify" && r[1].name == L"Steam");
+  r = Search(L"s", ChipApps, s, {}, {{L"d", 0}});  // opened from PicoStart beats popular
+  check(r.size() == 4 && r[0].name == L"Sticky Notes" && r[1].name == L"Spotify");
   r = Search(L"disp", ChipAll, apps, {});
   check(r.size() >= 3 && r[0].kind == Kind::App && r[1].kind == Kind::Setting && r.back().kind == Kind::Web);
   r = Search(L"2*21", ChipAll, apps, {});
@@ -439,7 +525,14 @@ int SelfCheck() {
   r = Search(L"wifi", ChipSettings, apps, {});
   check(r.size() == 1 && r[0].name == L"Wi-Fi" && r[0].hitLen == 0);
   std::vector<Entry> many(20, Entry{L"Code"});
-  check(Search(L"code", ChipAll, many, {}).size() == 6);
+  check(Search(L"code", ChipAll, many, {}).size() == 21);  // every match, then web
+  check(Search(L"code", ChipApps, std::vector<Entry>(99, Entry{L"Code"}), {}).size() == 60);
   check(UrlEncode(L"a b&c") == L"a%20b%26c");
+  check(TypeOf(L"x\\clip.MP4") == L"Video" && TypeOf(L"x\\a.png") == L"Image" && TypeOf(L"x\\noext") == L"File");
+  check(TypeOf(L"x\\a.c") == L"Code" && TypeOf(L"x\\a.cs") == L"Code" && TypeOf(L"C:\\Windows") == L"Folder");
+  std::vector<Result> fs(3, Result{Kind::File, L"Shot.png", L"Image", L"x"});
+  r = Search(L"s", ChipAll, std::vector<Entry>(5, Entry{L"Steam"}), fs);
+  check(r.size() > 9 && r[3].kind == Kind::Setting && r[4].kind == Kind::File && r[5].kind == Kind::File && r[6].kind == Kind::App &&
+        r.back().kind == Kind::Web);  // 3 apps, "Sound", 2 files, then the rest, then web
   return failed;
 }

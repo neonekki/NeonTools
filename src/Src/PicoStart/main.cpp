@@ -6,11 +6,15 @@
 #include "picostart.h"
 #include <commdlg.h>
 #include <dwmapi.h>
+#include <atomic>
 #include <oleacc.h>
+#include <UIAutomation.h>
 #include <shellscalingapi.h>
 #include <windowsx.h>
 #include <DispatcherQueue.h>
+#include <windows.graphics.effects.interop.h>
 #include <windows.ui.composition.interop.h>
+#include <winrt/Windows.Graphics.Effects.h>
 #include <winrt/Windows.System.h>
 #include <winrt/Windows.UI.Composition.Desktop.h>
 #include <algorithm>
@@ -20,28 +24,32 @@
 #include <memory>
 #include <optional>
 #include <thread>
+#include <tuple>
 
 using namespace std::chrono_literals;
 using ms = std::chrono::milliseconds;
 
-constexpr UINT WM_APP_LOADED = WM_APP + 1, WM_APP_REBUILD = WM_APP + 2, WM_APP_FILES = WM_APP + 3, WM_APP_TRAY = WM_APP + 4;
+constexpr UINT WM_APP_LOADED = WM_APP + 1, WM_APP_REBUILD = WM_APP + 2, WM_APP_FILES = WM_APP + 3, WM_APP_TRAY = WM_APP + 4, WM_APP_START = WM_APP + 5;
 // Sizes in DIPs, from the mockup: panel, padding, content area beside the search bar and above the footer.
 constexpr float W = 620, H = 560, PAD = 18, CW = W - 2 * PAD, CH = H - 2 * PAD - 46 - 48 - 2 * 10;
 constexpr float EDGE = 12, LIST_Y = 38, LIST_H = CH - LIST_Y, TILE_W = (CW - 5 * 4) / 6;
+constexpr float RES_H = CH - 38;  // search rows scroll below the chips
 constexpr size_t MAX_PINS = 12;  // 2 rows of 6
 
 struct Theme {
   uint32_t base, card, pop, text, sub, accent, onAccent;
   float alpha;
   bool light;
+  uint32_t tint = 0xffffff;  // hue of the translucent layers and rims
 };
 // shortcut: first-run pins matched by English display name; other languages start with fewer pins until the user pins.
 constexpr wchar_t const* kDefaultPins[] = {L"File Explorer", L"Microsoft Edge", L"Settings",        L"Terminal",
                                            L"Notepad",       L"Calculator",     L"Photos",          L"Microsoft Store",
                                            L"Paint",         L"Snipping Tool",  L"Task Manager",    L"Control Panel"};
 constexpr std::pair<wchar_t const*, uint32_t> kAccents[] = {
-    {L"Windows blue", 0x60cdff}, {L"Violet", 0xb79bff}, {L"Mint", 0x4fe0b0}, {L"Rose", 0xff8fb1}, {L"Amber", 0xffb35c}};
-constexpr std::pair<wchar_t const*, uint32_t> kSurfaces[] = {{L"OLED black", 0x000000}, {L"Windows dark", 0x2c2c2c}, {L"Light", 0xf3f3f3}};
+    {L"Windows blue", 0x3dc4ff}, {L"Violet", 0xb79bff}, {L"Mint", 0x4fe0b0}, {L"Rose", 0xff8fb1}, {L"Amber", 0xffb35c}};
+constexpr wchar_t const* kBackdrops[] = {L"Acrylic", L"Mica", L"Mica Alt", L"Solid"};
+constexpr std::pair<wchar_t const*, uint32_t> kSurfaces[] = {{L"Black", 0x000000}, {L"Gray", 0x2a2a2a}, {L"Light", 0xf3f3f3}};
 
 enum Page { Home, All, Find, Prefs };  // Find: search results, Prefs: the settings page
 constexpr int POP = 10;                // page id of popup menu items
@@ -51,8 +59,7 @@ struct Hot {
   float radius;
   int page;  // -1: on every page
   std::function<void()> act, menu;
-  wuc::Visual lift{nullptr}, glow{nullptr};  // pinned tiles only
-  int slot = -1;                             // pinned tile number
+  int slot = -1;  // pinned tile number
   bool scrolls = false;                      // moves with the settings list
   std::wstring name;                         // for screen readers
   long role = ROLE_SYSTEM_PUSHBUTTON;
@@ -77,7 +84,7 @@ static struct {
   wuc::Compositor comp{nullptr};
   wuc::Desktop::DesktopWindowTarget target{nullptr};
   wuc::ContainerVisual panel{nullptr}, pages[4]{nullptr, nullptr, nullptr, nullptr};
-  wuc::SpriteVisual list{nullptr}, recentCards{nullptr};
+  wuc::SpriteVisual list{nullptr}, thumb{nullptr}, recentCards{nullptr};
   wuc::ShapeVisual hover{nullptr};
   wuc::CompositionRoundedRectangleGeometry hoverShape{nullptr};
   std::vector<std::pair<wuc::Visual, float3>> tiles;  // visual and resting offset, for the open spring
@@ -109,7 +116,9 @@ static struct {
   bool ring = false;     // keyboard focus ring shown
   POINT mouse{-1, -1};
   D2D1_POINT_2F anchor{};  // where the next popup opens
-  wuc::SpriteVisual searchBar{nullptr}, resultsView{nullptr}, pill{nullptr}, caret{nullptr}, popup{nullptr}, dropBar{nullptr};
+  wuc::SpriteVisual searchBar{nullptr}, underline{nullptr}, chips{nullptr}, resultsView{nullptr}, pill{nullptr}, caret{nullptr}, popup{nullptr}, dropBar{nullptr};
+  wuc::ContainerVisual resList{nullptr};  // result rows and the pill, moved by scrolling
+  float resScroll = 0;
   wuc::ShapeVisual focusRing{nullptr};
   wuc::CompositionRoundedRectangleGeometry ringShape{nullptr};
   size_t popFirst = 0;  // first popup hot
@@ -120,9 +129,23 @@ static struct {
   // Mouse: text selection in the search box, tile dragging.
   bool selecting = false, pressed = false, dragging = false, merge = false;
   bool showOnLoad = false, hc = false;  // hc: Windows high contrast is on
-  ULONGLONG hiddenAt = 0;
+  ULONGLONG hiddenAt = 0;  // when focus loss last closed the menu
+  bool closing = false, hoverOn = false;  // close animation running; the window is still on screen
+  int closeGen = 0;
+  bool focusLook = false;  // caret and accent underline shown; off until the open slide lands or a key is typed
+  SIZE panelPx{};  // window region: the panel in pixels and its corner radius
+  int panelR = 0;
+  std::atomic<unsigned> pressGen = 0;  // ends the frame loop of an older press animation
   HMODULE dll{};  // StartMenuDLL.dll while it is being injected
   HHOOK inject{};
+  HWND glowWnd{};  // pressed look over the taskbar Start button while the menu is open
+  POINT glowAt{};
+  SIZE glowSize{};
+  std::vector<uint32_t> snap;  // the Start button's pixels at open, for the press animation
+  std::vector<float> snapLogo; // how much of each pixel is logo
+  uint32_t snapBg = 0;
+  std::chrono::steady_clock::time_point pressAt;
+  RECT startRect{};  // the Start button, screen pixels; empty until UI Automation finds it
   HWND hookWnd{};  // the window StartMenuDLL.dll reports to; exists while Enabled is on
   int pressSlot = -1, dropAt = -1;
   size_t selAnchor = 0;
@@ -185,15 +208,15 @@ static Theme MakeTheme(Settings const& s) {
             Luminance(bg) > .5f};
   }
   static constexpr Theme kBase[] = {
-      {0x000000, 0x111111, 0x141414, 0xffffff, 0xb6b6b6, 0, 0, .72f, false},  // OLED black
-      {0x2c2c2c, 0x383838, 0x2c2c2c, 0xffffff, 0xc8c8c8, 0, 0, .84f, false},  // Windows dark
+      {0x000000, 0x1c1c1c, 0x141414, 0xffffff, 0xc5c5c5, 0, 0, .6f, false},  // black, pure white text
+      {0x1a1a1a, 0x2a2a2a, 0x232323, 0xffffff, 0xc5c5c5, 0, 0, .5f, false},  // gray: neutral, like Windows 11 acrylic menus
       {0xf3f3f3, 0xffffff, 0xf9f9f9, 0x1b1b1b, 0x575757, 0, 0, .84f, true},   // light
   };
   const uint32_t c = s.custom;  // a custom color tints a dark theme so white text stays readable
   Theme t = s.theme < 3 ? kBase[s.theme]
-                        : Theme{Mix(c, 0x0c0d10, .84f), Mix(c, 0x1a1b20, .76f), Mix(c, 0x202127, .82f), 0xffffff, Mix(c, 0xffffff, .76f),
-                                0, 0, .84f, false};
-  t.accent = !t.light ? s.accent : s.accent == 0x60cdff ? 0x0067c0 : Readable(s.accent, 0xffffff, 0);
+                        : Theme{Mix(c, 0x0c0c0c, .9f), Mix(c, 0x1c1c1c, .86f), Mix(c, 0x161616, .88f), 0xffffff, Mix(c, 0xffffff, .86f),
+                                0, 0, .6f, false};
+  t.accent = !t.light ? s.accent : s.accent == 0x3dc4ff ? 0x0067c0 : Readable(s.accent, 0xffffff, 0);
   t.onAccent = Contrast(t.accent, 0) > Contrast(t.accent, 0xffffff) ? 0 : 0xffffff;
   return t;
 }
@@ -201,12 +224,21 @@ static Theme MakeTheme(Settings const& s) {
 // ---- helpers
 
 static Theme const& T() { return g.t; }
+// Hands idle pages to the OS standby list; the next open soft-faults them back from RAM.
+// Idle trim to about 24 MB. A hard maximum makes Windows drop the least recently used pages first, so what the last
+// rebuild touched (surfaces, drawing code) stays and the next open does not page it all back in. Then the cap lifts.
+static void Trim() {
+  const HANDLE self = GetCurrentProcess();
+  constexpr SIZE_T keep = 24 << 20;
+  SetProcessWorkingSetSizeEx(self, 1 << 20, keep, QUOTA_LIMITS_HARDWS_MAX_ENABLE | QUOTA_LIMITS_HARDWS_MIN_DISABLE);
+  SetProcessWorkingSetSizeEx(self, 1 << 20, keep, QUOTA_LIMITS_HARDWS_MAX_DISABLE | QUOTA_LIMITS_HARDWS_MIN_DISABLE);
+}
 static D2D1_COLOR_F Ink() { return Rgb(T().text); }
 static D2D1_COLOR_F Sub() { return Rgb(T().sub); }
 static D2D1_COLOR_F Accent() { return Rgb(T().accent); }
 static D2D1_COLOR_F OnAccent() { return Rgb(T().onAccent); }
-static D2D1_COLOR_F Layer() { return !g.glass ? Rgb(T().card) : T().light ? Rgb(0xffffff, .5f) : Rgb(0xffffff, .055f); }
-static D2D1_COLOR_F Stroke() { return g.hc ? Rgb(T().text) : T().light ? Rgb(0, .09f) : Rgb(0xffffff, .11f); }
+static D2D1_COLOR_F Layer() { return !g.glass ? Rgb(T().card) : T().light ? Rgb(0xffffff, .5f) : Rgb(T().tint, .055f); }
+static D2D1_COLOR_F Stroke() { return g.hc ? Rgb(T().text) : T().light ? Rgb(0, .09f) : Rgb(T().tint, .11f); }
 static D2D1_COLOR_F GlyphColor(uint32_t rgb) {
   auto c = Rgb(rgb);
   if (T().light) c.r *= .58f, c.g *= .58f, c.b *= .58f;  // darker on light backgrounds for contrast
@@ -229,20 +261,73 @@ static void Place(wuc::ContainerVisual const& parent, wuc::Visual const& v, floa
   v.Offset(Snap(x, y));
   parent.Children().InsertAtTop(v);
 }
-static void Trim() { SetProcessWorkingSetSizeEx(GetCurrentProcess(), SIZE_T(-1), SIZE_T(-1), 0); }
 static int AppIndex(std::wstring const& target) {
   for (size_t i = 0; i < g.apps.size(); ++i)
     if (g.apps[i].target == target) return int(i);
   return -1;
 }
 
+// Recent lists apps opened from PicoStart too: debloated PCs often turn Windows' recent files off. Kept local, 8 at most.
+void Used(std::wstring const& target) {
+  if (!g.set.recent || !target.starts_with(L"shell:AppsFolder\\")) return;
+  FILETIME now;
+  GetSystemTimeAsFileTime(&now);
+  auto& used = g.set.used;
+  std::erase_if(used, [&](auto const& u) { return u.first == target; });
+  used.insert(used.begin(), {target, uint64_t(now.dwHighDateTime) << 32 | now.dwLowDateTime});
+  if (used.size() > 8) used.resize(8);
+  SaveSettings(g.set);
+  g.dirty = true;  // rebuilt while hidden, see WM_TIMER
+}
+
+static std::vector<Entry> RecentItems() {  // used apps and Windows' recent files, newest first, 4 at most
+  std::vector<Entry> all = g.recent;
+  for (auto const& [target, time] : g.set.used)
+    if (int i = AppIndex(target); i >= 0) {
+      Entry e = g.apps[i];
+      e.time = time;
+      e.when = Ago({DWORD(time), DWORD(time >> 32)});
+      all.push_back(std::move(e));
+    }
+  std::stable_sort(all.begin(), all.end(), [](Entry const& a, Entry const& b) { return a.time > b.time; });
+  if (all.size() > 4) all.resize(4);
+  return all;
+}
+
 // ---- motion
+
+// D2D Gaussian blur as a Composition effect: Windows' host backdrop is lightly blurred; this smooths it further.
+namespace abi_fx = ABI::Windows::Graphics::Effects;
+struct Blur : winrt::implements<Blur, winrt::Windows::Graphics::Effects::IGraphicsEffect,
+                                winrt::Windows::Graphics::Effects::IGraphicsEffectSource, abi_fx::IGraphicsEffectD2D1Interop> {
+  float sigma = 0;
+  winrt::Windows::Graphics::Effects::IGraphicsEffectSource source{nullptr};
+  winrt::hstring name;
+  winrt::hstring Name() { return name; }
+  void Name(winrt::hstring const& n) { name = n; }
+  HRESULT __stdcall GetEffectId(GUID* id) override { return *id = CLSID_D2D1GaussianBlur, S_OK; }
+  HRESULT __stdcall GetNamedPropertyMapping(LPCWSTR, UINT*, abi_fx::GRAPHICS_EFFECT_PROPERTY_MAPPING*) override { return E_INVALIDARG; }
+  HRESULT __stdcall GetPropertyCount(UINT* n) override { return *n = 3, S_OK; }
+  HRESULT __stdcall GetProperty(UINT i, ABI::Windows::Foundation::IPropertyValue** v) override {
+    using winrt::Windows::Foundation::PropertyValue;
+    // 0 standard deviation, 1 optimization, 2 border mode: hard edges keep the panel rim from darkening
+    auto p = i == 0 ? PropertyValue::CreateSingle(sigma)
+                    : PropertyValue::CreateUInt32(i == 1 ? D2D1_GAUSSIANBLUR_OPTIMIZATION_QUALITY : D2D1_BORDER_MODE_HARD);
+    winrt::copy_to_abi(p, *reinterpret_cast<void**>(v));
+    return S_OK;
+  }
+  HRESULT __stdcall GetSource(UINT, abi_fx::IGraphicsEffectSource** out) override {
+    winrt::copy_to_abi(source, *reinterpret_cast<void**>(out));
+    return S_OK;
+  }
+  HRESULT __stdcall GetSourceCount(UINT* n) override { return *n = 1, S_OK; }
+};
 
 static wuc::CompositionEasingFunction Ease(float x1, float y1, float x2, float y2) {
   return g.comp.CreateCubicBezierEasingFunction({x1, y1}, {x2, y2});
 }
 template <class A>
-static void Start(wuc::Visual const& v, wchar_t const* prop, A const& a, ms dur, ms delay) {
+static void Start(wuc::CompositionObject const& v, wchar_t const* prop, A const& a, ms dur, ms delay) {
   a.Duration(dur);
   if (delay > 0ms) {
     a.DelayTime(delay);
@@ -251,54 +336,29 @@ static void Start(wuc::Visual const& v, wchar_t const* prop, A const& a, ms dur,
   v.StartAnimation(prop, a);
 }
 // Without a `from` value the animation starts at the current value.
-static void Animate(wuc::Visual const& v, wchar_t const* prop, std::optional<float3> from, float3 to, ms dur,
+static void Animate(wuc::CompositionObject const& v, wchar_t const* prop, std::optional<float3> from, float3 to, ms dur,
                     wuc::CompositionEasingFunction const& ease, ms delay = 0ms) {
   auto a = g.comp.CreateVector3KeyFrameAnimation();
   if (from) a.InsertKeyFrame(0, *from);
   a.InsertKeyFrame(1, to, ease);
   Start(v, prop, a, dur, delay);
 }
-static void Animate(wuc::Visual const& v, wchar_t const* prop, std::optional<float> from, float to, ms dur,
+static void Animate(wuc::CompositionObject const& v, wchar_t const* prop, std::optional<float2> from, float2 to, ms dur,
+                    wuc::CompositionEasingFunction const& ease, ms delay = 0ms) {
+  auto a = g.comp.CreateVector2KeyFrameAnimation();
+  if (from) a.InsertKeyFrame(0, *from);
+  a.InsertKeyFrame(1, to, ease);
+  Start(v, prop, a, dur, delay);
+}
+static void Animate(wuc::CompositionObject const& v, wchar_t const* prop, std::optional<float> from, float to, ms dur,
                     wuc::CompositionEasingFunction const& ease, ms delay = 0ms) {
   auto a = g.comp.CreateScalarKeyFrameAnimation();
   if (from) a.InsertKeyFrame(0, *from);
   a.InsertKeyFrame(1, to, ease);
   Start(v, prop, a, dur, delay);
 }
-// Pinned tile spring from the mockup: rise 26 px from 90%, overshoot 4 px at 60%, settle; 420 ms.
-static void Spring(wuc::Visual const& v, float3 base, ms delay) {
-  auto ease = Ease(.25f, .1f, .25f, 1);  // CSS "ease" between keyframes
-  auto off = g.comp.CreateVector3KeyFrameAnimation();
-  off.InsertKeyFrame(0, base + float3{0, 26, 0});
-  off.InsertKeyFrame(.6f, base + float3{0, -4, 0}, ease);
-  off.InsertKeyFrame(1, base, ease);
-  auto scale = g.comp.CreateVector3KeyFrameAnimation();
-  scale.InsertKeyFrame(0, {.9f, .9f, 1});
-  scale.InsertKeyFrame(.6f, {1.01f, 1.01f, 1}, ease);
-  scale.InsertKeyFrame(1, {1, 1, 1}, ease);
-  auto fade = g.comp.CreateScalarKeyFrameAnimation();
-  fade.InsertKeyFrame(0, 0);
-  fade.InsertKeyFrame(.6f, 1, ease);
-  fade.InsertKeyFrame(1, 1);
-  Start(v, L"Offset", off, 420ms, delay);
-  Start(v, L"Scale", scale, 420ms, delay);
-  Start(v, L"Opacity", fade, 420ms, delay);
-}
 
 // ---- hover and input
-
-static void Lift(Hot const& h, bool up) {
-  const float3 offset{0, up ? -5.f : 0, 0}, scale = up ? float3{1.16f, 1.16f, 1} : float3{1, 1, 1};
-  if (h.glow) h.glow.Opacity(up ? .7f : 0);
-  if (!g.motion) {
-    h.lift.Offset(offset);
-    h.lift.Scale(scale);
-    return;
-  }
-  auto ease = Ease(.2f, 1.6f, .4f, 1);
-  Animate(h.lift, L"Offset", std::nullopt, offset, 280ms, ease);
-  Animate(h.lift, L"Scale", std::nullopt, scale, 280ms, ease);
-}
 
 static D2D1_RECT_F HotRect(size_t i) { return g.hots[i].scrolls ? Move(g.hots[i].r, 0, -g.prefScroll) : g.hots[i].r; }
 // A hot is live on the visible page; while a popup is open only its items are. `inView`: settings rows must be on screen.
@@ -341,42 +401,63 @@ static void SetRing(bool on) {
   g.ringShape.CornerRadius({radius + 2, radius + 2});
 }
 
+// The hover highlight fades in where it first appears, then slides from item to item.
 static void ShowHover(D2D1_RECT_F r, float radius) {
-  g.hoverShape.Offset({r.left, r.top});
-  g.hoverShape.Size({r.right - r.left, r.bottom - r.top});
+  const float2 at{r.left, r.top}, size{r.right - r.left, r.bottom - r.top};
   g.hoverShape.CornerRadius({radius, radius});
-  g.hover.Opacity(1);
+  if (!g.motion) {
+    g.hoverShape.Offset(at);
+    g.hoverShape.Size(size);
+    g.hover.Opacity(1);
+  } else if (g.hoverOn) {
+    auto ease = Ease(.2f, 0, 0, 1);
+    Animate(g.hoverShape, L"Offset", std::nullopt, at, 140ms, ease);
+    Animate(g.hoverShape, L"Size", std::nullopt, size, 140ms, ease);
+  } else {
+    g.hoverShape.StopAnimation(L"Offset");
+    g.hoverShape.StopAnimation(L"Size");
+    g.hoverShape.Offset(at);
+    g.hoverShape.Size(size);
+    Animate(g.hover, L"Opacity", std::nullopt, 1.f, 110ms, Ease(0, 0, .2f, 1));
+  }
+  g.hoverOn = true;
+}
+
+static void HideHover() {
+  if (!g.hoverOn) return;
+  g.hoverOn = false;
+  if (g.motion) Animate(g.hover, L"Opacity", std::nullopt, 0.f, 160ms, Ease(.4f, 0, .6f, 1));
+  else g.hover.Opacity(0);
 }
 
 static void SetHover(int hot, int row) {
   if (hot == g.hot && row == g.row) return;
-  if (g.hot >= 0 && g.hot < int(g.hots.size()) && g.hots[g.hot].lift) Lift(g.hots[g.hot], false);
   g.hot = hot;
   g.row = row;
   D2D1_RECT_F r;
   float radius;
   if (!FocusRect(r, radius)) {
-    g.hover.Opacity(0);
+    HideHover();
     SetRing(false);
     return;
   }
-  if (hot >= 0 && g.hots[hot].lift) Lift(g.hots[hot], true);
   ShowHover(r, radius);
   if (g.ring) SetRing(true);
 }
 
 static int ResultAt(float x, float y) {  // search row under a panel point, or -1
   const float top = y - ContentY() - 38;
-  if (g.popup || Visible() != Find || x < PAD || x >= PAD + CW || top < 0) return -1;
-  const int i = int(top / 56);
-  return i < int(g.results.size()) && top - i * 56 < 54 ? i : -1;
+  if (g.popup || Visible() != Find || x < PAD || x >= PAD + CW || top < 0 || top >= RES_H) return -1;
+  const float t = top + g.resScroll;
+  const int i = int(t / 56);
+  return i < int(g.results.size()) && t - i * 56 < 54 ? i : -1;
 }
 
 static void Select(int i) {  // moves the accent pill to search row i
   if (i == g.sel || i < 0 || i >= int(g.results.size())) return;
   g.sel = i;
   UpdatePill();
-  const float3 to = Snap(0, 38 + i * 56.f);
+  const float3 to = Snap(0, i * 56.f);
   if (g.motion)
     Animate(g.pill, L"Offset", std::nullopt, to, 280ms, Ease(.2f, 1.35f, .35f, 1));
   else
@@ -399,9 +480,17 @@ static void OnMouse(float x, float y) {  // panel DIPs
 static void ClosePopup() {
   if (!g.popup) return;
   SetHover(-1, -1);
-  g.panel.Children().Remove(g.popup);
+  auto pop = g.popup;
   g.popup = nullptr;
   g.hots.resize(g.popFirst);
+  auto remove = [pop] {
+    if (auto parent = pop.Parent()) parent.Children().Remove(pop);
+  };
+  if (!g.motion || !g.shown) return remove();
+  auto batch = g.comp.CreateScopedBatch(wuc::CompositionBatchTypes::Animation);
+  Animate(pop, L"Opacity", std::nullopt, 0.f, 110ms, Ease(.4f, 0, 1, 1));
+  batch.End();
+  batch.Completed([remove](auto&&, auto&&) { remove(); });
 }
 
 static void OpenPopup(std::vector<PopItem> items, bool keyboard) {
@@ -454,8 +543,14 @@ static void OpenPopup(std::vector<PopItem> items, bool keyboard) {
 
 // ---- pins
 
+static bool WantGlass() {  // Windows' "Transparency effects" switch wins over the backdrop setting
+  return !g.hc && g.set.backdrop != 3 &&
+         RegDword(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", L"EnableTransparency", 1);
+}
+
 static void Changed() {  // saves and redraws; keyboard focus stays on the same control
   SaveSettings(g.set);
+  g.glass = WantGlass();
   const int hot = g.hot;
   const bool ring = g.ring;
   g.t = MakeTheme(g.set);
@@ -632,40 +727,57 @@ static void RightClick(float x, float y) {
 
 // ---- All apps list
 
-static void PaintList(DC* dc) {
+static void PaintList(DC* dc) {  // the whole list; scrolling moves the surface
   for (auto& [y, letter] : g.letters)
-    if (y + 40 > g.scroll && y < g.scroll + LIST_H)
-      Text(dc, {&letter, 1}, 14, Font::Semibold, {0, y - g.scroll, 30, y - g.scroll + 40}, Accent(), DWRITE_TEXT_ALIGNMENT_CENTER);
+    Text(dc, {&letter, 1}, 14, Font::Semibold, {0, y, 30, y + 40}, Accent(), DWRITE_TEXT_ALIGNMENT_CENTER);
   for (auto& row : g.rows) {
-    if (row.r.bottom <= g.scroll || row.r.top >= g.scroll + LIST_H) continue;
-    auto r = Move(row.r, 0, -g.scroll);
+    const auto r = row.r;
     Entry const& e = g.apps[row.app];
     Image(dc, e.icon.get(), {r.left + 11, r.top + 10, r.left + 31, r.top + 30});
     Text(dc, e.name, 13, Font::Text, {r.left + 46, r.top, r.right - 8, r.bottom}, Ink());
   }
-  if (g.listH > LIST_H) {
-    const float th = std::max(24.f, LIST_H * LIST_H / g.listH), ty = g.scroll / (g.listH - LIST_H) * (LIST_H - th);
-    auto c = Sub();
-    c.a = .45f;
-    Fill(dc, {CW - 4, ty, CW - 1, ty + th}, 1.5f, c);
-  }
 }
 
-static void SetPrefScroll(float y) {
+// Scrolling moves a tall surface. The compositor runs the glide at the display's refresh rate.
+static void Glide(wuc::Visual const& v, float3 to, bool glide) {
+  if (glide && g.motion) return Animate(v, L"Offset", std::nullopt, to, 260ms, Ease(.25f, .8f, .3f, 1));
+  v.StopAnimation(L"Offset");
+  v.Offset(to);
+}
+
+static void SetPrefScroll(float y, bool glide = false) {
   g.prefScroll = std::clamp(y, 0.f, std::max(0.f, g.prefH - (CH - 38)));
-  g.prefView.Offset(Snap(0, -g.prefScroll));
+  Glide(g.prefView, Snap(0, -g.prefScroll), glide);
+}
+
+static float ThumbH() { return std::max(24.f, LIST_H * LIST_H / g.listH); }
+
+static void ListScroll(float to, bool glide = true) {
+  g.scroll = std::clamp(to, 0.f, std::max(0.f, g.listH - LIST_H));
+  Glide(g.list, Snap(0, -g.scroll), glide);
+  if (g.thumb) Glide(g.thumb, Snap(CW - 4, g.scroll / (g.listH - LIST_H) * (LIST_H - ThumbH())), glide);
+}
+
+static void ResScroll(float to, bool glide = true) {  // rows are 54 high on a 56 pitch
+  g.resScroll = std::clamp(to, 0.f, std::max(0.f, g.results.size() * 56.f - 2 - RES_H));
+  Glide(g.resList, Snap(0, -g.resScroll), glide);
+}
+
+static void ResIntoView(int i) {
+  const float top = i * 56.f;
+  if (top < g.resScroll) ResScroll(top);
+  else if (top + 54 > g.resScroll + RES_H) ResScroll(top + 54 - RES_H);
 }
 
 static void Scroll(float dy) {
   if (g.popup) return;
-  if (Visible() == Prefs) {
-    SetPrefScroll(g.prefScroll + dy);
-  } else {
-    const float next = std::clamp(g.scroll + dy, 0.f, std::max(0.f, g.listH - LIST_H));
-    if (Visible() != All || next == g.scroll) return;
-    g.scroll = next;
-    Repaint(g.list, g.scale, PaintList);
-  }
+  const Page page = Visible();
+  auto at = [&] { return page == All ? g.scroll : page == Find ? g.resScroll : g.prefScroll; };
+  const float before = at();
+  if (page == Prefs) SetPrefScroll(g.prefScroll + dy, true);
+  else if (page == All) ListScroll(g.scroll + dy);
+  else if (page == Find) ResScroll(g.resScroll + dy);
+  if (at() == before) return;
   SetHover(-1, -1);
   POINT p;
   GetCursorPos(&p);
@@ -680,10 +792,7 @@ static void ScrollIntoView(int row) {
   float next = g.scroll;
   if (r.top < next) next = r.top - 2;
   if (r.bottom > next + LIST_H) next = r.bottom - LIST_H + 2;
-  next = std::clamp(next, 0.f, std::max(0.f, g.listH - LIST_H));
-  if (next == g.scroll) return;
-  g.scroll = next;
-  Repaint(g.list, g.scale, PaintList);
+  if (next != g.scroll) ListScroll(next);
 }
 
 static void Navigate(float dx, float dy) {
@@ -707,8 +816,8 @@ static void Navigate(float dx, float dy) {
   if (bestRow >= 0) ScrollIntoView(bestRow);
   if (bestHot >= 0 && g.hots[bestHot].scrolls) {  // keep the settings row on screen
     const auto r = g.hots[bestHot].r;
-    if (r.top - g.prefScroll < PrefTop()) SetPrefScroll(r.top - PrefTop() - 4);
-    if (r.bottom - g.prefScroll > ContentY() + CH) SetPrefScroll(r.bottom - ContentY() - CH + 4);
+    if (r.top - g.prefScroll < PrefTop()) SetPrefScroll(r.top - PrefTop() - 4, true);
+    if (r.bottom - g.prefScroll > ContentY() + CH) SetPrefScroll(r.bottom - ContentY() - CH + 4, true);
   }
   SetHover(-1, -1);
   SetHover(bestHot, bestRow);
@@ -741,11 +850,13 @@ static void PaintSearchBar(DC* dc) {
     Text(dc, q, 14, Font::Text, {x, 0, x + 10000, 46}, Ink());
     dc->PopAxisAlignedClip();
   }
-  Fill(dc, {14, 44, CW - 14, 46}, 0, Accent());  // straight accent line along the bottom
+  Outline(dc, {0, 0, CW, 46}, 14, Stroke(), 1);
 }
 
 static void Blink() {  // caret blink runs on the compositor; stopped in Hide()
-  g.caret.Opacity(1);
+  g.caret.StopAnimation(L"Opacity");
+  g.caret.Opacity(g.focusLook ? 1.f : 0.f);
+  if (!g.focusLook) return;
   const UINT t = GetCaretBlinkTime();
   if (!g.shown || !g.motion || t == INFINITE) return;
   auto a = g.comp.CreateScalarKeyFrameAnimation();
@@ -756,6 +867,17 @@ static void Blink() {  // caret blink runs on the compositor; stopped in Hide()
   a.Duration(ms(2 * t));
   a.IterationBehavior(wuc::AnimationIterationBehavior::Forever);
   g.caret.StartAnimation(L"Opacity", a);
+}
+
+// The search box turns focused once the panel has landed: the accent underline grows from the center, then the caret blinks.
+static void FocusLook() {
+  if (g.focusLook || !g.shown) return;
+  g.focusLook = true;
+  if (g.underline) {
+    if (g.motion) Animate(g.underline, L"Scale", float3{0, 1, 1}, float3{1, 1, 1}, 240ms, Ease(.1f, .9f, .2f, 1));
+    else g.underline.Scale({1, 1, 1});
+  }
+  Blink();
 }
 
 static size_t Caret() {  // caret position: the end of the selection the user is moving
@@ -787,16 +909,20 @@ static size_t CharAt(float x) {  // nearest character boundary to a panel x
   return best;
 }
 
-static void PaintResults(DC* dc) {
+
+static void PaintChips(DC* dc) {
   for (int c = 0; c < 4; ++c) {
     const bool on = c == g.chip;
     Fill(dc, g.chipRects[c], 14, on ? Accent() : Layer());
     Text(dc, kChips[c], 12, Font::Text, g.chipRects[c], on ? OnAccent() : Ink(), DWRITE_TEXT_ALIGNMENT_CENTER);
   }
-  if (g.results.empty()) Text(dc, L"No matches", 14, Font::Text, {18, 38, CW, 92}, Sub());
+}
+
+static void PaintResults(DC* dc) {  // every row, top row at 0
+  if (g.results.empty()) Text(dc, L"No matches", 14, Font::Text, {18, 0, CW, 54}, Sub());
   for (size_t i = 0; i < g.results.size(); ++i) {
     Result const& r = g.results[i];
-    const float top = 38 + i * 56.f;
+    const float top = i * 56.f;
     if (r.icon) {
       Image(dc, r.icon.get(), {19, top + 16, 41, top + 38});
     } else {
@@ -806,10 +932,10 @@ static void PaintResults(DC* dc) {
       Text(dc, glyph, 20, Font::Icon, {18, top, 42, top + 54}, GlyphColor(color), DWRITE_TEXT_ALIGNMENT_CENTER);
     }
     if (r.sub.empty()) {
-      TextHit(dc, r.name, 14, {58, top, CW - 100, top + 54}, Ink(), r.hit, r.hitLen, Accent());
+      TextHit(dc, r.name, 14, {58, top, CW - 136, top + 54}, Ink(), r.hit, r.hitLen, Accent());
     } else {
-      TextHit(dc, r.name, 14, {58, top + 8, CW - 100, top + 28}, Ink(), r.hit, r.hitLen, Accent());
-      Text(dc, r.sub, 12, Font::Text, {58, top + 29, CW - 100, top + 46}, Sub());
+      TextHit(dc, r.name, 14, {58, top + 8, CW - 136, top + 28}, Ink(), r.hit, r.hitLen, Accent());
+      Text(dc, r.sub, 12, Font::Text, {58, top + 29, CW - 136, top + 46}, Sub());
     }
   }
 }
@@ -821,6 +947,10 @@ static void PaintPill(DC* dc) {
   if (!g.results.empty() && (g.results[i].kind == Kind::App || g.results[i].kind == Kind::File))
     Text(dc, L"\xE712", 16, Font::Icon, {CW - 84, 10, CW - 50, 44}, Ink(), DWRITE_TEXT_ALIGNMENT_CENTER);  // More
   Text(dc, L"\xE8A7", 16, Font::Icon, {CW - 46, 10, CW - 12, 44}, Ink(), DWRITE_TEXT_ALIGNMENT_CENTER);   // Open
+  const D2D1_RECT_F key{CW - 128, 15, CW - 94, 39};  // an Enter keycap: Enter opens the selected row
+  Fill(dc, key, 6, Layer());
+  Outline(dc, key, 6, Stroke(), 1);
+  Text(dc, L"\xE751", 13, Font::Icon, key, Ink(), DWRITE_TEXT_ALIGNMENT_CENTER);
 }
 
 static void UpdatePill() {
@@ -830,14 +960,22 @@ static void UpdatePill() {
 }
 
 static void UpdateResults() {
-  g.results = Search(g.query, g.chip, g.apps, g.files, g.set.settings);
+  g.results = Search(g.query, g.chip, g.apps, g.files, g.set.used, g.set.settings);
   g.sel = std::clamp(g.sel, 0, std::max(0, int(g.results.size()) - 1));
+  const bool wasFind = g.pages[Find].IsVisible();
   for (int i : {Home, All, Find, Prefs}) g.pages[i].IsVisible(i == Visible());
-  if (g.query.empty()) return;
+  if (g.motion && g.shown && (Visible() == Find) != wasFind) {  // search starts or ends: the new page rises into place
+    Animate(g.pages[Visible()], L"Offset", float3{0, 14, 0}, float3{0, 0, 0}, 260ms, Ease(.1f, .9f, .2f, 1));
+    Animate(g.pages[Visible()], L"Opacity", 0.f, 1.f, 180ms, Ease(0, 0, .2f, 1));
+  }
+  if (g.query.empty()) return Resize(g.resultsView, CW, 54, g.scale);  // frees a long list's pixels
+  Repaint(g.chips, g.scale, PaintChips);
+  Resize(g.resultsView, CW, std::max(54.f, g.results.size() * 56.f - 2), g.scale);
   Repaint(g.resultsView, g.scale, PaintResults);
   UpdatePill();
   g.pill.StopAnimation(L"Offset");
-  g.pill.Offset(Snap(0, 38 + g.sel * 56.f));
+  g.pill.Offset(Snap(0, g.sel * 56.f));
+  ResScroll(g.resScroll, false);  // fewer rows than before: back in range
 }
 
 static void OnQuery() {  // EN_CHANGE from the edit control
@@ -852,7 +990,7 @@ static void OnQuery() {  // EN_CHANGE from the edit control
     SetHover(-1, -1);
   }
   g.query = std::move(q);
-  g.sel = 0;
+  g.sel = 0, g.resScroll = 0;
   g.files.clear();
   ++g.gen;  // file results for older text are dropped
   if (!g.query.empty() && g.set.files) FileSearch(g.hwnd, WM_APP_FILES, g.query, g.gen, g.iconPx);
@@ -891,7 +1029,7 @@ static bool OnKey(UINT vk) {
     case VK_TAB:
       if (searching && !g.popup) {
         g.chip = Chip((g.chip + (shift ? 3 : 1)) % 4);
-        g.sel = 0;
+        g.sel = 0, g.resScroll = 0;
         UpdateResults();
       }
       return true;
@@ -899,6 +1037,7 @@ static bool OnKey(UINT vk) {
     case VK_DOWN:
       if (searching && !g.popup && g.hot < 0) {
         Select(g.sel + (vk == VK_DOWN ? 1 : -1));
+        ResIntoView(g.sel);
         NotifyWinEvent(EVENT_OBJECT_FOCUS, g.hwnd, OBJID_CLIENT, LONG(g.hots.size() + g.rows.size() + g.sel + 1));
       }
       else Navigate(0, vk == VK_DOWN ? 1.f : -1.f);
@@ -929,6 +1068,7 @@ static bool OnKey(UINT vk) {
 
 static LRESULT CALLBACK EditProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   if (msg == WM_NCHITTEST) return HTTRANSPARENT;  // the menu handles the mouse; it draws the text where the edit is not
+  if (msg == WM_KEYDOWN || msg == WM_CHAR) FocusLook();  // typing before the slide lands
   if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) && OnKey(UINT(wp))) {
     UpdateSearchBar();
     return 0;
@@ -941,9 +1081,8 @@ static LRESULT CALLBACK EditProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 // ---- building the visual tree
 
-static Hot& AddHot(D2D1_RECT_F r, float radius, int page, std::function<void()> act, wuc::Visual lift = nullptr,
-                   wuc::Visual glow = nullptr) {
-  return g.hots.emplace_back(Hot{r, radius, page, std::move(act), nullptr, lift, glow});
+static Hot& AddHot(D2D1_RECT_F r, float radius, int page, std::function<void()> act) {
+  return g.hots.emplace_back(Hot{r, radius, page, std::move(act)});
 }
 
 static std::function<void()> Opener(std::wstring target) {
@@ -980,7 +1119,6 @@ static void BuildHome(wuc::ContainerVisual const& page) {
         0, 0);
   AddHot(Move(HeaderButton(nullptr, L"All apps", L"", false), PAD, cy), 14, Home, [] { ShowPage(All); }).name = L"All apps";
 
-  const float pad = 21;  // room for the blurred glow
   g.tiles.clear();
   g.slots.clear();
   for (size_t p = 0; p < g.set.pins.size() && g.slots.size() < MAX_PINS; ++p) {
@@ -997,11 +1135,8 @@ static void BuildHome(wuc::ContainerVisual const& page) {
     auto tile = g.comp.CreateContainerVisual();
     tile.Size({TILE_W, 86});
     tile.CenterPoint({TILE_W / 2, 43, 0});
-    auto holder = g.comp.CreateContainerVisual();  // fixed icon position; `lift` animates inside it
-    auto lift = g.comp.CreateContainerVisual();
+    auto lift = g.comp.CreateContainerVisual();  // the icon, 30 px
     lift.Size({30, 30});
-    lift.CenterPoint({15, 15, 0});
-    wuc::SpriteVisual glow{nullptr};
     if (folder) {  // 2 × 2 preview of the first 4 apps, 40 px box
       Place(lift, Paint(40, 40, s, [&](DC* dc) {
               Fill(dc, {0, 0, 40, 40}, 12, Layer());
@@ -1012,13 +1147,9 @@ static void BuildHome(wuc::ContainerVisual const& page) {
             }),
             -5, -5);
     } else {
-      glow = Paint(30 + 2 * pad, 30 + 2 * pad, s, [&](DC* dc) { Glow(dc, first.icon.get(), {pad, pad, pad + 30, pad + 30}, 14); });
-      glow.Opacity(0);
-      Place(lift, glow, -pad, -pad + 6);
       Place(lift, Paint(30, 30, s, [&](DC* dc) { Image(dc, first.icon.get(), {0, 0, 30, 30}); }), 0, 0);
     }
-    Place(holder, lift, 0, 0);
-    Place(tile, holder, (TILE_W - 30) / 2, 15);
+    Place(tile, lift, (TILE_W - 30) / 2, 15);
     const std::wstring label = folder ? pin.folder : first.name;
     Place(tile, Paint(TILE_W, 16, s, [&](DC* dc) {
             Text(dc, label, 12, Font::Text, {2, 0, TILE_W - 2, 16}, Ink(), DWRITE_TEXT_ALIGNMENT_CENTER);
@@ -1026,8 +1157,8 @@ static void BuildHome(wuc::ContainerVisual const& page) {
           0, 55);
     Place(page, tile, r.left, r.top);
     g.tiles.push_back({tile, tile.Offset()});
-    Hot& h = folder ? AddHot(Move(r, PAD, cy), 24, Home, [p] { OpenFolder(p, g.ring); }, lift)
-                    : AddHot(Move(r, PAD, cy), 24, Home, Opener(first.target), lift, glow);
+    Hot& h = folder ? AddHot(Move(r, PAD, cy), 24, Home, [p] { OpenFolder(p, g.ring); })
+                    : AddHot(Move(r, PAD, cy), 24, Home, Opener(first.target));
     h.slot = int(k);
     h.name = folder ? label + L", folder" : label;
     h.menu = folder ? std::function<void()>([p] { FolderMenu(p, g.ring); }) : [t = first.target] { AppMenu(t, g.ring); };
@@ -1038,12 +1169,13 @@ static void BuildHome(wuc::ContainerVisual const& page) {
     const float x = float(i % 2) * (cw + 6), y = 34.f + float(i / 2) * 60;
     return D2D1_RECT_F{x, y, x + cw, y + 54};
   };
+  const auto recent = RecentItems();
   g.recentCards = Paint(CW, 34 + 2 * 54 + 6, s, [&](DC* dc) {
-    if (g.recent.empty() || !g.set.recent) return;  // nothing to show, or Recent is turned off
+    if (recent.empty() || !g.set.recent) return;  // nothing to show, or Recent is turned off
     Text(dc, L"Recent", 14, Font::Semibold, {8, 0, CW, 28}, Ink());
-    for (size_t i = 0; i < g.recent.size(); ++i) {
+    for (size_t i = 0; i < recent.size(); ++i) {
       auto r = card(i);
-      Entry const& e = g.recent[i];
+      Entry const& e = recent[i];
       Fill(dc, r, 20, Layer());
       Image(dc, e.icon.get(), {r.left + 14, r.top + 16, r.left + 36, r.top + 38});
       Text(dc, e.name, 13, Font::Text, {r.left + 48, r.top + 9, r.right - 14, r.top + 27}, Ink());
@@ -1053,8 +1185,8 @@ static void BuildHome(wuc::ContainerVisual const& page) {
   Place(page, g.recentCards, 0, ry);
   g.recentBase = g.recentCards.Offset();
   if (g.set.recent)
-    for (size_t i = 0; i < g.recent.size(); ++i)
-      AddHot(Move(card(i), PAD, cy + ry), 20, Home, Opener(g.recent[i].target)).name = g.recent[i].name + L", " + g.recent[i].when;
+    for (size_t i = 0; i < recent.size(); ++i)
+      AddHot(Move(card(i), PAD, cy + ry), 20, Home, Opener(recent[i].target)).name = recent[i].name + L", " + recent[i].when;
 
   g.dropBar = g.comp.CreateSpriteVisual();  // where a dragged tile will land
   g.dropBar.Size({3, 60});
@@ -1091,9 +1223,23 @@ static void BuildAll(wuc::ContainerVisual const& page) {
     y += 2 + ((j - i + 1) / 2) * 42;
   }
   g.listH = y;
-  g.scroll = std::clamp(g.scroll, 0.f, std::max(0.f, g.listH - LIST_H));
-  g.list = Paint(CW, LIST_H, g.scale, PaintList);
-  Place(page, g.list, 0, LIST_Y);
+  auto clip = g.comp.CreateContainerVisual();
+  clip.Size({CW, LIST_H});
+  clip.Clip(g.comp.CreateInsetClip());
+  // shortcut: one surface holds the whole list, cut at 16000 px (about 600 apps at 125%); virtualize if someone has more
+  g.list = Paint(CW, std::clamp(g.listH, 1.f, 16000 / g.scale), g.scale, PaintList);
+  Place(clip, g.list, 0, 0);
+  g.thumb = nullptr;
+  if (g.listH > LIST_H) {
+    g.thumb = Paint(3, ThumbH(), g.scale, [](DC* dc) {
+      auto c = Sub();
+      c.a = .45f;
+      Fill(dc, {0, 0, 3, ThumbH()}, 1.5f, c);
+    });
+    Place(clip, g.thumb, CW - 4, 0);
+  }
+  Place(page, clip, 0, LIST_Y);
+  ListScroll(g.scroll, false);
 }
 
 // ---- settings page
@@ -1144,8 +1290,17 @@ static void BuildPrefs(wuc::ContainerVisual const& page) {
       {Heading, nullptr, L"Personalization"},
       {Accents, L"\xE790", L"Accent color"},
       {Surfaces, L"\xE771", L"Theme"},
-      toggle(L"\xE727", L"Transparency effects", L"Acrylic blur behind the menu", &Settings::glass),
+      {Button, L"\xE727", L"Backdrop", L"Acrylic blurs windows behind, Mica the wallpaper", nullptr, kBackdrops[g.set.backdrop],
+       [] {
+         g.set.backdrop = (g.set.backdrop + 1) % 4;
+         Changed();
+       }},
       toggle(L"\xE916", L"Animations", L"Open, page and selection motion", &Settings::motion),
+      {Button, L"\xE945", L"Animation style", L"Calm glides in, Bouncy springs and settles", nullptr, g.set.anim ? L"Bouncy" : L"Calm",
+       [] {
+         g.set.anim = !g.set.anim;
+         Changed();
+       }},
       {Heading, nullptr, L"Layout"},
       toggle(L"\xE823", L"Show recent items", L"Files under pinned apps", &Settings::recent),
       {Button, L"\xE721", L"Search bar position", L"Above or below the content", nullptr, g.set.top ? L"Top" : L"Bottom",
@@ -1153,7 +1308,13 @@ static void BuildPrefs(wuc::ContainerVisual const& page) {
          g.set.top = !g.set.top;
          Changed();
        }},
-      toggle(L"\xE7E8", L"Show all power buttons", L"Off shows one power button", &Settings::allPower),
+      {Heading, nullptr, L"Power buttons (none on: one power menu button)"},
+      toggle(L"\xE72E", L"Lock", L"Locks the PC", &Settings::pLock),
+      toggle(L"\xF3B1", L"Sign out", L"Closes your apps and signs out", &Settings::pSignOut),
+      toggle(L"\xE708", L"Sleep", L"Low power, wakes in seconds", &Settings::pSleep),
+      toggle(L"\xE769", L"Hibernate", CanHibernate() ? L"Saves to disk and powers off" : L"Turned off in Windows (powercfg /hibernate on)", &Settings::pHibernate),
+      toggle(L"\xE777", L"Restart", L"Restarts the PC", &Settings::pRestart),
+      toggle(L"\xE7E8", L"Shut down", L"Turns the PC off", &Settings::pShutDown),
       {Heading, nullptr, L"Search"},
       toggle(L"\xE8B7", L"Search files", L"Your folders, or the Windows Search index when it runs", &Settings::files),
       toggle(L"\xE713", L"Search settings", L"Windows settings pages", &Settings::settings),
@@ -1271,8 +1432,10 @@ static void PowerMenu() {
   std::vector<PopItem> items{{L"\xE72E", {}, L"Lock", [] { Hide(), DoPower(Power::Lock); }},
                              {L"\xF3B1", {}, L"Sign out", [] { Hide(), DoPower(Power::SignOut); }}};
   if (!PowerRestricted())
-    items.insert(items.end(), {{L"\xE708", {}, L"Sleep", [] { Hide(), DoPower(Power::Sleep); }},
-                               {L"\xE777", {}, L"Restart", [] { Hide(), DoPower(Power::Restart); }},
+    items.insert(items.end(), {{L"\xE708", {}, L"Sleep", [] { Hide(), DoPower(Power::Sleep); }}});
+  if (!PowerRestricted() && CanHibernate()) items.push_back({L"\xE769", {}, L"Hibernate", [] { Hide(), DoPower(Power::Hibernate); }});
+  if (!PowerRestricted())
+    items.insert(items.end(), {{L"\xE777", {}, L"Restart", [] { Hide(), DoPower(Power::Restart); }},
                                {L"\xE7E8", {}, L"Shut down", [] { Hide(), DoPower(Power::ShutDown); }}});
   OpenPopup(std::move(items), g.ring);
 }
@@ -1281,14 +1444,27 @@ static void BuildChrome(wuc::ContainerVisual const& panel) {
   const float s = g.scale, sy = SearchY(), fy = PAD + CH + 10 + 46 + 10;
   g.searchBar = Paint(CW, 46, s, PaintSearchBar);
   Place(panel, g.searchBar, PAD, sy);
+  g.underline = nullptr;
+  if (!g.hc) {  // focused Windows 11 text box: a solid accent bottom edge that follows the rounded corners
+    g.underline = Paint(CW, 2, s, [](DC* dc) { Fill(dc, {0, -44, CW, 2}, 14, Accent()); });
+    g.underline.CenterPoint({CW / 2, 1, 0});
+    g.underline.Scale({g.focusLook ? 1.f : 0.f, 1, 1});
+    Place(panel, g.underline, PAD, sy + 44);
+  }
   g.caret = g.comp.CreateSpriteVisual();
   g.caret.Size({1.5f, 20});
-  g.caret.Brush(g.comp.CreateColorBrush(WinColor(Ink())));
+  g.caret.Brush(g.comp.CreateColorBrush(WinColor(g.hc ? Ink() : Accent())));
   Place(panel, g.caret, PAD + 45, sy + 13);
 
-  std::vector<std::pair<wchar_t const*, Power>> power{{L"\xE72E", Power::Lock}, {L"\xF3B1", Power::SignOut}};
-  if (!PowerRestricted()) power.insert(power.end(), {{L"\xE708", Power::Sleep}, {L"\xE777", Power::Restart}, {L"\xE7E8", Power::ShutDown}});
-  if (!g.set.allPower) power = {{L"\xE7E8", Power::ShutDown}};  // one button that opens the power menu
+  std::vector<std::pair<wchar_t const*, Power>> power;
+  const bool restricted = PowerRestricted();
+  for (auto [glyph, p, on] : {std::tuple{L"\xE72E", Power::Lock, g.set.pLock}, {L"\xF3B1", Power::SignOut, g.set.pSignOut},
+                              {L"\xE708", Power::Sleep, g.set.pSleep && !restricted},
+                              {L"\xE769", Power::Hibernate, g.set.pHibernate && !restricted && CanHibernate()},
+                              {L"\xE777", Power::Restart, g.set.pRestart && !restricted}, {L"\xE7E8", Power::ShutDown, g.set.pShutDown && !restricted}})
+    if (on) power.push_back({glyph, p});
+  const bool menu = power.empty();
+  if (menu) power = {{L"\xE7E8", Power::ShutDown}};  // one button that opens the power menu
   const float p0 = CW - power.size() * 44 + 4, cogX = p0 - 57, nameW = TextWidth(g.user, 13, Font::Text);
   Place(panel, Paint(CW, 48, s, [&](DC* dc) {
           const D2D1_RECT_F av{6, 9, 36, 39};
@@ -1311,10 +1487,10 @@ static void BuildChrome(wuc::ContainerVisual const& panel) {
     SetWindowTextW(g.edit, L"");
     ShowPage(g.page == Prefs ? Home : Prefs);
   }).name = L"Settings";
-  static constexpr wchar_t const* kPowerNames[] = {L"Lock", L"Sign out", L"Sleep", L"Restart", L"Shut down"};
+  static constexpr wchar_t const* kPowerNames[] = {L"Lock", L"Sign out", L"Sleep", L"Restart", L"Shut down", L"Hibernate"};
   for (size_t i = 0; i < power.size(); ++i) {
     const D2D1_RECT_F r{PAD + p0 + i * 44, fy + 4, PAD + p0 + i * 44 + 40, fy + 44};
-    if (!g.set.allPower)
+    if (menu)
       AddHot(r, 16, -1, [r] {
         g.anchor = {r.right - 230, r.top - 4};
         PowerMenu();
@@ -1335,18 +1511,27 @@ static void BuildSearch(wuc::ContainerVisual const& page) {
     g.chipRects.push_back({x, 1, x + w, 29});
     Hot& h = AddHot(Move(g.chipRects[c], PAD, ContentY()), 14, Find, [c] {
       g.chip = Chip(c);
-      g.sel = 0;
+      g.sel = 0, g.resScroll = 0;
       UpdateResults();
     });
     h.name = kChips[c];
     h.role = ROLE_SYSTEM_PAGETAB;
     x += w + 6;
   }
+  g.chips = Paint(CW, 38, g.scale, PaintChips);
+  Place(page, g.chips, 0, 0);
+  auto clip = g.comp.CreateContainerVisual();  // rows scroll under the chips
+  clip.Size({CW, RES_H});
+  clip.Clip(g.comp.CreateInsetClip());
+  g.resList = g.comp.CreateContainerVisual();
   g.pill = Paint(CW, 54, g.scale, PaintPill);
   g.pill.IsVisible(false);
-  Place(page, g.pill, 0, 38);
-  g.resultsView = Paint(CW, CH, g.scale, PaintResults);
-  Place(page, g.resultsView, 0, 0);
+  Place(g.resList, g.pill, 0, 0);
+  g.resultsView = Paint(CW, 54, g.scale, PaintResults);
+  Place(g.resList, g.resultsView, 0, 0);
+  Place(clip, g.resList, 0, 0);
+  Place(page, clip, 0, 38);
+  ResScroll(g.resScroll, false);
 }
 
 static void Build() {
@@ -1357,7 +1542,7 @@ static void Build() {
   g.popup = nullptr;
   auto panel = c.CreateContainerVisual();
   panel.Size({W, H});
-  panel.Scale({g.scale, g.scale, 1});
+  panel.CenterPoint({W / 2, H, 0});  // the open animation grows the panel up from its bottom edge, in DIPs
   auto outline = c.CreateRoundedRectangleGeometry();
   outline.Size({W, H});
   outline.CornerRadius({34, 34});
@@ -1368,17 +1553,38 @@ static void Build() {
     v.Brush(brush);
     panel.Children().InsertAtTop(v);
   };
-  if (g.glass) layer(c.CreateHostBackdropBrush());  // live blur of whatever is behind the window
-  layer(c.CreateColorBrush(WinColor(Rgb(T().base, g.glass ? T().alpha : 1))));
+  // Acrylic: the windows behind, as DWM blurs them for Windows 11 menus, softened a little more.
+  // Mica: the blurred wallpaper Windows 11 app windows use; Mica Alt lets more of its color through.
+  float alpha = 1;
+  if (g.glass) {
+    wuc::CompositionBrush wallpaper{nullptr};
+    if (g.set.backdrop != 0)
+      if (auto w = c.try_as<wuc::ICompositorWithBlurredWallpaperBackdropBrush>()) wallpaper = w.TryCreateBlurredWallpaperBackdropBrush();
+    if (wallpaper) {
+      layer(wallpaper);
+      alpha = g.set.backdrop == 1 ? .8f : .55f;
+    } else {
+      auto blur = winrt::make_self<Blur>();
+      blur->sigma = 10;
+      blur->source = wuc::CompositionEffectSourceParameter(L"backdrop");
+      auto brush = c.CreateEffectFactory(blur.as<winrt::Windows::Graphics::Effects::IGraphicsEffect>()).CreateBrush();
+      brush.SetSourceParameter(L"backdrop", c.CreateHostBackdropBrush());
+      layer(brush);
+      alpha = T().alpha;
+    }
+  }
+  layer(c.CreateColorBrush(WinColor(Rgb(T().base, alpha))));
   auto border = c.CreateShapeVisual();
   border.Size({W, H});
-  const float px = 1 / g.scale;
+  const float px = std::max(1.f, std::round(1.25f * g.scale)) / g.scale;  // whole pixels: 1 at 100%, 2 at 125% and up
   auto edge = c.CreateRoundedRectangleGeometry();
   edge.Offset({px / 2, px / 2});
   edge.Size({W - px, H - px});
   edge.CornerRadius({34 - px / 2, 34 - px / 2});
   auto stroke = c.CreateSpriteShape(edge);
-  stroke.StrokeBrush(c.CreateColorBrush(WinColor(Stroke())));
+  auto rim = Stroke();
+  if (!g.hc) rim.a *= 1.35f;  // a touch more solid than the inner strokes
+  stroke.StrokeBrush(c.CreateColorBrush(WinColor(rim)));
   stroke.StrokeThickness(px);
   border.Shapes().Append(stroke);
   panel.Children().InsertAtTop(border);
@@ -1402,9 +1608,10 @@ static void Build() {
   g.hover.Size({W, H});
   g.hoverShape = c.CreateRoundedRectangleGeometry();
   auto fill = c.CreateSpriteShape(g.hoverShape);
-  fill.FillBrush(c.CreateColorBrush(WinColor(Rgb(0x808080, .17f))));
+  fill.FillBrush(c.CreateColorBrush(WinColor(g.hc || T().light ? Rgb(0x808080, .17f) : Rgb(T().tint, .1f))));
   g.hover.Shapes().Append(fill);
   g.hover.Opacity(0);
+  g.hoverOn = false;
   panel.Children().InsertAtTop(g.hover);
 
   g.focusRing = c.CreateShapeVisual();  // visible focus ring for keyboard use
@@ -1419,7 +1626,10 @@ static void Build() {
   panel.Children().InsertAtTop(g.focusRing);
 
   g.panel = panel;
-  g.target.Root(panel);
+  auto root = c.CreateContainerVisual();  // DPI scale lives here, so the panel's own scale pivots on its bottom edge at any DPI
+  root.Scale({g.scale, g.scale, 1});
+  root.Children().InsertAtTop(panel);
+  g.target.Root(root);
   UpdateResults();
   UpdateSearchBar();
 }
@@ -1430,7 +1640,7 @@ static void EndDrag(bool drop) {
   if (!g.dragging) return;
   g.dragging = false;
   g.dropBar.IsVisible(false);
-  g.hover.Opacity(0);
+  HideHover();
   const size_t from = g.slots[g.pressSlot];
   if (drop && g.dropAt >= 0) {
     auto& pins = g.set.pins;
@@ -1477,7 +1687,7 @@ static void Drag(float x, float y) {
     g.dropBar.IsVisible(false);
     return ShowHover(Move(SlotRect(g.dropAt), PAD, ContentY()), 24);
   }
-  g.hover.Opacity(0);
+  HideHover();
   const int row = std::clamp(int((py - 38) / 90), 0, 1), col = std::clamp(int(std::lround(px / step)), 0, 6);
   g.dropAt = std::clamp(row * 6 + col, 0, int(g.slots.size()));
   const float bx = std::clamp(col * step - 3.5f, 0.f, CW - 3);
@@ -1501,11 +1711,196 @@ static void ShowPage(Page p) {
   for (int i : {Home, All, Find, Prefs}) g.pages[i].IsVisible(i == Visible());
   if (!g.motion) return;
   auto ease = Ease(.1f, .9f, .2f, 1);
-  Animate(g.pages[p], L"Offset", float3{p == Home ? -40.f : 40.f, 0, 0}, float3{0, 0, 0}, 200ms, ease);
-  Animate(g.pages[p], L"Opacity", 0.f, 1.f, 200ms, ease);
+  Animate(g.pages[p], L"Offset", float3{p == Home ? -32.f : 32.f, 0, 0}, float3{0, 0, 0}, 300ms, Ease(.2f, 0, 0, 1));
+  Animate(g.pages[p], L"Opacity", 0.f, 1.f, 170ms, ease);
+}
+
+// ---- the taskbar Start button's pressed look
+
+// Windows 11 draws the Start button in explorer's XAML and only marks it pressed for its own menu. UI Automation is the
+// public way to find it; the lookup takes about 6 ms, so it runs off the UI thread and the result is cached.
+// shortcut: main taskbar only; a menu opened from a second monitor's taskbar gets no pressed look.
+static void FindStartButton() {
+  std::thread([hwnd = g.hwnd] {
+    RECT* found = nullptr;
+    if (SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) {
+      winrt::com_ptr<IUIAutomation> uia;
+      winrt::com_ptr<IUIAutomationElement> tray, button;
+      winrt::com_ptr<IUIAutomationCondition> isStart;
+      VARIANT id{};
+      id.vt = VT_BSTR;
+      id.bstrVal = SysAllocString(L"StartButton");
+      RECT r;
+      if (HWND taskbar = FindWindowW(L"Shell_TrayWnd", nullptr);
+          taskbar && SUCCEEDED(CoCreateInstance(__uuidof(CUIAutomation), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(uia.put()))) &&
+          SUCCEEDED(uia->ElementFromHandle(taskbar, tray.put())) &&
+          SUCCEEDED(uia->CreatePropertyCondition(UIA_AutomationIdPropertyId, id, isStart.put())) &&
+          SUCCEEDED(tray->FindFirst(TreeScope_Descendants, isStart.get(), button.put())) && button &&
+          SUCCEEDED(button->get_CurrentBoundingRectangle(&r)) && r.right > r.left) {
+        // The logo is the child "Icon", an AnimatedVisualPlayer that only the raw view lists; FindFirst misses it.
+        // The button's own box is padded unevenly (its center is 5 px left of the logo on a left-aligned taskbar).
+        winrt::com_ptr<IUIAutomationTreeWalker> raw;
+        winrt::com_ptr<IUIAutomationElement> icon;
+        BSTR aid = nullptr;
+        RECT ir;
+        if (SUCCEEDED(uia->get_RawViewWalker(raw.put())) && SUCCEEDED(raw->GetFirstChildElement(button.get(), icon.put())) && icon &&
+            SUCCEEDED(icon->get_CurrentAutomationId(&aid)) && aid && !wcscmp(aid, L"Icon") &&
+            SUCCEEDED(icon->get_CurrentBoundingRectangle(&ir)) && ir.right > ir.left)
+          r.left = r.right = (ir.left + ir.right) / 2;  // keep the button's top and bottom, center on the logo
+        else
+          r.left = r.right = (r.left + r.right) / 2;
+        SysFreeString(aid);
+        icon = nullptr, raw = nullptr;
+        found = new RECT(r);
+      }
+      VariantClear(&id);
+      button = nullptr, tray = nullptr, isStart = nullptr, uia = nullptr;  // released before the apartment closes
+      CoUninitialize();
+    }
+    if (found && !PostMessageW(hwnd, WM_APP_START, 0, LPARAM(found))) delete found;
+  }).detach();
+}
+
+// Windows 11's active app button, measured at 100%: a 40 × 40 box centered on the icon, radius 4, with a 1 px rim
+// and no accent bar (Start has none). A click-through layered window above the taskbar, so the logo takes the tint too.
+// startRect: the logo's center column (left == right) and the button's top and bottom.
+static void PaintStartGlow(float squish) {  // squish: the logo's scale during the press animation; 0 once it settles
+  const int w = g.glowSize.cx, h = g.glowSize.cy;
+  const float k = w / 40.f;
+  const bool light = RegDword(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", L"SystemUsesLightTheme", 0);
+  const float ink = light ? 0.f : 255.f;  // shortcut: light taskbar values are a guess, not measured
+  // Measured from an active app button on a black taskbar: fill 15/255, 1 px rim 21/255 with the top edge 32/255.
+  const float fillA = light ? .04f : .059f, rimA = light ? .06f : .082f, topA = light ? .07f : .125f, radius = 4 * k;
+  const bool cover = squish > 0 && g.snap.size() == size_t(w * h);
+  BITMAPINFO bi{{sizeof(BITMAPINFOHEADER), w, -h, 1, 32, BI_RGB}};
+  void* bits = nullptr;
+  HDC dc = CreateCompatibleDC(nullptr);
+  HBITMAP bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+  if (!bmp) return void(DeleteDC(dc));
+  auto px = static_cast<uint32_t*>(bits);
+  auto ch = [](uint32_t c, int sh) { return float((c >> sh) & 255); };
+  for (int y = 0; y < h; ++y)
+    for (int x = 0; x < w; ++x) {  // signed distance to the rounded edge: negative inside
+      const float qx = std::abs(x + .5f - w / 2.f) - (w / 2.f - radius), qy = std::abs(y + .5f - h / 2.f) - (h / 2.f - radius);
+      const float d = std::hypot(std::max(qx, 0.f), std::max(qy, 0.f)) + std::min(std::max(qx, qy), 0.f) - radius;
+      const float inside = std::clamp(.5f - d, 0.f, 1.f), rim = inside - std::clamp(-.5f - d, 0.f, 1.f);  // outer 1 px
+      const float a = inside * fillA + rim * ((y == 0 ? topA : rimA) - fillA);
+      if (!cover) {  // translucent box; the real logo shows through
+        const uint32_t A = uint32_t(a * 255 + .5f), c = uint32_t(ink * a + .5f);  // premultiplied grey
+        px[y * w + x] = A << 24 | c << 16 | c << 8 | c;
+        continue;
+      }
+      // Opaque cover: the taskbar color, the captured logo scaled about the center (bilinear), the box on top.
+      const float sx = w / 2.f + (x + .5f - w / 2.f) / squish - .5f, sy = h / 2.f + (y + .5f - h / 2.f) / squish - .5f;
+      const int x0 = int(std::floor(sx)), y0 = int(std::floor(sy));
+      float rgb[3] = {}, la = 0;
+      for (int j = 0; j < 2; ++j)
+        for (int i = 0; i < 2; ++i) {
+          const int xi = x0 + i, yj = y0 + j;
+          if (xi < 0 || yj < 0 || xi >= w || yj >= h) continue;
+          const float wt = (i ? sx - x0 : 1 - (sx - x0)) * (j ? sy - y0 : 1 - (sy - y0)), l = g.snapLogo[yj * w + xi] * wt;
+          const uint32_t c = g.snap[yj * w + xi];
+          la += l;
+          for (int n = 0; n < 3; ++n) rgb[n] += ch(c, 16 - 8 * n) * l;
+        }
+      uint32_t out = 255u << 24;
+      for (int n = 0; n < 3; ++n) {
+        const float base = ch(g.snapBg, 16 - 8 * n) * (1 - la) + rgb[n];
+        out |= uint32_t(std::clamp(base * (1 - a) + ink * a, 0.f, 255.f) + .5f) << (16 - 8 * n);
+      }
+      px[y * w + x] = out;
+    }
+  HGDIOBJ old = SelectObject(dc, bmp);
+  POINT zero{};
+  SIZE size{w, h};
+  BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+  UpdateLayeredWindow(g.glowWnd, nullptr, &g.glowAt, &size, dc, &zero, 0, &blend, ULW_ALPHA);
+  SelectObject(dc, old);
+  DeleteObject(bmp);
+  DeleteDC(dc);
+}
+
+// Native press: the logo shrinks to 84% in 100 ms, then springs back past 100% and settles by 320 ms.
+static float Squish(float t) {
+  if (t < 100) return 1 - .16f * (1 - (1 - t / 100) * (1 - t / 100));
+  const float u = (t - 100) / 220 - 1, c1 = 1.4f;
+  return .84f + .16f * (1 + (c1 + 1) * u * u * u + c1 * u * u);
+}
+
+static void ShowStartGlow() {
+  const RECT b = g.startRect;
+  if (!g.glowWnd || b.bottom <= b.top) return;
+  HWND taskbar = FindWindowW(L"Shell_TrayWnd", nullptr);
+  const float k = (taskbar ? GetDpiForWindow(taskbar) : 96) / 96.f;
+  const int w = std::lround(40 * k), h = std::min(int(b.bottom - b.top), int(w));
+  g.glowAt = {b.left - w / 2, (b.top + b.bottom - h) / 2};
+  g.glowSize = {w, h};
+  // The DLL swallows the Start click, so Windows never plays the logo's press animation. Capture the button as it
+  // looks now (BitBlt without CAPTUREBLT leaves out layered windows, this one included) and play it here.
+  g.snap.assign(size_t(w * h), 0);
+  g.snapLogo.assign(size_t(w * h), 0.f);
+  bool ok = false;
+  if (g.motion)
+    if (HDC screen = GetDC(nullptr)) {
+      BITMAPINFO bi{{sizeof(BITMAPINFOHEADER), w, -h, 1, 32, BI_RGB}};
+      void* bits = nullptr;
+      HDC mem = CreateCompatibleDC(screen);
+      if (HBITMAP bmp = CreateDIBSection(mem, &bi, DIB_RGB_COLORS, &bits, nullptr, 0)) {
+        HGDIOBJ old = SelectObject(mem, bmp);
+        ok = BitBlt(mem, 0, 0, w, h, screen, g.glowAt.x, g.glowAt.y, SRCCOPY);
+        GdiFlush();
+        std::copy_n(static_cast<uint32_t*>(bits), w * h, g.snap.begin());
+        SelectObject(mem, old);
+        DeleteObject(bmp);
+      }
+      DeleteDC(mem);
+      ReleaseDC(nullptr, screen);
+    }
+  if (ok) {  // taskbar color: the mean of the 4 corners, outside any hover box; the logo: pixels far from it
+    float bg[3] = {};
+    for (uint32_t c : {g.snap[0], g.snap[w - 1], g.snap[(h - 1) * w], g.snap[h * w - 1]})
+      for (int n = 0; n < 3; ++n) bg[n] += ((c >> (16 - 8 * n)) & 255) / 4.f;
+    g.snapBg = uint32_t(bg[0]) << 16 | uint32_t(bg[1]) << 8 | uint32_t(bg[2]);
+    for (size_t i = 0; i < g.snap.size(); ++i) {
+      float dist = 0;
+      for (int n = 0; n < 3; ++n) dist = std::max(dist, std::abs(float((g.snap[i] >> (16 - 8 * n)) & 255) - bg[n]));
+      g.snapLogo[i] = std::clamp((dist - 16) / 48, 0.f, 1.f);  // the hover box (about +15) stays background
+    }
+    g.pressAt = std::chrono::steady_clock::now();
+    SetTimer(g.hwnd, 11, USER_TIMER_MINIMUM, nullptr);  // fallback frames if DwmFlush fails
+    // DwmFlush returns once per composed frame, so the squish draws at 144 Hz on a 144 Hz screen.
+    std::thread([hwnd = g.hwnd, gen = ++g.pressGen] {
+      const auto end = std::chrono::steady_clock::now() + 330ms;
+      while (gen == g.pressGen && std::chrono::steady_clock::now() < end && SUCCEEDED(DwmFlush())) SendMessageW(hwnd, WM_TIMER, 11, 0);
+    }).detach();
+  }
+  PaintStartGlow(ok ? 1.f : 0.f);
+  SetWindowPos(g.glowWnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+}
+
+// Aliased region with a smaller radius than the clip: it holds the anti-aliased edge, corners stay click-through.
+// With `gap`, it also covers the strip down to the taskbar that the panel slides through.
+static void SetRegion(bool gap) {
+  const auto [w, h] = g.panelPx;
+  HRGN r = CreateRoundRectRgn(0, 0, w + 1, h + 1, g.panelR, g.panelR);
+  if (gap) {
+    HRGN strip = CreateRectRgn(0, h / 2, w, 2 * h);
+    CombineRgn(r, r, strip, RGN_OR);
+    DeleteObject(strip);
+  }
+  SetWindowRgn(g.hwnd, r, FALSE);
+}
+
+static void Reset() {  // closed-menu state: empty search, first chip
+  g.chip = ChipAll;
+  g.renaming = -1;
+  SetWindowTextW(g.edit, L"");
 }
 
 static void Show(HMONITOR mon = nullptr) {  // the Start button's monitor; the cursor's for the test hotkey
+  KillTimer(g.hwnd, 7), KillTimer(g.hwnd, 8);
+  const bool reopening = g.closing;  // reopened mid close: animate back from where the panel is
+  if (reopening) g.closing = false, Reset();
   POINT pt;
   GetCursorPos(&pt);
   if (!mon) mon = MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY);
@@ -1522,20 +1917,18 @@ static void Show(HMONITOR mon = nullptr) {  // the Start button's monitor; the c
     g.t = MakeTheme(g.set);
     g.dirty = true;
   }
-  const bool glass = !hc &&
-      g.set.glass && RegDword(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", L"EnableTransparency", 1);
+  const bool glass = WantGlass();
   if (dpi / 96.f != g.scale || glass != g.glass) {
     g.scale = dpi / 96.f;
     g.glass = glass;
     g.dirty = true;
   }
-  const bool scrolled = g.scroll != 0;
   g.scroll = 0;
   if (g.dirty || g.page == Prefs) {
     g.page = Home;
     Build();
   } else {
-    if (scrolled) Repaint(g.list, g.scale, PaintList);
+    ListScroll(0, false);
     if (g.page != Home) ShowPage(Home);
   }
 
@@ -1543,31 +1936,57 @@ static void Show(HMONITOR mon = nullptr) {  // the Start button's monitor; the c
   const bool left = RegDword(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", L"TaskbarAl", 1) == 0;
   const int w = std::lround(W * g.scale), h = std::lround(H * g.scale), edge = std::lround(EDGE * g.scale);
   const RECT& wa = mi.rcWork;
-  // Aliased region with a smaller radius than the clip: it holds the anti-aliased edge, corners stay click-through.
-  const int rr = std::lround(2 * 34 * g.scale) - 6;
-  SetWindowRgn(g.hwnd, CreateRoundRectRgn(0, 0, w + 1, h + 1, rr, rr), FALSE);
-  SetWindowPos(g.hwnd, HWND_TOPMOST, left ? wa.left + edge : (wa.left + wa.right - w) / 2, wa.bottom - h - edge, w, h, SWP_SHOWWINDOW);
+  // The window reaches down to the taskbar so the panel can slide up from its edge; the region opens that gap.
+  g.panelPx = {w, h};
+  g.panelR = std::lround(2 * 34 * g.scale) - 6;
+  SetRegion(g.motion);
+  SetWindowPos(g.hwnd, HWND_TOPMOST, left ? wa.left + edge : (wa.left + wa.right - w) / 2, wa.bottom - h - edge, w, h + edge, SWP_SHOWWINDOW);
   SetForegroundWindow(g.hwnd);
+  ShowStartGlow();    // cached position: instant
+  FindStartButton();  // then refreshed, in case taskbar icons moved it
   // The edit sits under the search text so the IME candidate window opens there. It draws nothing itself.
   MoveWindow(g.edit, std::lround((PAD + 45) * g.scale), std::lround((SearchY() + 13) * g.scale), std::lround((CW - 63) * g.scale),
              std::lround(20 * g.scale), FALSE);
   SetFocus(g.edit);
   g.shown = true;
+  g.focusLook = false;
+  if (g.underline) g.underline.StopAnimation(L"Scale"), g.underline.Scale({0, 1, 1});
   UpdateSearchBar();
 
-  if (!g.motion) return;
-  auto ease = Ease(.1f, .9f, .2f, 1);
-  Animate(g.panel, L"Offset", float3{0, 64 * g.scale, 0}, float3{0, 0, 0}, 400ms, ease);
-  Animate(g.panel, L"Opacity", 0.f, 1.f, 400ms, ease);
-  for (size_t i = 0; i < g.tiles.size(); ++i) Spring(g.tiles[i].first, g.tiles[i].second, ms(16 * i));
-  Animate(g.recentCards, L"Offset", g.recentBase + float3{0, 14, 0}, g.recentBase, 250ms, ease, 90ms);
-  Animate(g.recentCards, L"Opacity", 0.f, 1.f, 250ms, ease, 90ms);
+  if (!g.motion) {
+    g.panel.StopAnimation(L"Offset");
+    g.panel.StopAnimation(L"Opacity");
+    g.panel.StopAnimation(L"Scale");
+    g.panel.Scale({1, 1, 1});
+    g.panel.Offset({0, 0, 0});
+    g.panel.Opacity(1);
+    FocusLook();
+    return;
+  }
+  // The whole panel slides up from the taskbar edge in one piece. A reopen mid-close continues from where it is.
+  g.panel.StopAnimation(L"Scale");
+  g.panel.StopAnimation(L"Opacity");
+  g.panel.Scale({1, 1, 1});
+  g.panel.Opacity(1);
+  const auto from = reopening ? std::nullopt : std::optional(float3{0, H + EDGE, 0});
+  auto batch = g.comp.CreateScopedBatch(wuc::CompositionBatchTypes::Animation);
+  if (g.set.anim == 1)  // bouncy: overshoots about 3% of the travel, then settles
+    Animate(g.panel, L"Offset", from, float3{0, 0, 0}, 560ms, Ease(.2f, 1.18f, .32f, 1));
+  else  // calm: a long, soft deceleration
+    Animate(g.panel, L"Offset", from, float3{0, 0, 0}, 420ms, Ease(.16f, 1, .3f, 1));
+  batch.End();
+  batch.Completed([gen = ++g.closeGen](auto&&, auto&&) {
+    if (!g.shown || gen != g.closeGen) return;
+    SetRegion(false);  // the gap under the panel is click-through again
+    FocusLook();
+  });
 }
 
 static void StartLoad() {
   if (g.loading) return;
   g.loading = true;
-  std::thread([old = g.apps, px = g.iconPx, hwnd = g.hwnd, recent = g.set.recent]() mutable {
+  std::thread([old = g.apps, px = g.iconPx, hwnd = g.hwnd, recent = g.set.recent, urgent = g.showOnLoad]() mutable {
+    if (!urgent) SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);  // a reload while closed never competes with apps
     winrt::init_apartment(winrt::apartment_type::single_threaded);
     std::unique_ptr<Loaded> loaded;
     try {
@@ -1584,19 +2003,29 @@ static void StartLoad() {
 static void Hide() {
   if (!g.shown) return;
   g.shown = false;
-  g.hiddenAt = GetTickCount64();
   if (GetCapture() == g.hwnd) ReleaseCapture();
   g.selecting = g.pressed = false;
   EndDrag(false);
   ClosePopup();
   SetHover(-1, -1);
-  ShowWindow(g.hwnd, SW_HIDE);
+  ShowWindow(g.glowWnd, SW_HIDE);
+  KillTimer(g.hwnd, 11);
+  ++g.pressGen;
   g.caret.StopAnimation(L"Opacity");  // nothing animates while closed
-  g.chip = ChipAll;
-  g.renaming = -1;
-  SetWindowTextW(g.edit, L"");
-  StartLoad();  // refresh apps and recent files while hidden; no polling
-  Trim();
+  static auto finish = [] {
+    ShowWindow(g.hwnd, SW_HIDE);
+    Reset();
+    SetTimer(g.hwnd, 7, 5000, nullptr);  // reload apps once the Win key spam stops
+  };
+  if (!g.motion) return finish();
+  g.closing = true;
+  auto batch = g.comp.CreateScopedBatch(wuc::CompositionBatchTypes::Animation);
+  SetRegion(true);
+  Animate(g.panel, L"Offset", std::nullopt, float3{0, H + EDGE, 0}, 180ms, Ease(.7f, 0, 1, .5f));  // speeds up down behind the taskbar edge
+  batch.End();
+  batch.Completed([gen = ++g.closeGen](auto&&, auto&&) {
+    if (g.closing && gen == g.closeGen) g.closing = false, finish();
+  });
 }
 
 static void FirstRunPins() {  // the default pins, once the app list is known
@@ -1637,7 +2066,7 @@ struct Access : IAccessible {
     }
     i -= g.rows.size();
     if (i < g.results.size()) {
-      out = {g.results[i].name, g.results[i].sub, ROLE_SYSTEM_LISTITEM, -1, {PAD, ContentY() + 38 + i * 56.f, PAD + CW, ContentY() + 92 + i * 56.f},
+      out = {g.results[i].name, g.results[i].sub, ROLE_SYSTEM_LISTITEM, -1, {PAD, ContentY() + 38 + i * 56.f - g.resScroll, PAD + CW, ContentY() + 92 + i * 56.f - g.resScroll},
              g.shown && !g.popup && Visible() == Find};
       return true;
     }
@@ -1776,10 +2205,10 @@ struct Access : IAccessible {
 
 // ---- the Win key and the Start button, through Open-Shell's hook DLL
 
-static void Toggle(HMONITOR mon) {
+static void Toggle(HMONITOR mon, bool keyboard) {
   if (g.shown) return Hide();
-  // A Start button click first takes focus from an open menu, which closes it; the toggle that follows must not reopen it.
-  if (GetTickCount64() - g.hiddenAt < 300) return;
+  // A Start button click first takes focus from an open menu, which closes it; the click's toggle must not reopen it.
+  if (!keyboard && GetTickCount64() - g.hiddenAt < 300) return;
   Show(mon);
 }
 
@@ -1884,10 +2313,17 @@ static void TrayMenu() {
 
 static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   static const UINT toggleMsg = RegisterWindowMessageW(L"PicoStart.Toggle"), taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
-  if (msg == toggleMsg) return Toggle(MonitorFromWindow(HWND(lp), MONITOR_DEFAULTTOPRIMARY)), 1;
+  if (msg == toggleMsg) return Toggle(MonitorFromWindow(HWND(lp), MONITOR_DEFAULTTOPRIMARY), wp != 0), 1;
   if (msg == taskbarCreated) {  // explorer restarted: the tray icon and explorer's copy of the DLL are gone
     Tray(NIM_ADD);
     if (g.set.enabled) Inject();
+    return 0;
+  }
+  if (msg == WM_APP_START) {
+    std::unique_ptr<RECT> r(reinterpret_cast<RECT*>(lp));
+    const bool moved = !EqualRect(r.get(), &g.startRect);
+    g.startRect = *r;
+    if (g.shown && moved) ShowStartGlow();
     return 0;
   }
   if (msg == WM_APP_TRAY) {
@@ -1898,11 +2334,20 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   }
   const float x = GET_X_LPARAM(lp) / g.scale, y = GET_Y_LPARAM(lp) / g.scale;
   switch (msg) {
+    case WM_TIMER:
+      if (wp == 7) KillTimer(hwnd, 7), StartLoad();  // reloads apps and recent files, then rebuilds; no polling
+      if (wp == 8 && (KillTimer(hwnd, 8), !g.shown)) Trim();
+      if (wp == 11) {  // Start logo press animation, then the plain translucent box
+        const float t = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - g.pressAt).count();
+        if (t >= 320 || !g.shown) KillTimer(hwnd, 11), PaintStartGlow(0);
+        else PaintStartGlow(Squish(t));
+      }
+      return 0;
     case WM_HOTKEY:
       g.shown ? Hide() : Show();
       return 0;
     case WM_ACTIVATE:
-      if (LOWORD(wp) == WA_INACTIVE && !g.picking) Hide();
+      if (LOWORD(wp) == WA_INACTIVE && !g.picking && g.shown) g.hiddenAt = GetTickCount64(), Hide();
       return 0;
     case WM_SETCURSOR:
       if (LOWORD(lp) == HTCLIENT) {
@@ -2018,6 +2463,10 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       if (wp == 1) return StartLoad(), 0;  // Recent was turned on: load it
       g.loading = false;
       if (!loaded) return 0;
+      auto same = [](std::vector<Entry> const& a, std::vector<Entry> const& b) {
+        return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](Entry const& x, Entry const& y) { return x.name == y.name && x.target == y.target && x.when == y.when; });
+      };
+      const bool changed = g.dirty || !same(g.apps, loaded->apps) || !same(g.recent, loaded->recent);
       g.apps = std::move(loaded->apps);
       g.recent = std::move(loaded->recent);
       if (!g.set.hasPins) FirstRunPins();
@@ -2028,8 +2477,8 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
       }
       if (g.dragging || g.popup || g.renaming >= 0) return g.dirty = true, 0;  // rebuilt on the next open
-      Build();  // while hidden, so the next open is warm
-      if (!g.shown) Trim();
+      if (changed) Build();  // while hidden, so the next open is warm; skipped when nothing changed
+      if (!g.shown) SetTimer(hwnd, 8, 10000, nullptr);  // trim about 15 s after closing: low RAM at rest, warm for quick reopens
       return 0;
     }
     case WM_APP_REBUILD:
@@ -2048,17 +2497,26 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 }
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
-  if (wcsstr(cmd, L"-selftest")) return SelfCheck();
+  if (wcsstr(cmd, L"-selftest"))  // the press curve starts and ends at full size and bottoms out at 84% at 100 ms
+    return SelfCheck() + !(std::abs(Squish(0) - 1) < 1e-3f && std::abs(Squish(100) - .84f) < 1e-3f && std::abs(Squish(320) - 1) < 1e-3f &&
+                           Squish(250) > 1 && Squish(250) < 1.02f);
   if (wcsstr(cmd, L"-uninstall")) return Uninstall();
   if (wcsstr(cmd, L"-install")) return Install();
   if (wcsstr(cmd, L"-stock off")) return Stock(false);  // run elevated by SetEnabled
   if (wcsstr(cmd, L"-stock on")) return Stock(true);
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+  // Instant open: Windows slows windowless background processes (EcoQoS). The menu must answer the Win key at full speed.
+  // The working set is never trimmed either; a trimmed menu pages its code and surfaces back in on the next open.
+  PROCESS_POWER_THROTTLING_STATE eco{PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+                                     PROCESS_POWER_THROTTLING_EXECUTION_SPEED | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION, 0};
+  SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &eco, sizeof eco);
+  SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);
   const bool quit = wcsstr(cmd, L"-quit") != nullptr, hooked = wcsstr(cmd, L"-hooked") != nullptr;
   g.showOnLoad = wcsstr(cmd, L"-show") != nullptr;
   CreateMutexW(nullptr, FALSE, L"PicoStart.Instance");
   if (GetLastError() == ERROR_ALREADY_EXISTS) {
     if (HWND other = FindWindowW(L"PicoStart.Menu", nullptr); other && quit) PostMessageW(other, WM_CLOSE, 0, 0);
+    else if (other && wcsstr(cmd, L"-toggle")) PostMessageW(other, WM_APP_TRAY, 0, NIN_SELECT);  // opens or closes, like the tray icon
     return 0;
   }
   if (quit) return 0;
@@ -2105,7 +2563,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
           best = std::max(best, dx / 96.f);
           return TRUE;
         }, LPARAM(&maxScale));
-    g.iconPx = int(std::ceil(32 * maxScale));
+    g.iconPx = int(std::ceil(48 * maxScale));  // above draw size: high quality downscale stays sharp
     UINT dpi = 96, dpiY;
     GetDpiForMonitor(MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY), MDT_EFFECTIVE_DPI, &dpi, &dpiY);
     g.scale = dpi / 96.f;
@@ -2114,6 +2572,14 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
     const UINT toggleMsg = RegisterWindowMessageW(L"PicoStart.Toggle");
     ChangeWindowMessageFilterEx(g.hwnd, toggleMsg, MSGFLT_ALLOW, nullptr);
     Tray(NIM_ADD);
+    WNDCLASSW gc{};
+    gc.lpfnWndProc = DefWindowProcW;
+    gc.hInstance = inst;
+    gc.lpszClassName = L"PicoStart.StartGlow";
+    RegisterClassW(&gc);
+    g.glowWnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, gc.lpszClassName,
+                                nullptr, WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, inst, nullptr);
+    FindStartButton();
     if (wcsstr(cmd, L"-enable") && !g.set.enabled) SetEnabled(true);
     else if (g.set.enabled && !hooked) Hook();  // -hooked: the DLL is already in explorer
     if (!g.set.enabled) RegisterHotKey(g.hwnd, 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'Z');
@@ -2123,6 +2589,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
       TranslateMessage(&msg);
       DispatchMessageW(&msg);
     }
+    // Exit now: static Composition objects outliving the dispatcher queue could hang teardown, and settings are already saved.
+    ExitProcess(0);
   } catch (winrt::hresult_error const& e) {
     MessageBoxW(nullptr, e.message().c_str(), L"PicoStart", MB_ICONERROR);
     return 1;

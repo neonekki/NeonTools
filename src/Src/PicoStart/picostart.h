@@ -28,6 +28,7 @@ using Draw = std::function<void(DC*)>;
 void GfxInit(wuc::Compositor const& comp, std::function<void()> onDeviceReplaced);
 wuc::SpriteVisual Paint(float w, float h, float scale, Draw const& draw);  // new w × h sprite, rasterized at scale
 void Repaint(wuc::SpriteVisual const& sprite, float scale, Draw const& draw);
+void Resize(wuc::SpriteVisual const& sprite, float w, float h, float scale);  // new size, contents undefined until Repaint
 D2D1_COLOR_F Rgb(uint32_t rgb, float alpha = 1);
 enum class Font { Text, Semibold, Icon };
 void Fill(DC* dc, D2D1_RECT_F r, float radius, D2D1_COLOR_F color);
@@ -39,7 +40,6 @@ float TextWidth(std::wstring_view s, float size, Font font);
 void TextHit(DC* dc, std::wstring_view s, float size, D2D1_RECT_F r, D2D1_COLOR_F color, size_t hit, size_t hitLen, D2D1_COLOR_F hitColor);
 void Image(DC* dc, IWICBitmapSource* bmp, D2D1_RECT_F r);
 void CircleImage(DC* dc, IWICBitmapSource* bmp, D2D1_RECT_F r);
-void Glow(DC* dc, IWICBitmapSource* bmp, D2D1_RECT_F r, float blur);  // blurred copy of bmp, for the hover shadow
 Bitmap IconOf(IWICImagingFactory* wic, IShellItem* item, int px);
 Bitmap LoadImageFile(std::wstring const& path);
 
@@ -47,15 +47,19 @@ Bitmap LoadImageFile(std::wstring const& path);
 struct Entry {
   std::wstring name, target, when;  // target goes to ShellExecuteEx
   Bitmap icon;
+  uint64_t time = 0;  // FILETIME of the last use, for Recent
 };
 std::vector<Entry> LoadApps(std::vector<Entry> const& old, int iconPx);  // reuses old icons by target
 std::vector<Entry> LoadRecent(size_t count, int iconPx);
 void Launch(std::wstring const& target, bool admin = false);
+void Used(std::wstring const& target);  // main.cpp: Launch reports each start so Recent can list apps
+std::wstring Ago(FILETIME ft);  // "5 minutes ago"
 bool IsPackaged(std::wstring const& target);  // Store app: no "Run as administrator"
 void OpenLocation(std::wstring const& target);  // opens Explorer with the app's file or the file selected
-enum class Power { Lock, SignOut, Sleep, Restart, ShutDown };
+enum class Power { Lock, SignOut, Sleep, Restart, ShutDown, Hibernate };
 void DoPower(Power p);
 bool PowerRestricted();  // group policy "Remove Shut Down, Restart, Sleep and Hibernate"
+bool CanHibernate();     // hibernation turned on (powercfg /hibernate on)
 std::wstring UserName();
 Bitmap UserPicture();
 
@@ -70,6 +74,7 @@ struct Result {
 enum Chip { ChipAll, ChipApps, ChipFiles, ChipSettings };
 // At most 6 rows: calculator or run row, then matches, then web. `files` come from FileSearch.
 std::vector<Result> Search(std::wstring_view query, Chip chip, std::vector<Entry> const& apps, std::vector<Result> const& files,
+                           std::vector<std::pair<std::wstring, uint64_t>> const& used = {},
                            bool withSettings = true);
 // Queries the Windows Search index on a worker thread. Posts msg with wParam = gen, lParam = new std::vector<Result>.
 void FileSearch(HWND hwnd, UINT msg, std::wstring query, unsigned gen, int iconPx);
@@ -82,12 +87,17 @@ struct Pin {
   std::vector<std::wstring> apps;  // app targets, as in Entry
 };
 struct Settings {
-  int theme = 0;  // 0 OLED black, 1 Windows dark, 2 light, 3 custom color
-  uint32_t accent = 0x60cdff, custom = 0x2f5bd8;
-  bool glass = true, motion = true, recent = true, top = false, allPower = true, files = true, settings = true;
+  int theme = 0;     // 0 black, 1 gray, 2 light, 3 custom color
+  int backdrop = 0;  // 0 acrylic, 1 Mica, 2 Mica Alt, 3 solid
+  int anim = 0;      // animation style: 0 calm, 1 bouncy
+  uint32_t accent = 0x3dc4ff, custom = 0x808080;
+  bool motion = true, recent = true, top = false, files = true, settings = true;
+  // Footer power buttons; with none on, one button opens the power menu.
+  bool pLock = true, pSignOut = true, pSleep = true, pHibernate = false, pRestart = true, pShutDown = true;
   bool enabled = false;  // PicoStart replaces the Windows Start menu; off until the user turns it on from the tray
   bool hasPins = false;  // false until the user's pins are saved once
   std::vector<Pin> pins;
+  std::vector<std::pair<std::wstring, uint64_t>> used;  // apps opened from PicoStart, newest first: target, FILETIME
 };
 Settings LoadSettings();  // defaults when missing; a damaged file is kept as settings.json.bak
 void SaveSettings(Settings const& s);

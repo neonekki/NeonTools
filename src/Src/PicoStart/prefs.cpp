@@ -38,14 +38,21 @@ Settings LoadSettings() {
     s.theme = std::clamp(j.value("theme", 0), 0, 3);
     s.accent = j.value("accent", s.accent) & 0xffffff;
     s.custom = j.value("customColor", s.custom) & 0xffffff;
-    s.glass = j.value("transparency", true);
+    if (s.accent == 0x60cdff) s.accent = 0x3dc4ff;  // the old "Windows blue", now the Start logo's blue
+    s.backdrop = std::clamp(j.value("backdrop", j.value("transparency", true) ? 0 : 3), 0, 3);
     s.motion = j.value("animations", true);
+    s.anim = std::clamp(j.value("animationStyle", 0), 0, 1);
     s.recent = j.value("showRecent", true);
     s.top = j.value("searchOnTop", false);
-    s.allPower = j.value("allPowerButtons", true);
+    const bool all = j.value("allPowerButtons", true);  // older settings: all or one menu button
+    const json pw = j.value("powerButtons", json::object());
+    s.pLock = pw.value("lock", all), s.pSignOut = pw.value("signOut", all), s.pSleep = pw.value("sleep", all);
+    s.pHibernate = pw.value("hibernate", false), s.pRestart = pw.value("restart", all), s.pShutDown = pw.value("shutDown", all);
     s.files = j.value("searchFiles", true);
     s.settings = j.value("searchSettings", true);
     s.enabled = j.value("enabled", false);
+    if (j.contains("used"))
+      for (auto const& u : j.at("used")) s.used.push_back({Wide(u.at("app").get<std::string>()), u.at("at").get<uint64_t>()});
     if (j.contains("pins")) {
       s.hasPins = true;
       for (auto const& p : j.at("pins")) {
@@ -71,11 +78,14 @@ void SaveSettings(Settings const& s) {
     if (!p.folder.empty()) pin["folder"] = Utf8(p.folder);
     pins.push_back(pin);
   }
-  const json j{{"version", kVersion},          {"theme", s.theme},           {"accent", s.accent},
-               {"customColor", s.custom},      {"transparency", s.glass},    {"animations", s.motion},
-               {"showRecent", s.recent},       {"searchOnTop", s.top},       {"allPowerButtons", s.allPower},
+  json j{{"version", kVersion},          {"theme", s.theme},           {"accent", s.accent},
+               {"customColor", s.custom},      {"backdrop", s.backdrop},    {"animations", s.motion}, {"animationStyle", s.anim},
+               {"showRecent", s.recent},       {"searchOnTop", s.top},       {"powerButtons", {{"lock", s.pLock}, {"signOut", s.pSignOut}, {"sleep", s.pSleep}, {"hibernate", s.pHibernate}, {"restart", s.pRestart}, {"shutDown", s.pShutDown}}},
                {"searchFiles", s.files},       {"searchSettings", s.settings}, {"enabled", s.enabled},
                {"pins", pins}};
+  json used = json::array();
+  for (auto const& [app, at] : s.used) used.push_back({{"app", Utf8(app)}, {"at", at}});
+  j["used"] = used;
   const std::wstring dir = Folder();
   if (dir.empty()) return;
   CreateDirectoryW(dir.c_str(), nullptr);

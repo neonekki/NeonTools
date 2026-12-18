@@ -52,7 +52,7 @@ Do:
 Do not:
 - No light or glow that follows the mouse.
 - No accent line that curves around the search bar. The line is straight, along the bottom only.
-- No subtitle on apps. "Installed • App" is bloat. Only files, settings and special rows get a subtitle.
+- No subtitle on apps. "Installed â€¢ App" is bloat. Only files, settings and special rows get a subtitle.
 - No search bar merged into a big bottom card.
 - No widgets, ads, news or suggestions.
 
@@ -60,7 +60,7 @@ Do not:
 
 `mockup-final.html` is the design. It is a canvas template, so a plain browser does not run it.
 Read it as source: it holds the exact sizes, colors, radii, motion curves, icon codes and behavior.
-The live version is "Final · Mix" at https://claude.ai/artifact/QhktD7QzzK4qZ6VFAS7zeo (private to me).
+The live version is "Final Â· Mix" at https://claude.ai/artifact/QhktD7QzzK4qZ6VFAS7zeo (private to me).
 Where the mockup and this file disagree, this file wins.
 
 Glyph icons in the mockup stand in for app icons. The real menu shows each app's own icon.
@@ -70,12 +70,12 @@ The "N / neon" account chip stands for the signed-in user's name and picture.
 
 | Element | Size | Corner radius |
 |---|---|---|
-| Panel | 620 × 560, 18 padding, sits above the taskbar | 34 |
+| Panel | 620 Ã— 560, 18 padding, sits above the taskbar | 34 |
 | Pinned tile | 6 per row, 86 high, 30 icon, 12 label | 24 |
 | Recent card | 2 per row, 54 high | 20 |
 | Search result row | 54 high, 56 pitch, 6 rows | 20 |
 | Search bar | 46 high, 2 px accent line with 14 inset at the bottom | 14 |
-| Footer buttons | 40 × 40 | round |
+| Footer buttons | 40 Ã— 40 | round |
 | Popup menu | 230 wide, 34 high rows | 22 outer, 16 rows |
 | Settings card | 56 minimum height | 20 |
 
@@ -194,8 +194,8 @@ Proposed method, all documented Windows 11 APIs:
 3. A 72% black tint layered over it, clipped by a `CompositionGeometricClip` on a 34 px `CompositionRoundedRectangleGeometry`. The geometric clip is anti-aliased.
 4. A window region 1 px larger than the clip, so clicks in the transparent corners pass through.
 
-Result on 2026-12-18: the method works. `spike/spike.cpp` (134 lines) shows one panel per monitor on all 3 monitors: 1920×1080, 2560×1440 at 125%, and a 1080×1920 portrait.
-Corners are anti-aliased at 34 px, the wallpaper shows through blurred, and the 125% panel is 775 × 700 px.
+Result on 2026-12-18: the method works. `spike/spike.cpp` (134 lines) shows one panel per monitor on all 3 monitors: 1920Ã—1080, 2560Ã—1440 at 125%, and a 1080Ã—1920 portrait.
+Corners are anti-aliased at 34 px, the wallpaper shows through blurred, and the 125% panel is 775 Ã— 700 px.
 The open motion runs as a Composition animation. Build: `spike/build.cmd`. It exits on Esc or after 30 s.
 Not checked: behavior with Windows "Transparency effects" off, battery saver, and a GPU driver reset.
 
@@ -219,8 +219,8 @@ The user checks these by hand at the end. Do not write measurement tooling.
 | 1 | Done 2026-12-18. `PicoStart.exe` opened by a test hotkey only. Home, All apps, app launching, themes. | Usable beside the stock menu. |
 | 2 | Done 2026-12-18. Search: all 6 sources, keyboard control. | Each source returns rows. |
 | 3 | Done 2026-12-18. Settings page, pins, reorder, folders, saved state. | State survives a restart. |
-| 4 | Code done 2026-12-18, not yet run inside explorer. Hook Win key and Start button. Fallback path. | Killing `PicoStart.exe` still leaves a working Start menu. |
-| 5 | In progress 2026-12-18: contrast themes, screen reader names and the installer are built. Motion polish, accessibility, multi-monitor, per-user installer, winget manifest. | Ready for the user's manual test pass. |
+| 4 | Done 2026-12-18: runs inside explorer. Win key, Win key spam and relaunch of a missing PicoStart checked; a Start button click not yet. Hook Win key and Start button. Fallback path. | Killing `PicoStart.exe` still leaves a working Start menu. |
+| 5 | In progress 2026-12-18: contrast themes, screen reader names, installer, tray switch, icon and motion polish are built. Left: installer .exe packaging (private, no winget, no signing for now), multi-monitor, Narrator and contrast checked on screen, Enabled off on a PC with the stock Start files. | Ready for the user's manual test pass. |
 
 Tray icon (2026-12-18): PicoStart shows a tray icon with Enabled, Settings and Exit. Left click opens the menu.
 - Enabled on: one admin prompt runs `PicoStart.exe -stock off`. That adds an Image File Execution Options `Debugger` value (`PicoStart.blocked`) for StartMenuExperienceHost.exe and SearchHost.exe and stops the running copies. Then PicoStart hooks explorer.
@@ -297,3 +297,69 @@ Stop after phase 0 and show the spike. After that, report at the end of each pha
 - No automated test suites. The calculator parser and search ranking each get a small assert-based self-check, because a wrong result there is silent.
 - Use as little code and as few dependencies as the job needs.
 - Say what you have not verified.
+
+Snappiness pass (2026-12-18):
+- Win key spam: the 300 ms reopen guard now applies only to a Start button click after focus loss. A log showed all 9 of 9 presses acting.
+- Closing slides 24 px down and fades in 120 ms; a reopen mid close continues from where the panel is. Opening: 320 ms slide from 48 px, 160 ms fade.
+- App reload and working set trim run 5 s after the last close, so spam never waits on them.
+- Hover keeps the glow and the background and drops the icon lift. The search box has a 1 px border in place of the accent underline.
+- Icons load at 48 px (was 32) for sharper downscaling. The host backdrop gets an extra Gaussian blur (sigma 18, quality mode, hard edges). Grain was tried and removed at the user's request.
+- Memory, Task Manager figure: 7.3 MB idle, 36.4 MB with the menu open (budget 50 MB open).
+
+- More motion: the hover highlight fades in, then slides 140 ms between items; popups fade out in 110 ms; starting or clearing a search raises the new page 14 px over 260 ms.
+
+Look and Recent pass (2026-12-18):
+- Recent lists apps opened from PicoStart (newest first, 8 kept in settings.json as `used`) merged with Windows' recent files. Debloated PCs turn Windows' tracking off, which left Recent empty.
+- Settings search: 30 more entries, including Mouse properties (`main.cpl`, pointer speed and acceleration) and 14 classic Control Panel pages.
+- Start button pressed look: a click-through layered window, 40 x 40, radius 4, white 5.9% with a 10% top row (measured from a native active taskbar button), centered on the Start button's UI Automation child "Icon". Light taskbar values are a guess.
+- OLED black: pure black, pure white text, layers and rims tinted 0xdde8ff. Accent default is the Start logo's blue 0x3dc4ff (old 0x60cdff migrates). The search bar bottom has a fading 1.5 px accent line over a soft glow. Avatar ring and All apps tint removed.
+- Instant open: no working set trims, EcoQoS opted out, above normal priority. Idle private working set is about 46 MB as a result.
+- Open question: one synthetic Win press showed open, close at 2.5 ms and reopen at 515 ms. Not reproduced with real presses yet.
+
+Smoke and motion pass (2026-12-18):
+- Default theme is now Smoke: neutral #1a1a1a at 62% over the host backdrop, extra Gaussian blur sigma 24, white text, no blue tint. The search bar keeps only the thin accent line; the radial glow is gone.
+- Idle RAM: 30 s after the hidden rebuild, SetProcessWorkingSetSizeEx(-1,-1) trims the working set (measured 4 MB idle after a trim). The first open after that soft-faults pages back from RAM.
+- Open: rises 40 px, grows from 96% at the bottom edge, overshoots 2 px, 420 ms. Close shrinks to 98%. Page switches glide 32 px over 300 ms.
+- All apps scrolls by easing toward a target on timer 9 (30% per tick); Settings scroll animates its offset over 220 ms.
+
+Themes, backdrops and ranking pass (2026-12-18):
+- Themes: Black (default, #000 at 60%), Gray (#1a1a1a at 50%), Light, Custom (10% of the picked color over neutral gray; default custom is gray).
+- Backdrop setting (cycles): Acrylic (host backdrop, extra blur sigma 10), Mica (TryCreateBlurredWallpaperBackdropBrush, tint 80%), Mica Alt (same, tint 55%), Solid. Old "transparency": false maps to Solid.
+- No glows: pinned icon hover glow and its gfx Glow() helper are deleted. The search box has a flat accent bottom edge clipped to its corners.
+- App list drops web links (http/https parsing names and .url files); steam:// games stay.
+- Search ranks apps opened from PicoStart first, then a built-in list of popular apps (search.cpp kPopular), then the rest. A popular app matched on a later word ranks with name-start matches.
+- Start highlight centers on the button (matches the native hover box, about 5 px left of the logo). While the cursor is over it, a 50 ms timer hides ours so the native hover does not double it.
+- Idle trim 10 s after the hidden rebuild (about 15 s after close). Measured: working set 104 MB at startup, 0.2 to 3.8 MB after the trim.
+
+Search, power and memory pass (2026-12-18):
+- Search matches only at the start of the name or a word ("s" no longer finds Discord). Name-start matches rank first, then used and popular apps within each class.
+- All mixes kinds: up to 3 apps, 1 setting, 2 files, then the best of the rest. Rows show a type (Application, Video, Image, Folder...) in place of a path; right click keeps "Open file location".
+- Results show an Enter keycap on the selected row and a hint row: arrows Select, Enter Open, Tab Filter, Shift+F10 More options.
+- Fixed: on a 125% monitor the panel drew shifted up and left. The open-animation pivot was multiplied by the DPI scale; DPI scale now lives on a root visual.
+- D2D draws on WARP first: 99 to 62 MB private and 65 to 30 threads at idle. Composition blur and animation still run on the GPU in DWM.
+- Power buttons: Lock, Sign out, Sleep, Hibernate (new, off by default), Restart, Shut down each toggle in Settings; none on shows the single power menu button.
+
+Motion and Start highlight pass (2026-12-18):
+- Animation style setting: Calm (420 ms soft deceleration from 48 px and 98%, pins rise 10 px in a 14 ms stagger) or Bouncy (natural-motion springs, damping .6, period 42 ms, from 64 px and 93%; pins keep the overshoot spring).
+- The results hint row is gone; the selected row keeps an Enter keycap drawn with the return-key glyph.
+- Start highlight copies an active app button (measured): 40 x 40 centered on the logo, fill 15/255, 1 px rim 21/255, top edge 32/255, no accent bar.
+- A PowerShell Get-Content/Set-Content round trip garbled the two "×" comments in main.cpp; repaired. Edit sources with Python or the Edit tool, never Set-Content.
+
+
+Start highlight fix (2026-12-18):
+- The logo's UIA element ("Icon", AnimatedVisualPlayer, 21,1044 24 x 24 here) is only in the raw view, so FindFirst never found it and the box fell back to the button center, 5 px left of the logo. The raw-view walker finds it now.
+- The box stays shown under the cursor. The 50 ms hover check hid it after a mouse click, which looked like a flash.
+- Start logo press: the DLL eats the Start click (WM_LBUTTONDOWN to WM_NULL), so the native squish never plays. On each open the overlay captures the 40 x 40 button (BitBlt, which skips layered windows), covers it with the taskbar color, and draws the logo scaled 100% to 84% in 100 ms, then back with a 1% overshoot by 320 ms. After that the overlay goes back to the translucent box. It does not run with animations off.
+
+Motion and scrolling pass (2026-12-18):
+- Open: the window reaches down to the taskbar and the whole panel slides up from the taskbar edge (Calm 420 ms expo-out, Bouncy 560 ms with about 3% overshoot). Close slides it back down in 180 ms. The window region covers the gap only while the panel moves.
+- All apps and search results are full-height surfaces in clipped containers. Scrolling animates the Offset (260 ms), so the compositor draws it at the display refresh rate. Timer 9 and the per-tick list repaint are gone.
+- Search returns up to 60 rows (All: 3 apps, 1 setting, 2 files lead, then the rest by rank). File search returns up to 40. Arrow keys scroll the selected row into view.
+- The Start press squish draws on DwmFlush frames, with the 64 Hz timer as fallback.
+
+Focus, edge and idle pass (2026-12-18):
+- On open the search box looks unfocused. When the slide lands (or on the first key) the accent underline grows from the center in 240 ms, then the caret blinks.
+- Panel rim: 1 px at 100%, 2 px at 125% and up, alpha x1.35.
+- Idle trim keeps about 24 MB: a hard working-set maximum drops the least recently used pages, then the cap lifts. Measured: idle 23.9 MB, a reopen pages in 3.3 MB and 1,160 faults.
+- The reload 5 s after close runs at lowest thread priority and skips Build() when apps and recent files are unchanged. Measured idle: 0 ms CPU over 60 s, working set flat.
+- `PicoStart.exe -toggle` opens or closes the running menu, like the tray icon.
