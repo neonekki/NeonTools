@@ -113,6 +113,7 @@ Read by PicoShot.exe from Phase 2 on.
 | `subfolder_by_date` | bool | `false` | | Save into a `yyyy-MM` subfolder, created when missing |
 | `format` | choice | `png` | `png`, `jpg`, `bmp` | Encoded with WIC |
 | `jpeg_quality` | integer | `92` | 1 to 100 | Only for `jpg` |
+| `filename_prefix` | bool | `true` | | `false` removes a leading `PicoShot` and the `_`, `-`, space or `.` after it from `filename_pattern`, so `PicoShot_2026-12-18_14-03-22.png` becomes `2026-12-18_14-03-22.png`. Also applies to the Save As default name |
 | `filename_pattern` | text | `PicoShot_{yyyy}-{MM}-{dd}_{HH}-{mm}-{ss}` | Up to 127 characters, none of `\ / : * ? " < > \|` | Tokens below. The extension comes from `format` |
 | `on_conflict` | choice | `append_number` | `append_number` | An existing file is never overwritten. A pattern without `{n}` gets `_2`, `_3` and so on |
 

@@ -183,6 +183,7 @@ static void TestSettingsDefaultFile()
         { L"saving", L"auto_save" }, { L"saving", L"folder" }, { L"saving", L"subfolder_by_date" },
         { L"saving", L"format" }, { L"saving", L"jpeg_quality" }, { L"saving", L"filename_pattern" },
         { L"saving", L"on_conflict" }, { L"saving", L"save_as_remember_last_folder" },
+        { L"saving", L"filename_prefix" },
         { L"clipboard", L"formats" }, { L"ui", L"theme" }, { L"ui", L"bar_style" }, { L"ui", L"toolbar_position" },
     };
     for (auto& k : kKeys) {
@@ -393,6 +394,27 @@ static void TestEncodeAndSave()
 
 // Canvas: a horizontal 4 px segment covers its rows fully, its neighbours not at all, and
 // coverage of a rectangle stroke is exact on axis-aligned edges.
+static void TestPrefix()
+{
+    IniDoc d;
+    IniInit(&d);
+    IniLoadText(&d, L"[saving]\nfilename_prefix=false\n");
+    Settings s;
+    SettingsDefaults(&s);
+    SettingsReport rep;
+    SettingsLoad(&s, &d, &rep);
+    CHECK(rep.invalidCount == 0 && !s.filenamePrefix);
+    CHECK(!lstrcmpW(s.filenamePattern, L"{yyyy}-{MM}-{dd}_{HH}-{mm}-{ss}"));
+    IniFree(&d);
+    // Only a leading PicoShot goes; a pattern without it is unchanged.
+    IniInit(&d);
+    IniLoadText(&d, L"[saving]\nfilename_prefix=false\nfilename_pattern=shot_{n}\n");
+    SettingsDefaults(&s);
+    SettingsLoad(&s, &d, &rep);
+    CHECK(!lstrcmpW(s.filenamePattern, L"shot_{n}"));
+    IniFree(&d);
+}
+
 static void TestColors()
 {
     CHECK(HsvToRgb(0, 1, 1) == 0xFF0000);
@@ -586,6 +608,7 @@ int main()
     TestCrop();
     TestEncodeAndSave();
     TestColors();
+    TestPrefix();
     TestEffects();
     TestCanvas();
     TestDocUndo();

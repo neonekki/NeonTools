@@ -17,4 +17,4 @@ See [docs/BUILD.md](docs/BUILD.md). Architecture: [docs/ARCHITECTURE.md](docs/AR
 
 ## License
 
-Not decided yet.
+All rights reserved, as for SynergyOS. See [LICENSE](LICENSE).

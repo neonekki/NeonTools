@@ -55,6 +55,7 @@ void SettingsDefaults(Settings* s)
     lstrcpyW(s->filenamePattern, L"PicoShot_{yyyy}-{MM}-{dd}_{HH}-{mm}-{ss}");
     s->onConflict = CONFLICT_APPEND_NUMBER;
     s->saveAsRememberLastFolder = true;
+    s->filenamePrefix = true;
 
     s->clipboardFormats = CLIP_PNG | CLIP_DIB;
 
@@ -302,6 +303,16 @@ void SettingsLoad(Settings* s, const IniDoc* doc, SettingsReport* report)
     static const wchar_t* const kConflict[] = { L"append_number" };
     L.Enum(L"on_conflict", kConflict, 1, &s->onConflict);
     L.Bool(L"save_as_remember_last_folder", &s->saveAsRememberLastFolder);
+    L.Bool(L"filename_prefix", &s->filenamePrefix);
+    if (!s->filenamePrefix) {
+        // Drop a leading "PicoShot" and one separator after it: PicoShot_{yyyy}... becomes {yyyy}...
+        wchar_t* p = s->filenamePattern;
+        if (CompareStringOrdinal(p, 7, L"PicoShot", 7, TRUE) == CSTR_EQUAL) {
+            int skip = 7;
+            if (p[7] == L'_' || p[7] == L'-' || p[7] == L' ' || p[7] == L'.') skip = 8;
+            if (p[skip]) MoveMemory(p, p + skip, (lstrlenW(p + skip) + 1) * sizeof(wchar_t));
+        }
+    }
 
     L.section = L"clipboard";
     if (L.Get(L"formats")) {

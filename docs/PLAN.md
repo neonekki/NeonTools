@@ -48,7 +48,7 @@ Screen recording or GIF, scrolling capture, OCR, delay timer, extra hotkeys (Prt
 | Settings UI | No PicoShot settings window in v1. Tray menu toggles, hand-editable settings.ini, and a Toolkit tab. A frontend can be added later |
 | Toolkit control | Edit all settings, enable/disable/restart/quit PicoShot, install/update/uninstall. Triggering a capture from the toolkit is not required |
 | Updates | No network code in PicoShot. Toolkit or GitHub Releases deliver updates |
-| License | Undecided. Ask again before the first release. Until then use only permissively licensed dependencies (MIT, BSD, zlib, Apache-2.0), no GPL code |
+| License | All rights reserved, like SynergyOS (decided 2026-12-18). Dependencies stay permissive (MIT, BSD, zlib, Apache-2.0), no GPL code |
 | Releases | The Synergy team owns the installer and the GitHub Releases. Details decided later |
 | Fullscreen flow | Fullscreen shows the annotation toolbar, same as the other modes |
 | Copy | Copy closes the capture by default (`close_after_copy=true`) |

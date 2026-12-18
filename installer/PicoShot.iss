@@ -58,6 +58,7 @@ Source: "{#BuildDir}\PicoShotd.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#BuildDir}\PicoShot.exe"; DestDir: "{app}"; Flags: ignoreversion
 ; Reference copy; each user's settings.ini is created in %APPDATA%\PicoShot on first run.
 Source: "..\res\settings.default.ini"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\PicoShot"; Filename: "{app}\PicoShotd.exe"; Comment: "Start PicoShot (Win+Shift+S)"

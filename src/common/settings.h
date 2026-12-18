@@ -73,7 +73,8 @@ struct Settings {
     bool subfolderByDate;
     int format;
     int jpegQuality;
-    wchar_t filenamePattern[128];
+    wchar_t filenamePattern[128];    // with the PicoShot prefix removed when filename_prefix=false
+    bool filenamePrefix;
     int onConflict;
     bool saveAsRememberLastFolder;
 
