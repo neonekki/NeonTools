@@ -363,3 +363,12 @@ Focus, edge and idle pass (2026-12-18):
 - Idle trim keeps about 24 MB: a hard working-set maximum drops the least recently used pages, then the cap lifts. Measured: idle 23.9 MB, a reopen pages in 3.3 MB and 1,160 faults.
 - The reload 5 s after close runs at lowest thread priority and skips Build() when apps and recent files are unchanged. Measured idle: 0 ms CPU over 60 s, working set flat.
 - `PicoStart.exe -toggle` opens or closes the running menu, like the tray icon.
+
+Classic layout and menu size (2026-12-18):
+- Settings > Layout > Layout style: Modern (the pinned grid above) or Classic. Saved as `layout` (0 or 1).
+- Settings > Layout > Menu size: 80, 90, 100, 110 or 125% of the Windows scale, saved as `menuSize`. It multiplies the DPI scale, so every size, hit area and text scales together and stays sharp.
+- Modern: the search bar is on top by default. Settings schema 2 moves version 1 files to the top once.
+- Classic is 480 x 560 with Modern's padding, 34 px corners, headers, cards and power buttons (same toggles). It opens on All apps, as Windows 7 and StartAllBack do, and shows no pins or Recent. "Pin to Start" is hidden there; pins stay saved for Modern.
+- Left column (274 wide): All apps, one column. Right column: the user's picture and name on top, then a Places card (Documents, Downloads, Pictures, Music, Videos, This PC, Windows Settings, Run). It fades out while search or settings use the full width.
+- Footer: the search bar fills the row up to the cog, so fewer power buttons give it more room. Placeholder "Search programs and files" (just "Search" under 230 wide). Above 240 wide it has an accent Open button while searching, after Windows' new search panel; narrower bars keep the Enter keycap on the selected row instead.
+- Testing note: never drive the menu with arrow keys and Enter in automated tests. An arrow press one row too far reaches the power buttons; a test on 2026-12-18 shut the PC down that way.

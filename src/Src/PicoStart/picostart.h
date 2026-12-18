@@ -90,8 +90,10 @@ struct Settings {
   int theme = 0;     // 0 black, 1 gray, 2 light, 3 custom color
   int backdrop = 0;  // 0 acrylic, 1 Mica, 2 Mica Alt, 3 solid
   int anim = 0;      // animation style: 0 calm, 1 bouncy
+  int zoom = 100;    // menu size in percent of the Windows scale, one of kZooms in main.cpp
+  int layout = 0;    // 0 Modern (pinned grid), 1 Classic (two-column list, like Windows 7)
   uint32_t accent = 0x3dc4ff, custom = 0x808080;
-  bool motion = true, recent = true, top = false, files = true, settings = true;
+  bool motion = true, recent = true, top = true, files = true, settings = true;
   // Footer power buttons; with none on, one button opens the power menu.
   bool pLock = true, pSignOut = true, pSleep = true, pHibernate = false, pRestart = true, pShutDown = true;
   bool enabled = false;  // PicoStart replaces the Windows Start menu; off until the user turns it on from the tray

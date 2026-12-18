@@ -6,7 +6,7 @@
 #include <nlohmann/json.hpp>
 
 using json = nlohmann::json;
-constexpr int kVersion = 1;
+constexpr int kVersion = 2;  // 2: search bar on top became the default
 
 static std::string Utf8(std::wstring const& s) {
   std::string out(WideCharToMultiByte(CP_UTF8, 0, s.data(), int(s.size()), nullptr, 0, nullptr, nullptr), '\0');
@@ -42,8 +42,10 @@ Settings LoadSettings() {
     s.backdrop = std::clamp(j.value("backdrop", j.value("transparency", true) ? 0 : 3), 0, 3);
     s.motion = j.value("animations", true);
     s.anim = std::clamp(j.value("animationStyle", 0), 0, 1);
+    s.layout = std::clamp(j.value("layout", 0), 0, 1);
+    s.zoom = std::clamp(j.value("menuSize", 100), 80, 125);
     s.recent = j.value("showRecent", true);
-    s.top = j.value("searchOnTop", false);
+    s.top = j.value("version", 1) < 2 || j.value("searchOnTop", true);  // version 1 saved the old bottom default: move it to the top once
     const bool all = j.value("allPowerButtons", true);  // older settings: all or one menu button
     const json pw = j.value("powerButtons", json::object());
     s.pLock = pw.value("lock", all), s.pSignOut = pw.value("signOut", all), s.pSleep = pw.value("sleep", all);
@@ -79,7 +81,7 @@ void SaveSettings(Settings const& s) {
     pins.push_back(pin);
   }
   json j{{"version", kVersion},          {"theme", s.theme},           {"accent", s.accent},
-               {"customColor", s.custom},      {"backdrop", s.backdrop},    {"animations", s.motion}, {"animationStyle", s.anim},
+               {"customColor", s.custom},      {"backdrop", s.backdrop},    {"animations", s.motion}, {"animationStyle", s.anim}, {"layout", s.layout}, {"menuSize", s.zoom},
                {"showRecent", s.recent},       {"searchOnTop", s.top},       {"powerButtons", {{"lock", s.pLock}, {"signOut", s.pSignOut}, {"sleep", s.pSleep}, {"hibernate", s.pHibernate}, {"restart", s.pRestart}, {"shutDown", s.pShutDown}}},
                {"searchFiles", s.files},       {"searchSettings", s.settings}, {"enabled", s.enabled},
                {"pins", pins}};
