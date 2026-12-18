@@ -38,9 +38,11 @@
 #include "core/winlist.h"
 #include "tools/tool.h"
 
-// OVERLAY_SAVE asks for Save As. OVERLAY_DONE: the export already ran inside the overlay
-// (Save As, or Copy with close_after_copy=false), so nothing is left to do.
-enum OverlayAction { OVERLAY_CANCEL = 0, OVERLAY_CONFIRM, OVERLAY_COPY, OVERLAY_FAILED, OVERLAY_SAVE, OVERLAY_DONE };
+// OVERLAY_CONFIRM (Finish) and OVERLAY_COPY copy; OVERLAY_SAVE saves to the folder and
+// copies; OVERLAY_SAVE_AS asks for a file and copies once saved. OVERLAY_DONE: the export
+// already ran inside the overlay (Save As, or Copy with close_after_copy=false).
+enum OverlayAction { OVERLAY_CANCEL = 0, OVERLAY_CONFIRM, OVERLAY_COPY, OVERLAY_FAILED, OVERLAY_SAVE, OVERLAY_DONE,
+                     OVERLAY_SAVE_AS };
 
 struct OverlayResult;
 // Exports while the overlay stays on screen: Save As (the dialog shows over the frozen

@@ -39,7 +39,7 @@ void SettingsDefaults(Settings* s)
     s->blurMode = BLUR_PIXELATE;
     s->blurStrength = 12;
 
-    s->onConfirm = ACTION_COPY | ACTION_SAVE;
+    s->onConfirm = ACTION_COPY;
     s->closeAfterCopy = true;
     s->closeAfterSave = true;
     s->showToast = false;
@@ -47,7 +47,7 @@ void SettingsDefaults(Settings* s)
     s->playSound = false;
     s->openFolderAfterSave = false;
 
-    s->autoSave = true;
+    s->autoSave = false;
     lstrcpyW(s->folder, L"%PICTURES%\\PicoShot");
     s->subfolderByDate = false;
     s->format = FORMAT_PNG;

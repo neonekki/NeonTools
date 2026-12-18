@@ -128,6 +128,10 @@ Inno Setup 6.7.3 (per user, winget) builds the setup on machine 1. The rest is m
 | Frosted bars (`bar_style=blur`) look right in dark and light; `solid` gives the old look | Manual | [ ] | [ ] |
 | Palette dots are red, green, white | Manual | [ ] | [ ] |
 
+## Finish and Save rework (2026-12-18)
+
+`tests/capture_smoke.ps1` still drives the old behaviour (Enter confirms, Copy button, Save opens Save As, auto-save on) and needs updating before its next run. The user asked to skip test runs for now.
+
 ## PLAN.md section 13 matrix
 
 | Row | Phase 1 | Later |

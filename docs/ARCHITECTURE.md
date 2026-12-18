@@ -224,10 +224,10 @@ The dropdown lists `Current monitor`, `Monitor n    W × H` for each monitor in 
 | Color dot, custom swatch, thickness slider, keys 1 to palette size + 1 (the last is the custom color), mouse wheel | Sets the color or thickness; also restyles the picked shape or the text being typed. The wheel steps 1 px up to 10, 2 px up to 20, 4 px above |
 | V, P, B, A, T | Select, Pen, Rectangle, Arrow, Text |
 | Ctrl+Z; Ctrl+Y or Ctrl+Shift+Z | Undo; redo |
-| Enter | Confirm: runs `on_confirm` |
-| Double-click on an empty spot of the selection, Select tool | Confirm. With a drawing tool a double-click draws |
-| Ctrl+C, Copy button | Copy |
-| Ctrl+S, Save button | Save As: the Windows file dialog over the frozen screen. Cancel returns to the overlay. A save closes it unless `close_after_save=false` |
+| Finish button (green check), Ctrl+C | Finish: copy, then close (Ctrl+C keeps the overlay with `close_after_copy=false`). Enter does not finish |
+| Double-click on an empty spot of the selection, Select tool | Finish. With a drawing tool a double-click draws |
+| Ctrl+S, Save button | Save to `folder` and copy, then close |
+| Ctrl+Shift+S | Save As: the Windows file dialog over the frozen screen; a saved file is also copied. Cancel returns to the overlay. A save closes it unless `close_after_save=false` |
 | Right-click | Closes the dropdown; else commits text; else unpicks; else clears the selection; else cancels |
 | Esc | Closes the dropdown; else drops text being typed; else cancels. Alt+F4 cancels |
 | Display change while open | Cancel, logged |
@@ -250,12 +250,13 @@ Windows lets a process take the foreground only in some cases. The daemon's keyb
 
 | Action | Clipboard | File |
 |---|---|---|
-| Confirm | if `on_confirm` has `copy` | if `on_confirm` has `save`, or `auto_save` is true |
-| Copy (Ctrl+C, Copy button) | always | if `auto_save` is true |
-| Save As (Ctrl+S, Save button) | no | the file chosen in the dialog; the format follows its extension (`.png`, `.jpg`, `.jpeg`, `.bmp`), else the chosen type. The dialog asks before overwriting |
+| Finish (button, Ctrl+C, double-click) | always | if `auto_save` is true or `on_confirm` has `save` |
+| Save (button, Ctrl+S) | always | always, to `folder` |
+| Save As (Ctrl+Shift+S) | once saved | the file chosen in the dialog; the format follows its extension (`.png`, `.jpg`, `.jpeg`, `.bmp`), else the chosen type. The dialog asks before overwriting |
 | Cancel | no | no |
 
 - Annotations are drawn into the crop before encoding (`tools/render`).
+- Before the overlay hides, the window that had the foreground before the capture gets it back. Hiding the foreground window otherwise lets Windows activate the next window, which can be the taskbar for a moment (it flickered on copy).
 - Save As, and Copy with `close_after_copy=false`, run while the overlay is open (`OverlayExportFn`): the crop comes from the live frames, so the peak memory is higher there. The overlay windows are disabled while the dialog is up and get the keyboard back afterwards.
 - After a copy or save: `open_folder_after_save` opens Explorer with the file selected; `show_toast` shows the toast; `play_sound` plays the `SystemNotification` sound through winmm.dll, loaded only then. The process releases the capture mutex before the sound and the toast, so the next capture can start; that capture closes any toast before it grabs the screen.
 

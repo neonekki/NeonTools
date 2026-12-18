@@ -94,9 +94,9 @@ Read by PicoShot.exe at every capture.
 
 | Key | Type | Default | Valid values | Notes |
 |---|---|---|---|---|
-| `on_confirm` | action list | `copy,save` | Any of `copy`, `save`, or `none` | What Confirm (Enter, check button) does before closing |
-| `close_after_copy` | bool | `true` | | The Copy button closes the capture |
-| `close_after_save` | bool | `true` | | Save As closes the capture after a successful save. With `false` the overlay stays for more edits |
+| `on_confirm` | action list | `copy` | `copy`, or `copy,save` | Finish (check button, Ctrl+C) always copies. With `save` it also saves to `folder`, like `auto_save=true` |
+| `close_after_copy` | bool | `true` | | Ctrl+C closes the capture. With `false` it copies and the capture stays open. The Finish button always closes |
+| `close_after_save` | bool | `true` | | Save As (Ctrl+Shift+S) closes the capture after a successful save. With `false` the overlay stays for more edits. The Save button always closes |
 | `show_toast` | bool | `false` | | A small card at the bottom right of the capture's monitor: thumbnail, what happened, file name. A click opens the folder with the file selected. It stays while the pointer is on it. The capture process stays alive for `toast_duration_ms` after freeing its frames; a new capture closes it first |
 | `toast_duration_ms` | integer | `1500` | 500 to 10000 | |
 | `play_sound` | bool | `false` | | The Windows "Notification" sound (`SystemNotification`) on copy or save |
@@ -108,7 +108,7 @@ Read by PicoShot.exe from Phase 2 on.
 
 | Key | Type | Default | Valid values | Notes |
 |---|---|---|---|---|
-| `auto_save` | bool | `true` | | Every capture that ends with Copy or Confirm is also saved to `folder`, whatever `on_confirm` says |
+| `auto_save` | bool | `false` | | `true` saves every finished screenshot to `folder` too. The Save button saves either way. Also at the top of the tray menu's Settings |
 | `folder` | path | `%PICTURES%\PicoShot` | Up to 259 characters | `%PICTURES%` at the start is the Pictures known folder (follows OneDrive). Other `%VAR%` environment variables expand. Created if missing |
 | `subfolder_by_date` | bool | `false` | | Save into a `yyyy-MM` subfolder, created when missing |
 | `format` | choice | `png` | `png`, `jpg`, `bmp` | Encoded with WIC |

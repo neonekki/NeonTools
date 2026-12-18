@@ -73,6 +73,7 @@ struct OverlayState {
     OverlayExportFn exportNow;
     void* exportCtx;
     bool exporting;       // exportNow is running (a dialog may be up); input is ignored
+    HWND prevForeground;  // the window that had the foreground before the capture
     bool popRecord;       // pickedBefore holds the picked shape from before that drag
     Shape live;           // shape being drawn or typed, valid while liveActive
     bool liveActive;
@@ -750,6 +751,11 @@ static void Finish(OverlayAction a)
     g.grab = GRAB_NONE;
     g.action = a;
     g.done = true;
+    // Hand the foreground back to the window the user was in before hiding. Hiding the
+    // foreground window otherwise lets Windows pick the next one, which can be the taskbar
+    // for a moment, and the taskbar then flickers.
+    if (g.prevForeground && IsWindow(g.prevForeground) && IsWindowVisible(g.prevForeground))
+        SetForegroundWindow(g.prevForeground);
     // No WM_QUIT: a message box shown later on this thread would close at once.
     for (int i = 0; i < g.count; i++) ShowWindow(g.win[i].hwnd, SW_HIDE);
 }
@@ -761,7 +767,7 @@ static void FillResult(OverlayResult* out);
 static void Act(OverlayAction a)
 {
     if (g.done || g.exporting) return;
-    bool inline_ = g.exportNow && (a == OVERLAY_SAVE || (a == OVERLAY_COPY && !g.s->closeAfterCopy));
+    bool inline_ = g.exportNow && (a == OVERLAY_SAVE_AS || (a == OVERLAY_COPY && !g.s->closeAfterCopy));
     if (!inline_) {
         Finish(a);
         return;
@@ -779,7 +785,7 @@ static void Act(OverlayAction a)
     FillResult(&now);
     // The Save As dialog is modal to one window; the others are disabled too so no click
     // reaches them. Disabling drops the keyboard focus, which is given back below.
-    bool dialog = a == OVERLAY_SAVE;
+    bool dialog = a == OVERLAY_SAVE_AS;
     HWND focus = GetFocus();
     g.exporting = true;
     if (dialog)
@@ -842,7 +848,6 @@ static bool ToolbarClick(POINT p)
     if (!g.tb.visible || !PtInRect(&g.tb.box, p)) return false;
     int hit = TbHitTest(&g.tb, p);
     if (hit == TB_SAVE) Act(OVERLAY_SAVE);
-    else if (hit == TB_COPY) Act(OVERLAY_COPY);
     else if (hit == TB_CONFIRM) Finish(OVERLAY_CONFIRM);
     else if (hit == TB_CANCEL) Finish(OVERLAY_CANCEL);
     else if (hit != TB_NONE) {
@@ -1248,12 +1253,10 @@ static void OnKey(WPARAM vk)
         if (g.tb.pop != POP_NONE) Change(CH_TB, [] { TbClosePop(&g.tb); });
         else if (g.bar.menuOpen) Change(CH_BAR, [] { BarCloseMenu(&g.bar); });
         else Finish(OVERLAY_CANCEL);
-    } else if (vk == VK_RETURN && Finished()) {
-        Finish(OVERLAY_CONFIRM);
     } else if (ctrl && vk == 'C' && Finished()) {
-        Act(OVERLAY_COPY);
+        Act(OVERLAY_COPY);   // Finish from the keyboard; Enter does not finish
     } else if (ctrl && vk == 'S' && Finished()) {
-        Act(OVERLAY_SAVE);
+        Act(shift ? OVERLAY_SAVE_AS : OVERLAY_SAVE);
     } else if (ctrl && (vk == 'Y' || (vk == 'Z' && shift))) {
         Change(CH_TB, [] { Undo(true); });
     } else if (ctrl && vk == 'Z') {
@@ -1497,6 +1500,7 @@ OverlayAction OverlayRun(const OverlayInput* in, OverlayResult* out)
     wc.lpszClassName = kClass;
     RegisterClassW(&wc);
 
+    g.prevForeground = GetForegroundWindow();
     // The window under the cursor takes keyboard focus and shows the mode bar.
     GetCursorPos(&g.cursor);
     int focus = MonitorIndexAt(g.cursor);

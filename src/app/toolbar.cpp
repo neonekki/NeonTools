@@ -111,7 +111,6 @@ static int Layout(Toolbar* tb, bool withRedo, int* widths)
     if (withRedo) add(TB_REDO, btn);
     total += sep;
     add(TB_SAVE, btn);
-    add(TB_COPY, btn);
     add(TB_CONFIRM, btn);
     add(TB_CANCEL, btn);
     tb->count = n;
@@ -189,9 +188,9 @@ void TbItemName(int id, wchar_t* out, int cch)
     else if (id == TB_WIDTH) lstrcpyW(buf, L"Thickness  (mouse wheel)");
     else if (id == TB_UNDO) lstrcpyW(buf, L"Undo  (Ctrl+Z)");
     else if (id == TB_REDO) lstrcpyW(buf, L"Redo  (Ctrl+Y)");
-    else if (id == TB_SAVE) lstrcpyW(buf, L"Save as  (Ctrl+S)");
+    else if (id == TB_SAVE) lstrcpyW(buf, L"Save to folder and copy  (Ctrl+S)");
     else if (id == TB_COPY) lstrcpyW(buf, L"Copy  (Ctrl+C)");
-    else if (id == TB_CONFIRM) lstrcpyW(buf, L"Confirm  (Enter)");
+    else if (id == TB_CONFIRM) lstrcpyW(buf, L"Finish: copy  (Ctrl+C)");
     else if (id == TB_CANCEL) lstrcpyW(buf, L"Cancel  (Esc)");
     else buf[0] = 0;
     lstrcpynW(out, buf, cch);

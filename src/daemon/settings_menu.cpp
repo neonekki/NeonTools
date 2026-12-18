@@ -13,6 +13,9 @@ struct Entry {
 };
 
 static const Entry kEntries[] = {
+    // Rows before the first group go straight into the Settings menu.
+    { K_BOOL, L"saving", L"auto_save", L"Save every screenshot to the folder", nullptr, nullptr },
+
     { K_GROUP, nullptr, nullptr, L"&General", nullptr, nullptr },
     { K_BOOL, L"general", L"start_with_windows", L"Start with Windows", nullptr, nullptr },
     { K_CHOICE, L"general", L"log_level", L"Log file", L"off|error|debug", L"Off|Errors only|Everything (debug)" },
@@ -41,9 +44,7 @@ static const Entry kEntries[] = {
     { K_CHOICE, L"annotation", L"blur_strength", L"Blur strength", L"6|8|12|16|24|32", L"6|8|12|16|24|32" },
 
     { K_GROUP, nullptr, nullptr, L"After ca&pture", nullptr, nullptr },
-    { K_CHOICE, L"after_capture", L"on_confirm", L"Enter / confirm does", L"copy,save|copy|save|none",
-      L"Copy and save|Copy only|Save only|Nothing" },
-    { K_BOOL, L"after_capture", L"close_after_copy", L"Close after copy", nullptr, nullptr },
+    { K_BOOL, L"after_capture", L"close_after_copy", L"Close after Ctrl+C", nullptr, nullptr },
     { K_BOOL, L"after_capture", L"close_after_save", L"Close after Save As", nullptr, nullptr },
     { K_BOOL, L"after_capture", L"show_toast", L"Show notification", nullptr, nullptr },
     { K_CHOICE, L"after_capture", L"toast_duration_ms", L"Notification time", L"1500|3000|5000|8000",
@@ -52,7 +53,6 @@ static const Entry kEntries[] = {
     { K_BOOL, L"after_capture", L"open_folder_after_save", L"Open folder after saving", nullptr, nullptr },
 
     { K_GROUP, nullptr, nullptr, L"&Saving", nullptr, nullptr },
-    { K_BOOL, L"saving", L"auto_save", L"Save every capture", nullptr, nullptr },
     { K_BOOL, L"saving", L"subfolder_by_date", L"Monthly subfolders (yyyy-MM)", nullptr, nullptr },
     { K_CHOICE, L"saving", L"format", L"Format", L"png|jpg|bmp", L"PNG|JPEG|BMP" },
     { K_CHOICE, L"saving", L"jpeg_quality", L"JPEG quality", L"70|80|90|92|95|100", L"70|80|90|92|95|100" },
@@ -125,10 +125,11 @@ HMENU SettingsMenuBuild(const IniDoc* user, const IniDoc* defaults, UINT openCmd
     if (!root) return nullptr;
     AppendMenuW(root, MF_STRING, openCmd, L"Open &settings.ini");
     AppendMenuW(root, MF_SEPARATOR, 0, nullptr);
-    HMENU group = nullptr;
+    HMENU group = root;   // rows before the first group go into the Settings menu itself
     for (int i = 0; i < kCount; i++) {
         const Entry& e = kEntries[i];
         if (e.kind == K_GROUP) {
+            if (group == root) AppendMenuW(root, MF_SEPARATOR, 0, nullptr);   // after the top-level rows
             group = CreatePopupMenu();
             if (!group) continue;
             AppendMenuW(root, MF_POPUP, (UINT_PTR)group, e.label);

@@ -156,14 +156,13 @@ struct ExportOutcome {
     wchar_t path[MAX_PATH];   // the saved file
 };
 
-// Confirm and Copy: copy and save as on_confirm and auto_save say. Save As is SaveAsDialog.
+// Every export copies. Save (button, Ctrl+S) also saves to the folder, and so does any
+// export with auto_save=true or on_confirm containing save. Save As is SaveAsDialog.
 static void Export(const Settings& s, OverlayAction action, const Image& img, const NameTokens& tokens,
                    ExportOutcome* out)
 {
-    bool copy = action == OVERLAY_COPY || (action == OVERLAY_CONFIRM && (s.onConfirm & ACTION_COPY));
-    // auto_save: every capture that ends with Copy or Confirm is also saved.
-    bool save = (action == OVERLAY_CONFIRM && (s.onConfirm & ACTION_SAVE)) || s.autoSave;
-    if (!copy && !save) return;
+    bool copy = true;
+    bool save = action == OVERLAY_SAVE || s.autoSave || (s.onConfirm & ACTION_SAVE);
 
     HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     EncodedImage file = {};
@@ -245,7 +244,7 @@ static bool ExportNow(OverlayAction action, const OverlayResult* now, void* p)
         NotifyUser(PICOSHOT_NOTIFY_WARNING, L"Some annotations could not be drawn: out of memory.");
     ExportOutcome o = {};
     bool close = false;
-    if (action == OVERLAY_SAVE) {
+    if (action == OVERLAY_SAVE_AS) {
         HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         wchar_t folder[MAX_PATH] = L"";
         if (s.saveAsRememberLastFolder) lstrcpynW(folder, c->state->saveAsFolder, MAX_PATH);
@@ -253,6 +252,11 @@ static bool ExportNow(OverlayAction action, const OverlayResult* now, void* p)
         SaveAsResult r = SaveAsDialog(OverlayWindowAt(center), s, img, tokens, folder, o.path);
         if (SUCCEEDED(co)) CoUninitialize();
         o.saved = r == SAVEAS_SAVED;
+        if (o.saved) {   // a saved screenshot is always on the clipboard too
+            ClipResult cr = ClipboardPutImage(OverlayOwnerWindow(), &img, s.clipboardFormats, nullptr);
+            o.copied = cr == CLIP_OK;
+            if (cr != CLIP_OK) NotifyUser(PICOSHOT_NOTIFY_ERROR, L"Saved, but not copied: the clipboard was busy or refused it.");
+        }
         if (o.saved && s.saveAsRememberLastFolder) lstrcpynW(c->state->saveAsFolder, folder, MAX_PATH);
         close = o.saved && s.closeAfterSave;
         LogDebug(L"save as: %s", r == SAVEAS_SAVED ? L"saved" : r == SAVEAS_CANCELLED ? L"cancelled" : L"failed");
@@ -356,8 +360,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
 
     OverlayReleaseGraphics();
     ExportOutcome outcome = {};
-    // OVERLAY_SAVE only arrives here without an export callback; it then saves to the folder.
-    if (action == OVERLAY_CONFIRM || action == OVERLAY_COPY || action == OVERLAY_SAVE) {
+    // OVERLAY_SAVE_AS only arrives here without an export callback; it then saves to the folder.
+    if (action == OVERLAY_CONFIRM || action == OVERLAY_COPY || action == OVERLAY_SAVE || action == OVERLAY_SAVE_AS) {
         int best = FramesBestMonitor(frames, count, sel);
         NameTokens tokens = { now, ModeName(res.mode), best };
         RECT monRc = frames[best - 1].rc;
@@ -376,7 +380,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
         }
         if (cropped) {
             LogDebug(L"selection %d,%d %dx%d", sel.left, sel.top, img.w, img.h);
-            Export(s, action == OVERLAY_SAVE ? OVERLAY_CONFIRM : action, img, tokens, &outcome);
+            Export(s, action == OVERLAY_SAVE_AS ? OVERLAY_SAVE : action, img, tokens, &outcome);
             Feedback(s, outcome, &img, monRc, monDpi, false);
             ImageFree(&img);
         } else {
