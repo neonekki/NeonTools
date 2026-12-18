@@ -31,6 +31,7 @@ struct DaemonState {
     bool settingsWarning;
     bool hotkeyActive;
     int lastError;
+    HANDLE capture;      // the newest PicoShot.exe, watched for a crash; null when none
 };
 static DaemonState g;
 
@@ -256,8 +257,26 @@ static void Trigger()
     }
     AllowSetForegroundWindow(pi.dwProcessId);
     CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
+    if (g.capture) CloseHandle(g.capture);   // an earlier one still showing its toast is no longer watched
+    g.capture = pi.hProcess;
     LogDebug(L"capture started, pid %lu", pi.dwProcessId);
+}
+
+// PicoShot.exe ended. It reports its own failures (exit code 1); a crash cannot, so the
+// daemon does: NTSTATUS error codes such as 0xC0000005. Killed processes (0xFFFFFFFF) are not crashes.
+static void CaptureExited()
+{
+    DWORD code = 0;
+    GetExitCodeProcess(g.capture, &code);
+    CloseHandle(g.capture);
+    g.capture = nullptr;
+    if (code >= 0xC0000000u && code <= 0xCFFFFFFFu) {
+        g.lastError = PICOSHOT_ERR_CAPTURE_CRASHED;
+        Notify(NIIF_ERROR, L"PicoShot closed unexpectedly (error 0x%08lX). The screenshot was not copied or saved.",
+               (unsigned long)code);
+    } else {
+        LogDebug(L"capture exited, code %lu", (unsigned long)code);
+    }
 }
 
 // ---- tray menu actions ----
@@ -465,11 +484,26 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
     LoadAndApply();
     TrimWorkingSet();
 
+    // Messages, plus the capture process handle while one runs. Idle, this blocks with no CPU.
     MSG m;
-    while (GetMessageW(&m, nullptr, 0, 0) > 0) {
-        TranslateMessage(&m);
-        DispatchMessageW(&m);
+    bool done = false;
+    while (!done) {
+        DWORD n = g.capture ? 1 : 0;
+        DWORD r = MsgWaitForMultipleObjectsEx(n, &g.capture, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        if (n && r == WAIT_OBJECT_0) {
+            CaptureExited();
+            continue;
+        }
+        while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
+            if (m.message == WM_QUIT) {
+                done = true;
+                break;
+            }
+            TranslateMessage(&m);
+            DispatchMessageW(&m);
+        }
     }
+    if (g.capture) CloseHandle(g.capture);
     if (g.instanceMutex) CloseHandle(g.instanceMutex);
     return 0;
 }

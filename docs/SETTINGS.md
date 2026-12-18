@@ -10,7 +10,7 @@ PicoShot keeps all settings in one plain text file per Windows user:
 
 The source of truth for keys and defaults is `src/common/settings.cpp`. The shipped template is `res/settings.default.ini`. A unit test fails if the template and the code disagree, or if a key below is missing from the template.
 
-Other files in the same folder, not settings: `state.ini` (what PicoShot remembers between captures, such as the last mode) and `picoshot.log`. Toolkit leaves both alone.
+Other files in the same folder, not settings: `state.ini` (what PicoShot remembers between captures: the last mode, the custom color, the last Save As folder) and `picoshot.log`. Toolkit leaves both alone.
 
 ## File rules
 
@@ -73,34 +73,34 @@ Read by PicoShot.exe at every capture.
 
 ## [annotation]
 
-Read by PicoShot.exe from Phase 4 on.
+Read by PicoShot.exe at every capture.
 
 | Key | Type | Default | Valid values | Notes |
 |---|---|---|---|---|
 | `default_tool` | choice | `pen` | `pen`, `rectangle`, `arrow`, `text`, `blur`, `select` | Tool selected when the toolbar appears |
-| `palette` | color list | `#FF3B30,#FF9500,#FFCC00,#34C759,#32ADE6,#FFFFFF` | 1 to 6 colors, each `#RRGGBB` | One toolbar dot per color |
+| `palette` | color list | `#FF3B30,#FFCC00,#32ADE6` | 1 to 6 colors, each `#RRGGBB` | One toolbar dot per color. A custom color swatch follows the dots; its color comes from a picker and is kept in `state.ini` |
 | `default_color_index` | integer | `0` | 0 to palette size minus 1 | |
-| `widths` | integer list | `2,4,8` | Exactly 3 values, each 1 to 64 (pixels) | The three thickness steps |
+| `widths` | integer list | `2,4,8` | Exactly 3 values, each 1 to 64 (pixels) | Pixels at 100% scaling; on a 125% monitor a 4 becomes 5. `widths[default_width_index]` is the starting thickness. The thickness slider and the mouse wheel then set any value from 1 to 64 |
 | `default_width_index` | integer | `1` | 0, 1, 2 | |
 | `rectangle_filled` | bool | `false` | | Filled rectangles instead of outlines |
 | `font` | text | `Segoe UI` | Font family name, up to 63 characters | Text tool |
-| `font_size` | integer | `24` | 6 to 200 | Text tool, in pixels |
+| `font_size` | integer | `24` | 6 to 200 | Text tool, in pixels at 100% scaling, like `widths` |
 | `blur_mode` | choice | `pixelate` | `pixelate`, `blur` | Blur tool |
-| `blur_strength` | integer | `12` | 1 to 100 | Block size for `pixelate`, radius for `blur` |
+| `blur_strength` | integer | `12` | 1 to 100 | Block size for `pixelate`, radius for `blur`, in pixels at 100% scaling. The effect reads only the captured screen inside the selection |
 
 ## [after_capture]
 
-Read by PicoShot.exe from Phase 2 on (toast and sound from Phase 5).
+Read by PicoShot.exe at every capture.
 
 | Key | Type | Default | Valid values | Notes |
 |---|---|---|---|---|
 | `on_confirm` | action list | `copy,save` | Any of `copy`, `save`, or `none` | What Confirm (Enter, check button) does before closing |
 | `close_after_copy` | bool | `true` | | The Copy button closes the capture |
-| `close_after_save` | bool | `true` | | Save As closes the capture after a successful save |
-| `show_toast` | bool | `false` | | Small confirmation after the capture closes. The capture process stays alive for `toast_duration_ms` after freeing its frames |
+| `close_after_save` | bool | `true` | | Save As closes the capture after a successful save. With `false` the overlay stays for more edits |
+| `show_toast` | bool | `false` | | A small card at the bottom right of the capture's monitor: thumbnail, what happened, file name. A click opens the folder with the file selected. It stays while the pointer is on it. The capture process stays alive for `toast_duration_ms` after freeing its frames; a new capture closes it first |
 | `toast_duration_ms` | integer | `1500` | 500 to 10000 | |
-| `play_sound` | bool | `false` | | System sound on copy or save |
-| `open_folder_after_save` | bool | `false` | | Open the save folder in Explorer after saving |
+| `play_sound` | bool | `false` | | The Windows "Notification" sound (`SystemNotification`) on copy or save |
+| `open_folder_after_save` | bool | `false` | | Open Explorer with the saved file selected, after an automatic save or Save As |
 
 ## [saving]
 
@@ -127,7 +127,7 @@ Read by PicoShot.exe from Phase 2 on.
 | `{monitor}` | Number of the monitor holding most of the capture: the primary monitor is 1, the others follow left to right, then top to bottom |
 
 Any other `{word}` stays in the name as typed.
-| `save_as_remember_last_folder` | bool | `true` | | Save As opens in the folder used last time |
+| `save_as_remember_last_folder` | bool | `true` | | Save As opens in the folder used last time (`state.ini` `[saving] last_save_as_folder`); otherwise, and the first time, in `folder` |
 
 ## [clipboard]
 
@@ -140,4 +140,4 @@ Any other `{word}` stays in the name as typed.
 | Key | Type | Default | Valid values | Notes |
 |---|---|---|---|---|
 | `theme` | choice | `system` | `system`, `dark`, `light` | Mode bar and toolbar colors. `system` follows the Windows app theme (Settings, Personalization, Colors, app mode) |
-| `toolbar_position` | choice | `auto` | `auto`, `below`, `above` | `auto`: below the selection, above if there is no room, inside for a full-screen selection |
+| `toolbar_position` | choice | `auto` | `auto`, `below`, `above` | `auto`: below the selection, above if there is no room, inside for a full-screen selection. `below` and `above` go inside when their side has no room |

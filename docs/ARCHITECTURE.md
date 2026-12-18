@@ -8,7 +8,7 @@ PicoShot.exe    capture process: freeze, overlay, annotate, copy and save, then 
 %APPDATA%\PicoShot\settings.ini   shared by both, and by Toolkit
 ```
 
-Status: Phase 3 is built. PicoShot.exe freezes the screen, offers Region, Window and Fullscreen modes, copies and saves. Annotation (Phase 4) comes next.
+Status: Phase 5 is built, not yet fully tested (see TESTING.md). PicoShot.exe freezes the screen, offers Region, Window and Fullscreen modes, annotates with pen, rectangle, arrow, text and blur, crops with handles, copies, saves, offers Save As, and can show a toast and play a sound. Both exes carry the PicoShot icon (`res/PicoShot.ico`, built by `res/icon/make_icon.py`).
 
 ## Code layout
 
@@ -39,10 +39,17 @@ spikes/       Phase 0 measurement programs, not shipped
 | `src/core/filename.*` | `filename_pattern` tokens |
 | `src/core/winlist.*` | Top-level window list for window mode |
 | `src/app/modebar.*` | Mode bar and Fullscreen dropdown: layout, hit test, drawing |
+| `src/app/toolbar.*` | Annotation toolbar: placement, hit test, icons, tooltips |
+| `src/tools/canvas.*` | Anti-aliased coverage drawing into 32-bit pixels: segments, discs, convex polygons, rectangles |
+| `src/tools/tool.h`, `shape.cpp` | `Shape` (one annotation as vectors) and the `ITool` interface |
+| `src/tools/pen.cpp`, `rect.cpp`, `arrow.cpp`, `text.cpp` | One file per tool |
+| `src/tools/registry.cpp` | The tool list in toolbar order; a new tool is one file plus one line here |
+| `src/tools/doc.*` | The shapes in drawing order and the undo history |
+| `src/tools/render.*` | Draws the shapes into the exported image |
 | `src/app/main.cpp` | Capture process startup order, export decisions, error notifications |
 | `src/app/overlay.*` | One overlay window per monitor, selection, painting |
 
-Phase 4 adds `src/tools/` (one file per annotation tool behind `ITool`).
+`src/tools/` builds as its own library (`picoshot_tools`), so the unit tests use the same canvas, tools and history as PicoShot.exe.
 
 ## PicoShotd.exe
 
@@ -96,7 +103,7 @@ On a trigger, with `enabled` true:
 1. If the `Local\PicoShotCapture` mutex exists, a capture is open: ignore the press.
 2. Stamp `QueryPerformanceCounter`.
 3. `CreateProcessW("<exe dir>\PicoShot.exe --capture --t0 <stamp>")`, plus `--settings` when overridden.
-4. `AllowSetForegroundWindow` for the new process, close both handles.
+4. `AllowSetForegroundWindow` for the new process. Keep the process handle; the message loop (`MsgWaitForMultipleObjectsEx`) wakes when it ends. An exit code from 0xC0000000 to 0xCFFFFFFF is a crash: error notification, error 9. A newer capture replaces the watched handle.
 
 PicoShot.exe takes the same mutex at start and exits at once if it is held, which covers a race between two presses.
 
@@ -114,6 +121,7 @@ See `INTEGRATION.md`. The handler runs on the daemon thread inside `SendMessage`
 | settings.ini cannot be written | Warning notification, error 6 |
 | Run entry cannot be changed | Warning notification, error 7 |
 | PicoShot.exe missing | Error notification, error 8 |
+| PicoShot.exe crashed | Error notification "PicoShot closed unexpectedly (error 0x...)", error 9 |
 | Settings folder cannot be resolved | Message box at start, exit code 1 |
 
 Notifications are tray balloons, which Windows 10 and 11 show as toasts. If Explorer is not running yet at startup, the balloon is lost, but the tray state and GET_STATUS still report the problem once the icon appears.
@@ -146,12 +154,46 @@ Plain GDI. Each frame stays selected in a memory DC. A paint composes only the i
 1. Copy the frame band.
 2. Dim it: `GdiAlphaBlend` of a 1x1 black bitmap at `dim_opacity`.
 3. Copy the selection part again, undimmed.
-4. Draw the border (two 1 px lines just outside the selection, so no captured pixel is covered) and the size readout.
-5. Blit the band to the window.
+4. Draw the border (two 1 px lines just outside the selection, so no captured pixel is covered).
+5. Draw the annotations clipped to the selection, the text caret, the Select decoration and the 8 selection handles.
+6. Draw the size readout, the mode bar and the toolbar.
+7. Blit the band to the window.
 
-During a drag only the area that changed is invalidated: the XOR of the old and new selection, both borders and both readout boxes. No second full-size bitmap exists.
+Only the area that changed is invalidated: the XOR of the old and new selection, both borders (or handle rings), both readout boxes, the bar or toolbar when they changed, and the bounds of changed shapes. A pen stroke repaints only its newest segment. No second full-size bitmap exists.
 
-Direct2D was tried first and dropped (PERF.md, Phase 2). Hardware render targets load the GPU driver: the overlay showed about 140 ms later and the process committed about 126,000 KB more. Software render targets committed about 110,000 KB more. Phase 4 needs anti-aliased strokes; that phase decides how to draw them (Direct2D on a DC render target only while annotating is the first candidate).
+Direct2D was tried first and dropped (PERF.md, Phase 2). Hardware render targets load the GPU driver: the overlay showed about 140 ms later and the process committed about 126,000 KB more. Software render targets committed about 110,000 KB more.
+
+### Anti-aliased drawing
+
+Annotations and the toolbar draw through `tools/canvas`, a small coverage rasterizer. No GDI+, Direct2D or other DLL is loaded for it.
+
+- A shape is first built as an 8-bit coverage mask, one band in size, then blended once in its color. Where segments of one stroke overlap, the mask keeps the maximum, so a stroke has no darker joints.
+- Coverage comes from the distance of each pixel center to the shape edge: `clamp(halfWidth + 0.5 - distance)` for segments and discs, the largest edge distance for convex polygons, a rounded-box distance for rounded rectangles. Axis-aligned rectangle strokes use exact pixel area.
+- Text uses GDI `DrawTextW` with grayscale anti-aliasing (`ANTIALIASED_QUALITY`) on the same DIB. GDI clears the alpha byte of the pixels it touches; export sets alpha to 255 again.
+- The same `ITool::Draw` code runs on screen and at export, so the file matches what was on screen. Export renders in bands of 256 rows; its extra memory is one band and one mask.
+
+### Annotation
+
+- A `Shape` stores the tool, color, width, font size and points in virtual-screen pixels: the pen path, two rectangle corners, arrow tail and head, the text anchor and text.
+- Shapes do not belong to the selection. They stay when the selection changes and are shown and exported clipped to it, so resizing the selection is the crop, and a crop that grows shows strokes that were drawn past the old edge.
+- Widths and the font size are pixels at 100% scaling, multiplied by the scale of the monitor where the shape starts. A 4 px step is 5 px on a 125% monitor.
+- The pen smooths its path at the release: two passes of a 1-2-1 average over the inner points. The arrow head length is `3 × width + 8` pixels.
+- `Doc` keeps the shapes and the history. Every change is an add, a delete, or a modify with copies of the shape before and after. A new change drops the redo entries. Selection resizes are not in the history.
+- Blur (key U) pixelates or blurs a dragged rectangle (`blur_mode`, `blur_strength` scaled by the monitor DPI like widths). It reads the captured screen through a `PixelSource`, never the annotations under it, and only inside the selection, so the overlay (frames) and the export (a copy of the crop under blur shapes) compute the same pixels. Pixelate blocks align to the shape's own corner. Blur is three box passes of radius strength / 2 each way. Results are cached (8 entries) because the overlay repaints the same shape often; the cache is freed before the export.
+- A selection resize repaints every blur shape, because its readable area changed.
+
+### Toolbar
+
+One rounded row: Select, Pen, Rectangle, Arrow, Text | the palette dots, the custom color swatch, thickness | Undo, Redo | Save, Copy, Confirm, Cancel. The selected tool has a blue background, Confirm a green one. Hovering an item shows its name and key above the toolbar. In the dark theme the toolbar, the mode bar, the tooltips and the size readout are black (#000000) with a #3A3A3E edge.
+
+Two buttons open a popover on the side of the toolbar away from the selection (the other side when the monitor has no room):
+
+- The custom swatch (a ring of 12 hues around the custom color) selects the custom color and opens a picker: a 150 x 150 px saturation and brightness square, a hue strip, and the color as a swatch plus `#RRGGBB`. The square and strip are written pixel by pixel through the canvas at each paint. Dragging restyles the picked shape live and records one undo step at the release.
+- Thickness opens a slider from 1 to 64 px with the value as text. The slider is quadratic (width = 1 + 63 t²), so the thin end has the finer steps.
+
+A click outside the popover or Esc closes it; that click does nothing else. Any toolbar button also closes it. The custom color is saved to `state.ini` `[annotation] custom_color` at exit, so it carries to the next capture.
+
+Placement (`[ui] toolbar_position`): below the selection 10 px (scaled) away; above it when there is no room below; inside at the bottom when there is room on neither side, such as a full-screen selection. It is centered on the selection and kept on that monitor. Redo is left out when the monitor is too narrow for the whole row. The toolbar hides while the selection is drawn or resized.
 
 ### Mode bar
 
@@ -171,13 +213,24 @@ The dropdown lists `Current monitor`, `Monitor n    W × H` for each monitor in 
 | Drag in Window or Fullscreen mode | Switches to Region and selects the dragged rectangle |
 | R, W, F | The Region, Window and Fullscreen buttons |
 | Click without a drag in Region mode | Clears the selection |
-| Enter, double-click inside the selection | Confirm: runs `on_confirm` |
-| Ctrl+C | Copy |
-| Right-click | Closes the dropdown; else clears the selection; else cancels |
-| Esc | Closes the dropdown; else cancels. Alt+F4 cancels |
+| Press outside a finished selection | Starts a new selection, as without one. Annotations stay |
+| Drag a selection handle | Resizes the selection: the crop. A resized window or monitor selection becomes Region |
+| Pen, Rectangle, Arrow: drag inside the selection | Draws the shape |
+| Text: click inside the selection | Places text. Typing adds to it, Shift+Enter starts a line, Backspace deletes. Enter or a click elsewhere commits; Esc drops it |
+| Select: click a shape, drag | Picks it and moves it. Rectangles have 4 corner handles, arrows 2 end handles |
+| Delete or Backspace | Deletes the picked shape |
+| Color dot, custom swatch, thickness slider, keys 1 to palette size + 1 (the last is the custom color), mouse wheel | Sets the color or thickness; also restyles the picked shape or the text being typed. The wheel steps 1 px up to 10, 2 px up to 20, 4 px above |
+| V, P, B, A, T | Select, Pen, Rectangle, Arrow, Text |
+| Ctrl+Z; Ctrl+Y or Ctrl+Shift+Z | Undo; redo |
+| Enter | Confirm: runs `on_confirm` |
+| Double-click on an empty spot of the selection, Select tool | Confirm. With a drawing tool a double-click draws |
+| Ctrl+C, Copy button | Copy |
+| Ctrl+S, Save button | Save As: the Windows file dialog over the frozen screen. Cancel returns to the overlay. A save closes it unless `close_after_save=false` |
+| Right-click | Closes the dropdown; else commits text; else unpicks; else clears the selection; else cancels |
+| Esc | Closes the dropdown; else drops text being typed; else cancels. Alt+F4 cancels |
 | Display change while open | Cancel, logged |
 
-The readout shows the highlighted size in physical pixels. With a finished selection it adds "Enter to finish, Esc to cancel"; the Phase 4 toolbar replaces that hint.
+The readout shows the highlighted size in physical pixels: next to the cursor while a selection is drawn or resized, above the top left corner of a finished selection.
 
 ### Window list
 
@@ -185,7 +238,7 @@ The readout shows the highlighted size in physical pixels. With a finished selec
 
 ### state.ini
 
-`state.ini` next to settings.ini holds what PicoShot remembers between captures: `[capture] last_mode`. It is written only when the mode changed. PicoShot never writes settings.ini on its own; the daemon writes only `[general] enabled` on ENABLE and DISABLE.
+`state.ini` next to settings.ini holds what PicoShot remembers between captures: `[capture] last_mode` and `[annotation] custom_color` (`#RRGGBB`, default `#FFFFFF`). It is written only when one of them changed. PicoShot never writes settings.ini on its own; the daemon writes only `[general] enabled` on ENABLE and DISABLE.
 
 ### Foreground
 
@@ -196,8 +249,13 @@ Windows lets a process take the foreground only in some cases. The daemon's keyb
 | Action | Clipboard | File |
 |---|---|---|
 | Confirm | if `on_confirm` has `copy` | if `on_confirm` has `save`, or `auto_save` is true |
-| Copy (Ctrl+C) | always | if `auto_save` is true |
+| Copy (Ctrl+C, Copy button) | always | if `auto_save` is true |
+| Save As (Ctrl+S, Save button) | no | the file chosen in the dialog; the format follows its extension (`.png`, `.jpg`, `.jpeg`, `.bmp`), else the chosen type. The dialog asks before overwriting |
 | Cancel | no | no |
+
+- Annotations are drawn into the crop before encoding (`tools/render`).
+- Save As, and Copy with `close_after_copy=false`, run while the overlay is open (`OverlayExportFn`): the crop comes from the live frames, so the peak memory is higher there. The overlay windows are disabled while the dialog is up and get the keyboard back afterwards.
+- After a copy or save: `open_folder_after_save` opens Explorer with the file selected; `show_toast` shows the toast; `play_sound` plays the `SystemNotification` sound through winmm.dll, loaded only then. The process releases the capture mutex before the sound and the toast, so the next capture can start; that capture closes any toast before it grabs the screen.
 
 - The crop is copied out of the frames at native pixels. Areas no monitor covers are black.
 - Encoding uses WIC, 24-bit output for PNG, JPG and BMP. When the file is PNG, the same bytes go to the clipboard.
@@ -215,6 +273,8 @@ PicoShot.exe has no tray icon. It sends errors to the daemon with `WM_COPYDATA` 
 | Save folder unresolvable, cannot be created, file write failed | "Screenshot not saved ..." with the folder and the Windows error code |
 | Clipboard held by another program for 0.5 s | "Screenshot not copied: another program is holding the clipboard." |
 | Out of memory for the crop | "Screenshot not copied or saved: out of memory." |
+| Out of memory while drawing annotations into the export | "Some annotations could not be drawn: out of memory." (warning). A blur that cannot get memory is drawn as a grey box, so nothing under it shows |
+| Save As dialog cannot open, or its file cannot be written | "Save As could not open the file dialog" or "Screenshot not saved to <file> (error n)." The overlay stays open for another try |
 
 ## Settings file sharing
 

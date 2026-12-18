@@ -17,6 +17,9 @@
 #include <psapi.h>
 #include <stdlib.h>
 #include "app/overlay.h"
+#include "app/saveas.h"
+#include "app/toast.h"
+#include "tools/render.h"
 #include "common/log.h"
 #include "common/paths.h"
 #include "common/protocol.h"
@@ -33,7 +36,7 @@ static unsigned Ms(long long from, long long to, long long freq)
 
 // Errors go to the daemon, which shows them as tray notifications. Without a daemon
 // (PicoShot.exe started by hand) a message box shows them.
-static void NotifyUser(unsigned level, const wchar_t* fmt, ...)
+void NotifyUser(unsigned level, const wchar_t* fmt, ...)
 {
     PicoShotNotify n = {};
     n.level = level;
@@ -60,29 +63,52 @@ static const wchar_t* ModeName(int mode)
     return mode == MODE_WINDOW ? L"window" : mode == MODE_FULLSCREEN ? L"fullscreen" : L"region";
 }
 
-// state.ini [capture] last_mode: what remember_last_mode restores. Kept out of
-// settings.ini so PicoShot never rewrites the user's settings on its own.
-static int LoadLastMode(int fallback)
+// state.ini: what PicoShot remembers between captures. [capture] last_mode is what
+// remember_last_mode restores; [annotation] custom_color is the custom color swatch.
+// Kept out of settings.ini so PicoShot never rewrites the user's settings on its own.
+struct AppState {
+    int lastMode;          // -1 if none
+    DWORD customColor;
+    wchar_t saveAsFolder[MAX_PATH];   // [saving] last_save_as_folder, empty if none
+};
+static const DWORD kDefaultCustomColor = 0xFFFFFF;
+
+static AppState LoadState()
 {
+    AppState st = { -1, kDefaultCustomColor, L"" };
     IniDoc doc;
     IniInit(&doc);
-    int mode = fallback;
     wchar_t v[32];
-    if (IniLoadFile(&doc, PathStateFile()) == INI_OK && IniGet(&doc, L"capture", L"last_mode", v, 32)) {
-        for (int m = MODE_REGION; m <= MODE_FULLSCREEN; m++)
-            if (!lstrcmpiW(v, ModeName(m))) mode = m;
+    if (IniLoadFile(&doc, PathStateFile()) == INI_OK) {
+        if (IniGet(&doc, L"capture", L"last_mode", v, 32))
+            for (int m = MODE_REGION; m <= MODE_FULLSCREEN; m++)
+                if (!lstrcmpiW(v, ModeName(m))) st.lastMode = m;
+        COLORREF c;
+        if (IniGet(&doc, L"annotation", L"custom_color", v, 32) && ParseHexColor(v, &c)) st.customColor = c;
+        IniGet(&doc, L"saving", L"last_save_as_folder", st.saveAsFolder, MAX_PATH);
     }
     IniFree(&doc);
-    return mode;
+    return st;
 }
 
-static void SaveLastMode(int mode)
+// Writes the values that differ from old. Losing them is harmless, so a failure is only logged.
+static void SaveState(const AppState& old, const AppState& now)
 {
+    bool folderChanged = lstrcmpW(old.saveAsFolder, now.saveAsFolder) != 0;
+    if (old.lastMode == now.lastMode && old.customColor == now.customColor && !folderChanged) return;
     IniDoc doc;
     IniInit(&doc);
     IniLoadFile(&doc, PathStateFile());   // missing is fine: the file is created
-    if (!IniSet(&doc, L"capture", L"last_mode", ModeName(mode)) || !IniSaveFile(&doc, PathStateFile()))
-        LogError(L"could not write %s", PathStateFile());   // losing the last mode is harmless
+    bool ok = true;
+    if (now.lastMode >= 0 && now.lastMode != old.lastMode)
+        ok = IniSet(&doc, L"capture", L"last_mode", ModeName(now.lastMode));
+    if (ok && now.customColor != old.customColor) {
+        wchar_t hex[8];
+        wsprintfW(hex, L"#%06X", now.customColor & 0xFFFFFF);
+        ok = IniSet(&doc, L"annotation", L"custom_color", hex);
+    }
+    if (ok && folderChanged) ok = IniSet(&doc, L"saving", L"last_save_as_folder", now.saveAsFolder);
+    if (!ok || !IniSaveFile(&doc, PathStateFile())) LogError(L"could not write %s", PathStateFile());
     IniFree(&doc);
 }
 
@@ -125,7 +151,14 @@ static bool SaveCapture(const Settings& s, const EncodedImage& bytes, const Name
     return true;
 }
 
-static void Export(const Settings& s, OverlayAction action, const Image& img, const NameTokens& tokens)
+struct ExportOutcome {
+    bool copied, saved;
+    wchar_t path[MAX_PATH];   // the saved file
+};
+
+// Confirm and Copy: copy and save as on_confirm and auto_save say. Save As is SaveAsDialog.
+static void Export(const Settings& s, OverlayAction action, const Image& img, const NameTokens& tokens,
+                   ExportOutcome* out)
 {
     bool copy = action == OVERLAY_COPY || (action == OVERLAY_CONFIRM && (s.onConfirm & ACTION_COPY));
     // auto_save: every capture that ends with Copy or Confirm is also saved.
@@ -139,14 +172,14 @@ static void Export(const Settings& s, OverlayAction action, const Image& img, co
         if (FAILED(hr)) {
             NotifyUser(PICOSHOT_NOTIFY_ERROR, L"Screenshot not saved: encoding failed (0x%08lX).", (unsigned long)hr);
         } else {
-            wchar_t path[MAX_PATH];
-            SaveCapture(s, file, tokens, path);
+            out->saved = SaveCapture(s, file, tokens, out->path);
         }
     }
     if (copy) {
         // PNG bytes made for the file are reused for the clipboard.
         const EncodedImage* png = (save && s.format == FORMAT_PNG && file.mem) ? &file : nullptr;
         ClipResult r = ClipboardPutImage(OverlayOwnerWindow(), &img, s.clipboardFormats, png);
+        out->copied = r == CLIP_OK;
         if (r == CLIP_BUSY)
             NotifyUser(PICOSHOT_NOTIFY_ERROR, L"Screenshot not copied: another program is holding the clipboard.");
         else if (r == CLIP_FAILED)
@@ -154,6 +187,84 @@ static void Export(const Settings& s, OverlayAction action, const Image& img, co
     }
     EncodedFree(&file);
     if (SUCCEEDED(co)) CoUninitialize();
+}
+
+// play_sound: the system notification sound. winmm.dll loads only when a sound plays.
+static void PlayDoneSound(bool wait)
+{
+    typedef BOOL(WINAPI * PlaySoundFn)(LPCWSTR, HMODULE, DWORD);
+    static PlaySoundFn play;
+    if (!play) {
+        HMODULE winmm = LoadLibraryExW(L"winmm.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        play = winmm ? (PlaySoundFn)(void*)GetProcAddress(winmm, "PlaySoundW") : nullptr;
+        if (!play) {
+            LogError(L"play_sound: winmm.dll is not available");
+            return;
+        }
+    }
+    const DWORD kAlias = 0x00010000, kAsync = 0x0001, kNoDefault = 0x0002;   // SND_ALIAS, SND_ASYNC, SND_NODEFAULT
+    play(L"SystemNotification", nullptr, kAlias | kNoDefault | (wait ? 0 : kAsync));
+}
+
+// After a copy or save: open_folder_after_save and show_toast. The sound plays later, when
+// the capture is closing, unless the overlay stays open (now).
+static void Feedback(const Settings& s, const ExportOutcome& o, const Image* img, RECT monitor, UINT dpi, bool soundNow)
+{
+    if (!o.copied && !o.saved) return;
+    if (o.saved && s.openFolderAfterSave) ShowInFolder(o.path);
+    if (soundNow && s.playSound) PlayDoneSound(false);
+    if (s.showToast) {
+        const wchar_t* title = o.copied && o.saved ? L"Copied and saved" : o.copied ? L"Copied to clipboard" : L"Saved";
+        ToastShow(title, o.saved ? o.path : nullptr, img, monitor, dpi, s.toastDurationMs);
+    }
+}
+
+// What the export inside the overlay needs (Save As, Copy that keeps the overlay open).
+struct ExportCtx {
+    const Settings* s;
+    const MonitorFrame* frames;
+    int count;
+    SYSTEMTIME time;
+    AppState* state;
+    bool soundPending;   // an export that closed the overlay still owes its sound
+};
+
+static bool ExportNow(OverlayAction action, const OverlayResult* now, void* p)
+{
+    ExportCtx* c = (ExportCtx*)p;
+    const Settings& s = *c->s;
+    RECT sel = now->selection;
+    int best = FramesBestMonitor(c->frames, c->count, sel);
+    NameTokens tokens = { c->time, ModeName(now->mode), best };
+    Image img;
+    if (!FramesCrop(c->frames, c->count, sel, &img)) {
+        NotifyUser(PICOSHOT_NOTIFY_ERROR, L"Screenshot not copied or saved: out of memory.");
+        return false;
+    }
+    if (now->shapeCount > 0 && !RenderShapes(now->shapes, now->shapeCount, &img, POINT{ sel.left, sel.top }))
+        NotifyUser(PICOSHOT_NOTIFY_WARNING, L"Some annotations could not be drawn: out of memory.");
+    ExportOutcome o = {};
+    bool close = false;
+    if (action == OVERLAY_SAVE) {
+        HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        wchar_t folder[MAX_PATH] = L"";
+        if (s.saveAsRememberLastFolder) lstrcpynW(folder, c->state->saveAsFolder, MAX_PATH);
+        POINT center = { (sel.left + sel.right) / 2, (sel.top + sel.bottom) / 2 };
+        SaveAsResult r = SaveAsDialog(OverlayWindowAt(center), s, img, tokens, folder, o.path);
+        if (SUCCEEDED(co)) CoUninitialize();
+        o.saved = r == SAVEAS_SAVED;
+        if (o.saved && s.saveAsRememberLastFolder) lstrcpynW(c->state->saveAsFolder, folder, MAX_PATH);
+        close = o.saved && s.closeAfterSave;
+        LogDebug(L"save as: %s", r == SAVEAS_SAVED ? L"saved" : r == SAVEAS_CANCELLED ? L"cancelled" : L"failed");
+    } else {
+        Export(s, action, img, tokens, &o);
+        LogDebug(L"copy: overlay stays open, copied %d, saved %d", o.copied ? 1 : 0, o.saved ? 1 : 0);
+    }
+    const MonitorFrame& m = c->frames[best - 1];
+    Feedback(s, o, &img, m.rc, m.dpi, !close);
+    ImageFree(&img);
+    if (close && (o.copied || o.saved)) c->soundPending = true;   // played once the overlay is gone
+    return close;
 }
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
@@ -193,6 +304,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
 
     SYSTEMTIME now;
     GetLocalTime(&now);
+    ToastCloseOthers();   // a toast of the previous capture must not be in this one
     static MonitorFrame frames[kMaxMonitors];
     LARGE_INTEGER tGrab;
     int count = GdiCaptureBackend()->GrabAll(frames, kMaxMonitors, s.includeCursor);
@@ -211,8 +323,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
     int windowCount = WindowsEnumerate(windows, kMaxWindows, bounds);
     QueryPerformanceCounter(&tWin);
 
-    int startMode = s.rememberLastMode ? LoadLastMode(s.defaultMode) : s.defaultMode;
-    OverlayInput oin = { frames, count, windows, windowCount, &s, startMode };
+    AppState state = LoadState();
+    AppState current = state;   // Save As updates the folder while the overlay is open
+    int startMode = s.rememberLastMode && state.lastMode >= 0 ? state.lastMode : s.defaultMode;
+    ExportCtx ctx = { &s, frames, count, now, &current, false };
+    OverlayInput oin = { frames, count, windows, windowCount, &s, startMode, state.customColor, ExportNow, &ctx };
     OverlayResult res;
     OverlayAction action = OverlayRun(&oin, &res);
     RECT sel = res.selection;
@@ -223,7 +338,16 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
              Ms(t0, res.shown.QuadPart, freq.QuadPart), Ms(tMain.QuadPart, res.shown.QuadPart, freq.QuadPart),
              res.foregroundStep);
     LogDebug(L"modes: start %s, end %s", ModeName(startMode), ModeName(res.mode));
-    if (s.rememberLastMode && action != OVERLAY_FAILED && res.mode != startMode) SaveLastMode(res.mode);
+    // Paint cost in microseconds, after the first frame: hover, drag and drawing repaints.
+    LogDebug(L"paint: %d paints, %u us average, %u us max, %d shapes", res.paints,
+             res.paints ? (unsigned)(res.paintTicks * 1000000 / freq.QuadPart / res.paints) : 0,
+             (unsigned)(res.paintMaxTicks * 1000000 / freq.QuadPart), res.shapeCount);
+    if (action != OVERLAY_FAILED) {
+        AppState next = current;
+        if (s.rememberLastMode && res.mode != startMode) next.lastMode = res.mode;
+        next.customColor = res.customColor;
+        SaveState(state, next);
+    }
     for (int i = 0; i < count; i++)
         LogDebug(L"monitor %d: %d,%d %dx%d, %u dpi%s", i + 1, frames[i].rc.left, frames[i].rc.top, frames[i].img.w,
                  frames[i].img.h, frames[i].dpi, frames[i].primary ? L", primary" : L"");
@@ -231,15 +355,29 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
         NotifyUser(PICOSHOT_NOTIFY_ERROR, L"PicoShot could not open the capture overlay.");
 
     OverlayReleaseGraphics();
-    if (action == OVERLAY_CONFIRM || action == OVERLAY_COPY) {
-        NameTokens tokens = { now, ModeName(res.mode), FramesBestMonitor(frames, count, sel) };
+    ExportOutcome outcome = {};
+    // OVERLAY_SAVE only arrives here without an export callback; it then saves to the folder.
+    if (action == OVERLAY_CONFIRM || action == OVERLAY_COPY || action == OVERLAY_SAVE) {
+        int best = FramesBestMonitor(frames, count, sel);
+        NameTokens tokens = { now, ModeName(res.mode), best };
+        RECT monRc = frames[best - 1].rc;
+        UINT monDpi = frames[best - 1].dpi;
         Image img;
         bool cropped = FramesCrop(frames, count, sel, &img);
         FramesFree(frames, count);   // the crop is all that is needed from here on
         count = 0;
+        if (cropped && res.shapeCount > 0) {
+            LARGE_INTEGER a, b;
+            QueryPerformanceCounter(&a);
+            if (!RenderShapes(res.shapes, res.shapeCount, &img, POINT{ sel.left, sel.top }))
+                NotifyUser(PICOSHOT_NOTIFY_WARNING, L"Some annotations could not be drawn: out of memory.");
+            QueryPerformanceCounter(&b);
+            LogDebug(L"annotations: %d shapes drawn in %u ms", res.shapeCount, Ms(a.QuadPart, b.QuadPart, freq.QuadPart));
+        }
         if (cropped) {
             LogDebug(L"selection %d,%d %dx%d", sel.left, sel.top, img.w, img.h);
-            Export(s, action, img, tokens);
+            Export(s, action == OVERLAY_SAVE ? OVERLAY_CONFIRM : action, img, tokens, &outcome);
+            Feedback(s, outcome, &img, monRc, monDpi, false);
             ImageFree(&img);
         } else {
             NotifyUser(PICOSHOT_NOTIFY_ERROR, L"Screenshot not copied or saved: out of memory.");
@@ -252,7 +390,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
                  (unsigned long)(pmc.PeakPagefileUsage / 1024), (unsigned long)(pmc.PeakWorkingSetSize / 1024));
     FramesFree(frames, count);
     OverlayDestroy();
+    // The next capture may start while the sound plays or the toast shows.
     ReleaseMutex(mutex);
     CloseHandle(mutex);
+    if (s.playSound && (outcome.copied || outcome.saved || ctx.soundPending)) PlayDoneSound(!s.showToast);
+    ToastRunUntilClosed();
     return action == OVERLAY_FAILED ? 1 : 0;
 }

@@ -10,6 +10,10 @@
 #include "core/capture.h"
 #include "core/export.h"
 #include "core/filename.h"
+#include "tools/canvas.h"
+#include "tools/doc.h"
+#include "tools/effect.h"
+#include "tools/render.h"
 #include <wincodec.h>
 
 static int g_failures, g_checks;
@@ -387,6 +391,187 @@ static void TestEncodeAndSave()
     CoUninitialize();
 }
 
+// Canvas: a horizontal 4 px segment covers its rows fully, its neighbours not at all, and
+// coverage of a rectangle stroke is exact on axis-aligned edges.
+static void TestColors()
+{
+    CHECK(HsvToRgb(0, 1, 1) == 0xFF0000);
+    CHECK(HsvToRgb(120, 1, 1) == 0x00FF00);
+    CHECK(HsvToRgb(240, 1, 1) == 0x0000FF);
+    CHECK(HsvToRgb(359.99f, 0, 1) == 0xFFFFFF);
+    CHECK(HsvToRgb(200, 1, 0) == 0x000000);
+    // Every palette default survives a round trip through HSV.
+    static const DWORD kSamples[] = { 0xFF3B30, 0xFFCC00, 0x32ADE6, 0x123456, 0x808080, 0x000000, 0xFFFFFF };
+    for (DWORD c : kSamples) {
+        float h, sat, v;
+        RgbToHsv(c, &h, &sat, &v);
+        CHECK(HsvToRgb(h, sat, v) == c);
+    }
+    COLORREF c = 0;
+    CHECK(ParseHexColor(L"#00ff7F", &c) && c == 0x00FF7F);
+    CHECK(!ParseHexColor(L"00FF7F", &c) && !ParseHexColor(L"#00FF7", &c) && !ParseHexColor(L"#00FF7G", &c));
+    Settings d;
+    SettingsDefaults(&d);
+    CHECK(d.paletteCount == 3 && d.palette[0] == 0xFF3B30 && d.palette[2] == 0x32ADE6);
+}
+
+// A 8 x 4 screen at virtual (100, 50): pixel value 0x0000xy.
+class TestSource : public PixelSource {
+public:
+    int reads = 0;
+    void Read(const RECT& r, DWORD* out) const override
+    {
+        const_cast<TestSource*>(this)->reads++;
+        int w = r.right - r.left;
+        for (int y = r.top; y < r.bottom; y++)
+            for (int x = r.left; x < r.right; x++) {
+                bool in = x >= 100 && x < 108 && y >= 50 && y < 54;
+                out[(y - r.top) * w + (x - r.left)] = in ? (DWORD)(((x - 100) << 4) | (y - 50)) : 0;
+            }
+    }
+    RECT Bounds() const override { return RECT{ 100, 50, 108, 54 }; }
+};
+
+static void TestEffects()
+{
+    // Pixelate 2 x 2 blocks: each block is its average.
+    DWORD px[16] = { 0, 4, 8, 8, 4, 0, 8, 8, 100, 100, 1, 1, 100, 100, 3, 3 };
+    CHECK(EffectApply(px, 4, 4, BLUR_PIXELATE, 2));
+    CHECK(px[0] == 2 && px[1] == 2 && px[4] == 2 && px[5] == 2);
+    CHECK(px[2] == 8 && px[8] == 100 && px[10] == 2 && px[15] == 2);
+    // A grid offset of 1 cuts the first block to one column.
+    DWORD row[4] = { 10, 20, 30, 40 };
+    CHECK(EffectApply(row, 4, 1, BLUR_PIXELATE, 2, 1, 0));
+    CHECK(row[0] == 10 && row[1] == 25 && row[2] == 25 && row[3] == 40);
+    // Blur keeps a flat image flat and spreads a bright pixel.
+    DWORD flat[25];
+    for (DWORD& v : flat) v = 0x404040;
+    CHECK(EffectApply(flat, 5, 5, BLUR_GAUSSIAN, 4));
+    bool same = true;
+    for (DWORD v : flat) same = same && v == 0x404040;
+    CHECK(same);
+    DWORD dot[49] = {};
+    dot[24] = 0xFFFFFF;
+    CHECK(EffectApply(dot, 7, 7, BLUR_GAUSSIAN, 2));
+    CHECK(dot[24] != 0xFFFFFF && dot[24] != 0 && dot[23] != 0 && (dot[24] & 0xFF) > (dot[0] & 0xFF));
+
+    // The cache: same key, same buffer and no second read; another strength reads again.
+    TestSource src;
+    RECT r = { 100, 50, 108, 54 };
+    const DWORD* a = EffectGet(&src, r, POINT{ 100, 50 }, BLUR_PIXELATE, 4);
+    const DWORD* b = EffectGet(&src, r, POINT{ 100, 50 }, BLUR_PIXELATE, 4);
+    CHECK(a && a == b && src.reads == 1);
+    // The first 4 x 4 block is the rounded average of its 16 source values.
+    unsigned long long sum = 0;
+    for (int y = 0; y < 4; y++)
+        for (int x = 0; x < 4; x++) sum += (DWORD)((x << 4) | y);
+    CHECK(a[0] == (DWORD)((sum + 8) / 16));
+    const DWORD* c = EffectGet(&src, r, POINT{ 100, 50 }, BLUR_PIXELATE, 2);
+    CHECK(c && src.reads == 2);
+    EffectReset();
+    CHECK(EffectGet(nullptr, r, POINT{ 0, 0 }, BLUR_PIXELATE, 4) == nullptr);
+}
+
+static void TestCanvas()
+{
+    const int W = 40, H = 20;
+    static DWORD px[W * H];
+    static BYTE mask[W * H];
+    for (int i = 0; i < W * H; i++) px[i] = 0x000000;
+    Canvas c;
+    RECT clip = { 100, 50, 100 + W, 50 + H };
+    CHECK(CanvasInit(&c, px, W, 100, 50, clip, nullptr, mask, W * H));
+    CanvasSegment(&c, 105.5f, 60.0f, 130.5f, 60.0f, 2.0f);   // rows 58..61 inside
+    CanvasFill(&c, 0xFF0000);
+    CHECK(px[(58 - 50) * W + 15] == 0xFF0000);
+    CHECK(px[(61 - 50) * W + 15] == 0xFF0000);
+    CHECK(px[(57 - 50) * W + 15] == 0);
+    CHECK(px[(62 - 50) * W + 15] == 0);
+    bool clean = true;
+    for (int i = 0; i < W * H; i++) clean = clean && mask[i] == 0;
+    CHECK(clean);   // CanvasFill clears what it used
+    // Clipping: nothing outside the clip is touched.
+    CanvasClip(&c, RECT{ 100, 50, 110, 70 });
+    CanvasSegment(&c, 100.0f, 52.5f, 140.0f, 52.5f, 0.5f);
+    CanvasFill(&c, 0x00FF00);
+    CHECK(px[(52 - 50) * W + 5] == 0x00FF00);
+    CHECK(px[(52 - 50) * W + 15] == 0);
+    // Half-pixel rectangle edge: 50% coverage, blended.
+    Canvas d;
+    for (int i = 0; i < W * H; i++) px[i] = 0;
+    CHECK(CanvasInit(&d, px, W, 100, 50, clip, nullptr, mask, W * H));
+    CanvasRectStroke(&d, 110.0f, 55.0f, 120.0f, 65.0f, 0.5f);   // edges at x 109.5..110.5
+    CanvasFill(&d, 0xFFFFFF);
+    DWORD half = px[(60 - 50) * W + 9];
+    CHECK((half & 0xFF) >= 126 && (half & 0xFF) <= 129);
+    CHECK(px[(60 - 50) * W + 15] == 0);   // outline only
+    CHECK(!CanvasInit(&d, px, W, 100, 50, clip, nullptr, mask, W * H - 1));   // mask too small
+}
+
+static Shape MakeRect(int x0, int y0, int x1, int y1, DWORD color)
+{
+    Shape s = {};
+    s.tool = TOOL_RECTANGLE;
+    s.color = color;
+    s.width = 2;
+    const ITool* t = ToolById(TOOL_RECTANGLE);
+    t->Begin(&s, POINT{ x0, y0 });
+    t->Drag(&s, POINT{ x1, y1 });
+    t->End(&s);
+    ShapeUpdate(&s);
+    return s;
+}
+
+// Document: add, modify, delete, undo and redo in order, and the redo tail is dropped
+// after a new change.
+static void TestDocUndo()
+{
+    Doc d = {};
+    Shape a = MakeRect(0, 0, 10, 10, 0x111111);
+    Shape b = MakeRect(20, 20, 30, 30, 0x222222);
+    CHECK(DocAdd(&d, &a) && a.pts == nullptr);
+    CHECK(DocAdd(&d, &b));
+    CHECK(d.count == 2 && DocCanUndo(&d) && !DocCanRedo(&d));
+    Shape before;
+    CHECK(ShapeCopy(&before, &d.shapes[0]));
+    ShapeOffset(&d.shapes[0], 5, 5);
+    CHECK(DocModify(&d, 0, &before));
+    CHECK(DocDelete(&d, 1));
+    CHECK(d.count == 1 && d.shapes[0].pts[0].x == 5);
+    RECT dirty = {};
+    CHECK(DocUndo(&d, &dirty));   // delete undone
+    CHECK(d.count == 2 && d.shapes[1].color == 0x222222);
+    CHECK(DocUndo(&d, &dirty));   // move undone
+    CHECK(d.shapes[0].pts[0].x == 0);
+    CHECK(!IsRectEmpty(&dirty));
+    CHECK(DocRedo(&d, &dirty));   // move again
+    CHECK(d.shapes[0].pts[0].x == 5);
+    CHECK(DocUndo(&d, &dirty) && DocUndo(&d, &dirty) && DocUndo(&d, &dirty));
+    CHECK(d.count == 0 && !DocCanUndo(&d) && DocCanRedo(&d));
+    Shape c = MakeRect(1, 1, 5, 5, 0x333333);
+    CHECK(DocAdd(&d, &c));
+    CHECK(!DocCanRedo(&d) && d.histCount == 1);   // the redo tail is gone
+    CHECK(DocHitTest(&d, POINT{ 1, 3 }, 1) == 0);
+    CHECK(DocHitTest(&d, POINT{ 3, 3 }, 0) == -1);   // inside an outline is a miss
+    DocFree(&d);
+}
+
+// Export rendering: a shape is clipped to the image and lands at the right pixels.
+static void TestRenderShapes()
+{
+    Image img;
+    CHECK(ImageAlloc(&img, 50, 300));   // taller than one render band
+    Shape s = MakeRect(110, 200, 130, 620, 0xFF3B30);   // runs past the image bottom (549)
+    POINT origin = { 100, 250 };
+    CHECK(RenderShapes(&s, 1, &img, origin));
+    CHECK((img.px[(260 - 250) * 50 + 10] & 0xFFFFFF) == 0xFF3B30);   // left edge, x 110
+    CHECK((img.px[(260 - 250) * 50 + 20] & 0xFFFFFF) == 0);          // inside the outline
+    CHECK((img.px[(540 - 250 - 1) * 50 + 10] & 0xFFFFFF) == 0xFF3B30);   // last row, band 2
+    CHECK((img.px[0] >> 24) == 0xFF);   // opaque after rendering
+    ShapeFree(&s);
+    ImageFree(&img);
+}
+
 int main()
 {
     TestIniRead();
@@ -400,6 +585,11 @@ int main()
     TestFilePattern();
     TestCrop();
     TestEncodeAndSave();
+    TestColors();
+    TestEffects();
+    TestCanvas();
+    TestDocUndo();
+    TestRenderShapes();
     printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures;
 }

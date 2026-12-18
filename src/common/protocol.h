@@ -57,6 +57,7 @@ enum PicoShotError {
     PICOSHOT_ERR_SETTINGS_WRITE = 6,      // settings.ini or its folder could not be written
     PICOSHOT_ERR_STARTUP_KEY = 7,         // the HKCU Run entry could not be written or removed
     PICOSHOT_ERR_SPAWN_FAILED = 8,        // PicoShot.exe could not be started
+    PICOSHOT_ERR_CAPTURE_CRASHED = 9,     // PicoShot.exe ended with a crash code; that screenshot is lost
 };
 
 #define PICOSHOT_STATUS_ERROR(status) ((unsigned)(((status) >> 16) & 0xFFFF))

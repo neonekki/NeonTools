@@ -1,6 +1,6 @@
 # PicoShot: Plan and Specification
 
-Status: Phase 0 (spikes), Phase 1 (daemon), Phase 2 (capture core) and Phase 3 (modes) are done. See docs/PHASE0.md and docs/PERF.md. This file is the authoritative spec. If anything in the Opus prompt disagrees with this file, this file wins unless the prompt says otherwise.
+Status: Phase 0 (spikes) through Phase 4 (annotation) are done. Phase 5 (finishing) is built and awaits review. See docs/PHASE0.md and docs/PERF.md. This file is the authoritative spec. If anything in the Opus prompt disagrees with this file, this file wins unless the prompt says otherwise.
 
 Authors: neonekki and kwanteks. Repo: Synergy-Tweaks/PicoShot. Companion app: Toolkit (WinUI 3 / C#), integration comes later but must be possible without redesign.
 
@@ -33,7 +33,7 @@ Screen recording or GIF, scrolling capture, OCR, delay timer, extra hotkeys (Prt
 
 | Topic | Decision |
 |---|---|
-| Language and UI | C++ with Win32, static CRT, no frameworks, no .NET, no Qt, no WinUI. The overlay draws with GDI (Phase 2 measurement: Direct2D added about 140 ms and 110 to 126 MB). Phase 4 decides how to draw anti-aliased annotations |
+| Language and UI | C++ with Win32, static CRT, no frameworks, no .NET, no Qt, no WinUI. The overlay draws with GDI (Phase 2 measurement: Direct2D added about 140 ms and 110 to 126 MB). Annotations use an own coverage rasterizer (Phase 4, ARCHITECTURE.md) |
 | Background model | Tiny resident listener plus a separate capture process that exits after each capture |
 | RAM targets | Idle: lowest possible, measured every build. Active: 20 to 40 MB is acceptable, must be fully released right after |
 | Platforms | Windows 10 22H2 (build 19045) and Windows 11, x64, with an installer. Older Windows 10 builds are unsupported |

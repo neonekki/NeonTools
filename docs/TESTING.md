@@ -10,7 +10,7 @@ Machine 1: Windows 11 Pro 26H2 build 26300, RTX 3080. Phase 1: 1920x1080 + 1080x
 
 | Check | How | Machine 1 | Windows 10 22H2 |
 |---|---|---|---|
-| Unit tests: INI read and write, settings validation, hotkey strings (115 checks; 159 with Phase 2) | Auto | [x] | [ ] |
+| Unit tests: INI read and write, settings validation, hotkey strings (115 checks; 159 with Phase 2; 197 with Phase 4; 212 with the picker; 225 with Phase 5) | Auto | [x] | [ ] |
 | Daemon starts, window found by class, GET_STATUS flags correct | Auto | [x] | [ ] |
 | GET_VERSION, reserved CAPTURE and unknown commands | Auto | [x] | [ ] |
 | DISABLE writes `enabled=false`, keeps unknown keys, comments, sections and BOM | Auto | [x] | [ ] |
@@ -75,6 +75,43 @@ Machine 1: Windows 11 Pro 26H2 build 26300, RTX 3080. Phase 1: 1920x1080 + 1080x
 | Window hover: shadows excluded, maximized window, window partly off screen | Manual | [ ] | [ ] |
 | Dark and light theme, `theme=system` follows Windows | Manual | [ ] | [ ] |
 | Mode bar never appears in a saved image | Auto (pixel checks use areas away from the bar), Manual | [x] / [ ] | [ ] |
+
+## Phase 4: annotation
+
+| Check | How | Machine 1 | Windows 10 22H2 |
+|---|---|---|---|
+| Pen in palette color 2 (key 2): stroke center exact color, 10 px away unchanged | Auto | [x] | [ ] |
+| Rectangle is an outline in color 1; Ctrl+Z removes the last shape only; Ctrl+Y redoes | Auto | [x] | [ ] |
+| Select tool: move a rectangle by its edge; click and Delete | Auto | [x] | [ ] |
+| Selection handles crop (bottom right, top left), pixel-exact | Auto | [x] | [ ] |
+| A stroke past the edge appears when the crop grows over it | Auto | [x] | [ ] |
+| Text: click, type, Enter commits; Esc drops it and keeps the overlay | Auto | [x] | [ ] |
+| Toolbar Copy, Save (file only), Cancel; Ctrl+S | Auto | [x] | [ ] |
+| Custom swatch opens the picker; hue 0 plus the top-right corner draws #FF0000; Esc closes only the popover; state.ini keeps the color; key 4 draws it in the next capture | Auto | [x] | [ ] |
+| Thickness slider at its right end draws a 64 px stroke | Auto | [x] | [ ] |
+| HSV conversion round trip, `#RRGGBB` parsing, 3-color default palette | Unit tests | [x] | [ ] |
+| Picker look, black bars, popover placement above the toolbar near a monitor's bottom edge | Manual | [ ] | [ ] |
+| Canvas coverage, clip, mask cleanup; undo history order; export render across bands | Unit tests | [x] | [ ] |
+| Toolbar look in dark and light theme, tooltips, full-screen selection (toolbar inside) | Manual | [ ] | [ ] |
+| Drawing feel with a real mouse and pen tablet; text with a real keyboard and IME | Manual | [ ] | [ ] |
+| Annotations on a 125% monitor: widths and text scaled | Manual | [ ] | [ ] |
+
+## Phase 5: finishing
+
+| Check | How | Machine 1 | Windows 10 22H2 |
+|---|---|---|---|
+| Save button opens Save As over the overlay; typed path saved, 400x300, closes; state.ini keeps the folder | Auto | [x] | [ ] |
+| Ctrl+S, cancel: overlay stays, nothing written, Esc still closes | Auto | [x] | [ ] |
+| `close_after_save=false`: `.jpg` name writes JPEG, overlay stays | Auto | [x] | [ ] |
+| Blur: 12 px blocks of one color, pixels outside unchanged | Auto | [x] | [ ] |
+| `close_after_copy=false`: copied, overlay stays, Esc closes | Auto | [x] | [ ] |
+| Toast after Enter keeps the process; the next capture closes it first | Auto | [x] | [ ] |
+| Effect math: pixelate averages and grid offset, blur keeps flat images flat, cache hits | Unit tests | [x] | [ ] |
+| Daemon suite with the new message loop and crash watch | Auto | [ ] 33 of 34; idle CPU check failed during a game, rerun idle | [ ] |
+| Crash notification (kill PicoShot.exe with an access violation) | Manual | [ ] | [ ] |
+| Toast look, click opens folder, hover keeps it; `play_sound`; `open_folder_after_save` | Manual | [ ] | [ ] |
+| Icon in Explorer, Task Manager, tray at 100%, 125%, 150% | Manual | [ ] | [ ] |
+| Taskbar shows above the overlay while Save As is open (known, cosmetic) | Manual | [ ] | [ ] |
 
 ## PLAN.md section 13 matrix
 

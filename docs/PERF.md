@@ -39,6 +39,9 @@ Memory columns are in KB (1,024 bytes), as `GetProcessMemoryInfo` reports them.
 | 2026-12-18 | Phase 2 first try, Direct2D software render targets | 3 | (started directly) | 46 ms | 96 ms after `wWinMain` (1 run) | 144,388 KB | 193,264 KB | 165,376 B |
 | 2026-12-18 | Phase 2 `PicoShot.exe` 0.1.0, GDI overlay | 3 | 5 to 6 ms | 43 to 50 ms | 91 to 100 ms (21 runs) | 33,588 to 33,720 KB | 76,608 to 77,052 KB | 163,840 B |
 | 2026-12-18 | Phase 3 `PicoShot.exe` 0.1.0, mode bar, window list | 3 | 5 to 8 ms | 44 to 52 ms | 95 to 103 ms (35 runs) | see below | see below | 177,152 B |
+| 2026-12-18 | Phase 4 `PicoShot.exe` 0.1.0, toolbar, annotation | 3 | 5 to 7 ms | 44 to 57 ms | 96 to 113 ms (48 runs) | see below | see below | 223,232 B |
+| 2026-12-18 | Phase 5: icon, blur, Save As, toast, sound, crash watch | 3 | 5 to 9 ms | 47 to 58 ms | 102 to 122 ms (56 runs), median 109 ms; a game was running | 34,208 to 90,496 KB (region to all monitors) | see below | 256,512 B |
+| 2026-12-18 | Phase 4 plus black bars, 3 palette dots, color picker, thickness slider | 3 | 5 to 7 ms | 44 to 54 ms | 98 to 106 ms (51 runs), median 102 ms | 34,208 to 90,392 KB (region to all monitors) | see Phase 4 | 232,448 B |
 
 Phase 2 notes:
 
@@ -62,4 +65,42 @@ Phase 3 notes:
 | All 3 monitors, 5560 x 1920 with gaps | 93,732 to 93,784 KB | 138,032 to 138,048 KB |
 
 - All monitors: the frames (30,600 KB) and the crop (41,700 KB) exist together for a moment, then the `CF_DIBV5` copy (41,700 KB) and the PNG bytes. Building the clipboard bitmap straight from the frames would save one 41,700 KB copy. Not done yet.
+
+Phase 4 notes:
+
+- Hotkey to visible overlay: median 103 ms in the 10 timed runs, against about 100 ms in Phase 3. The cause of the 3 ms is not measured. Foreground step 2 worked in all 48 runs.
+- Peak private commit and working set at exit, by selection:
+
+| Selection | Peak private commit | Peak working set |
+|---|---|---|
+| Region 400 x 300, with or without annotations | 34,220 to 34,468 KB | 77,900 to 78,436 KB |
+| One 1920x1080 monitor | 41,200 to 41,300 KB | 84,932 to 85,224 KB |
+| One 2560x1440 monitor | 47,516 KB | 91,244 KB |
+| All 3 monitors, 5560 x 1920 | 88,272 to 88,424 KB | 133,856 to 134,164 KB |
+
+- The region peak grew about 600 KB over Phase 3: the canvas mask (one band, up to 2560 x 128 bytes) and the toolbar.
+- Paint cost after the first frame, from the `paint:` log line, full 1920x1080 selection, zigzag pen strokes drawn one after another:
+
+| Strokes drawn | Paints | Average per paint | Max per paint |
+|---|---|---|---|
+| 0 (F key only) | 3 | 3,109 us | 8,476 us |
+| 10 | 1,983 | 722 us | 8,494 us |
+| 60 | 11,886 | 716 us | 8,592 us |
+
+  The max is the full-monitor repaint after F. The average stays flat as strokes pile up, because a pen move repaints only its newest segment.
+- Export: 60 strokes drawn into a 1920x1080 image in 16 ms, 5 shapes into 1001 x 561 in 2 ms.
+
+Picker and slider notes (same day, after Phase 4):
+
+- `PicoShot.exe` grew 9,216 B (223,232 to 232,448 B). `PicoShotd.exe` is unchanged at 158,720 B.
+- Paint cost, 1001 x 541 selection, one session each: dragging across the color square 456 paints, 1,364 us average, 7,621 us max; dragging the slider 120 paints, 1,830 us average, 2,404 us max. Both counts include the selection drag before the popover opened.
+- Hotkey to visible overlay and peak commit are within the Phase 4 ranges. Foreground step 2 worked in all 51 runs.
+
+Phase 5 notes:
+
+- Sizes: `PicoShot.exe` 256,512 B (+24,064 B: blur, Save As, toast, the 8,750 B small icon). `PicoShotd.exe` 224,768 B (+66,048 B, almost all the 66,014 B icon with its 256 px PNG).
+- The timed runs ran while the user was playing a game, so the 102 to 122 ms range (median 109 ms, Phase 4: 103 ms) is probably inflated by the game's CPU and GPU load. Rerun on an idle machine before release.
+- Save As loads the shell's dialog code: peak commit was 67,232 KB in a 1001 x 541 capture, against about 34,500 KB without it. That memory returns when the process exits.
+- Blur paint and export cost are not measured yet.
+- Daemon idle: one 30 s run showed 46.9 ms CPU (3 scheduler ticks) and failed the zero-CPU check. A game was running and the daemon's keyboard hook sees every key press, so the cause is not settled. Rerun when the machine is idle; the new `MsgWaitForMultipleObjectsEx` loop is the other suspect.
 

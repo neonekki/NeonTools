@@ -106,6 +106,7 @@ The code describes the most recent problem since the last RELOAD, ENABLE, DISABL
 | 6 | SETTINGS_WRITE | settings.ini or its folder could not be written | Check folder permissions |
 | 7 | STARTUP_KEY | The Run entry could not be added or removed | |
 | 8 | SPAWN_FAILED | PicoShot.exe could not be started | Reinstall PicoShot |
+| 9 | CAPTURE_CRASHED | PicoShot.exe ended with a crash code (0xC0000000 to 0xCFFFFFFF); that screenshot is lost | Report it with picoshot.log |
 
 ### C# example
 

@@ -90,6 +90,8 @@ struct SettingsReport {
 };
 
 void SettingsDefaults(Settings* s);
+// Parses "#RRGGBB" into 0x00RRGGBB. Returns false on any other text.
+bool ParseHexColor(const wchar_t* s, COLORREF* out);
 
 // Fills s from doc. Keys absent from doc keep their defaults.
 void SettingsLoad(Settings* s, const IniDoc* doc, SettingsReport* report);

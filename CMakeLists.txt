@@ -67,22 +67,41 @@ add_library(picoshot_core STATIC
 )
 target_link_libraries(picoshot_core PUBLIC picoshot_common gdi32 user32 ole32 oleaut32 windowscodecs shcore dwmapi)
 
+# Annotation: the canvas, the shapes, the tools and their registry, the document with undo.
+add_library(picoshot_tools STATIC
+    src/tools/canvas.cpp
+    src/tools/shape.cpp
+    src/tools/doc.cpp
+    src/tools/render.cpp
+    src/tools/registry.cpp
+    src/tools/pen.cpp
+    src/tools/rect.cpp
+    src/tools/arrow.cpp
+    src/tools/text.cpp
+    src/tools/blur.cpp
+    src/tools/effect.cpp
+)
+target_link_libraries(picoshot_tools PUBLIC picoshot_core)
+
 # Capture process. The overlay draws with GDI. WIC is delay-loaded: it maps only when a
 # capture is encoded (PLAN.md 9, speed rules).
 add_executable(PicoShot WIN32
     src/app/main.cpp
     src/app/overlay.cpp
     src/app/modebar.cpp
+    src/app/toolbar.cpp
+    src/app/toast.cpp
+    src/app/saveas.cpp
     res/app.rc
     ${GEN_DIR}/PicoShot.manifest
 )
 target_include_directories(PicoShot PRIVATE res)
-target_link_libraries(PicoShot PRIVATE picoshot_core dwmapi delayimp)
+target_link_libraries(PicoShot PRIVATE picoshot_tools dwmapi delayimp)
 target_link_options(PicoShot PRIVATE /DELAYLOAD:windowscodecs.dll)
 
 # Unit tests (console).
 add_executable(picoshot_tests tests/unit_tests.cpp)
-target_link_libraries(picoshot_tests PRIVATE picoshot_core)
+target_link_libraries(picoshot_tests PRIVATE picoshot_tools)
 target_compile_definitions(picoshot_tests PRIVATE PICOSHOT_SOURCE_DIR=L"${CMAKE_SOURCE_DIR}")
 
 enable_testing()

@@ -1,16 +1,23 @@
 #include "daemon/tray.h"
 #include <shellapi.h>
+#include "resource_ids.h"
 
 static const UINT kTrayId = 1;
 static bool g_added;
 static TrayState g_state = TRAY_OK;
 static wchar_t g_tip[128] = L"PicoShot";
 
-// Placeholder icons until the PicoShot .ico exists (PLAN.md section 15).
+// The PicoShot icon, or the system warning icon while something needs the user's attention.
+// LR_SHARED icons are owned by the system and never destroyed here.
 static HICON IconFor(TrayState state)
 {
-    LPCWSTR id = state == TRAY_WARNING ? IDI_WARNING : IDI_APPLICATION;
     int cx = GetSystemMetrics(SM_CXSMICON), cy = GetSystemMetrics(SM_CYSMICON);
+    if (state != TRAY_WARNING) {
+        HICON icon = (HICON)LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_APP), IMAGE_ICON, cx, cy,
+                                       LR_SHARED);
+        if (icon) return icon;
+    }
+    LPCWSTR id = state == TRAY_WARNING ? IDI_WARNING : IDI_APPLICATION;
     return (HICON)LoadImageW(nullptr, id, IMAGE_ICON, cx, cy, LR_SHARED);
 }
 

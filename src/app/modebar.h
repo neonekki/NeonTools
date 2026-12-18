@@ -30,7 +30,9 @@ struct ModeBar {
     BarColors colors;
 };
 
-// theme: THEME_SYSTEM, THEME_DARK or THEME_LIGHT from settings.h.
+// theme: THEME_SYSTEM, THEME_DARK or THEME_LIGHT from settings.h. THEME_SYSTEM reads the
+// Windows app mode (AppsUseLightTheme).
+bool ThemeIsDark(int theme);
 void BarInit(ModeBar* bar, int theme);
 void BarFree(ModeBar* bar);
 

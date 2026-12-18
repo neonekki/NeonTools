@@ -25,9 +25,9 @@ void SettingsDefaults(Settings* s)
     s->includeCursor = false;
 
     s->defaultTool = TOOL_PEN;
-    static const COLORREF kPalette[kMaxPalette] = { 0xFF3B30, 0xFF9500, 0xFFCC00, 0x34C759, 0x32ADE6, 0xFFFFFF };
-    for (int i = 0; i < kMaxPalette; i++) s->palette[i] = kPalette[i];
-    s->paletteCount = kMaxPalette;
+    static const COLORREF kPalette[3] = { 0xFF3B30, 0xFFCC00, 0x32ADE6 };   // red, yellow, blue
+    for (int i = 0; i < 3; i++) s->palette[i] = kPalette[i];
+    s->paletteCount = 3;
     s->defaultColorIndex = 0;
     s->widths[0] = 2;
     s->widths[1] = 4;
@@ -113,6 +113,11 @@ static bool ParseColor(const wchar_t* s, int n, COLORREF* out)
     }
     *out = c;
     return true;
+}
+
+bool ParseHexColor(const wchar_t* s, COLORREF* out)
+{
+    return ParseColor(s, lstrlenW(s), out);
 }
 
 // Splits a comma list in place. Returns the item count, or -1 if there are more than max.

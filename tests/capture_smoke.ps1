@@ -45,6 +45,19 @@ public static class Cap {
     }
 
     public static bool DaemonRunning() { return FindWindow("PicoShotDaemonWindow", null) != IntPtr.Zero; }
+    // PowerShell turns $null into "" for string arguments, so an empty title means any title here.
+    public static bool WindowExists(string cls, string title) {
+        return FindWindow(cls, string.IsNullOrEmpty(title) ? null : title) != IntPtr.Zero;
+    }
+    public static void Type(string s) {
+        foreach (char ch in s) {
+            INPUT[] a = new INPUT[2];
+            a[0].type = 1; a[0].ki.wScan = ch; a[0].ki.dwFlags = 4;
+            a[1].type = 1; a[1].ki.wScan = ch; a[1].ki.dwFlags = 4 | 2;
+            SendInput(2, a, Marshal.SizeOf(typeof(INPUT)));
+            System.Threading.Thread.Sleep(10);
+        }
+    }
 
     public static bool OverlayVisible() {
         IntPtr h = FindWindow("PicoShotOverlay", null);
@@ -103,6 +116,17 @@ public static class Cap {
         b.UnlockBits(d);
         return b;
     }
+
+    // Counts every pixel in img's box x0..x1, y0..y1 (inclusive) that differs from the pattern.
+    public static int DiffIn(Bitmap img, int x0, int y0, int x1, int y1, int ox, int oy) {
+        int bad = 0;
+        for (int y = y0; y <= y1; y++)
+            for (int x = x0; x <= x1; x++)
+                if ((img.GetPixel(x, y).ToArgb() & 0xFFFFFF) != Encode(x + ox, y + oy)) bad++;
+        return bad;
+    }
+
+    public static int Rgb(Bitmap img, int x, int y) { return img.GetPixel(x, y).ToArgb() & 0xFFFFFF; }
 
     // Counts sampled pixels of img that differ from the pattern at offset (ox, oy).
     public static int Mismatches(Bitmap img, int ox, int oy) {
@@ -441,7 +465,267 @@ $o = OpenOverlay2
 $null = WaitClosed
 Check 'default_mode=fullscreen without remember' ((LastLog 'modes:') -match 'start fullscreen')
 
-# 11. Timed runs: hotkey to visible overlay, and peak memory at confirm.
+# 12. Annotation. The selection is 400 x 300 at pattern (20, 20); the primary is at 100%,
+# so the default width step is 4 px and a stroke's center row has exactly the stroke color.
+$sx = $fx + 20; $sy = $fy + 20
+function SelectBox { [Cap]::Drag($sx, $sy, $sx + 399, $sy + 299, $false); Start-Sleep -Milliseconds 100 }
+function Key([int]$vk) { [Cap]::Press($vk) | Out-Null; Start-Sleep -Milliseconds 60 }
+function Confirm { Key $VK_RETURN; $null = WaitClosed; return ClipPng }
+# Pattern value at screen point (x, y) and the clipboard pixel there (selection origin sx, sy).
+function Want([int]$x, [int]$y) { [Cap]::Encode($x - $fx, $y - $fy) }
+function Got($b, [int]$x, [int]$y) { [Cap]::Rgb($b, $x - $sx, $y - $sy) }
+function Hex([int]$v) { '{0:X6}' -f $v }
+function TbItem([int]$id) {
+    $line = LastLog 'toolbar:'
+    if ($line -notmatch " $id=(-?\d+),(-?\d+)") { throw "no toolbar item $id in: $line" }
+    return @{ x = [int]$Matches[1]; y = [int]$Matches[2] }
+}
+WriteIni "auto_save=false"
+
+# 12a. Pen in palette color 2 (key 2).
+$o = OpenOverlay2
+SelectBox
+Key 0x32
+[Cap]::Drag($fx + 60, $fy + 100, $fx + 300, $fy + 100, $false)
+$b = Confirm
+Check 'pen stroke in color 2 (#FFCC00)' ($b -and (Got $b ($fx + 150) ($fy + 100)) -eq 0xFFCC00) "$(if ($b) { Hex (Got $b ($fx + 150) ($fy + 100)) })"
+Check 'pixels 10 px off the stroke unchanged' ($b -and (Got $b ($fx + 150) ($fy + 110)) -eq (Want ($fx + 150) ($fy + 110)) -and (Got $b ($fx + 150) ($fy + 90)) -eq (Want ($fx + 150) ($fy + 90)))
+Check 'annotations log line' ((LastLog 'annotations:') -match '1 shapes')
+if ($b) { $b.Dispose() }
+
+# 12b. Rectangle (B), then a pen line, Ctrl+Z removes the pen line only.
+$o = OpenOverlay2
+SelectBox
+Key 0x42
+[Cap]::Drag($fx + 100, $fy + 150, $fx + 200, $fy + 250, $false)
+Key 0x50
+[Cap]::Drag($fx + 60, $fy + 60, $fx + 300, $fy + 60, $false)
+[Cap]::Press($VK_LCONTROL, 0x5A) | Out-Null; Start-Sleep -Milliseconds 80
+$b = Confirm
+Check 'rectangle edge in color 1 (#FF3B30)' ($b -and (Got $b ($fx + 150) ($fy + 150)) -eq 0xFF3B30) "$(if ($b) { Hex (Got $b ($fx + 150) ($fy + 150)) })"
+Check 'rectangle is an outline' ($b -and (Got $b ($fx + 150) ($fy + 200)) -eq (Want ($fx + 150) ($fy + 200)))
+Check 'Ctrl+Z removed the pen line' ($b -and (Got $b ($fx + 150) ($fy + 60)) -eq (Want ($fx + 150) ($fy + 60)))
+if ($b) { $b.Dispose() }
+
+# 12c. Ctrl+Z then Ctrl+Y brings the pen line back.
+$o = OpenOverlay2
+SelectBox
+[Cap]::Drag($fx + 60, $fy + 60, $fx + 300, $fy + 60, $false)
+[Cap]::Press($VK_LCONTROL, 0x5A) | Out-Null; Start-Sleep -Milliseconds 80
+[Cap]::Press($VK_LCONTROL, 0x59) | Out-Null; Start-Sleep -Milliseconds 80
+$b = Confirm
+Check 'Ctrl+Y redid the pen line' ($b -and (Got $b ($fx + 150) ($fy + 60)) -eq 0xFF3B30)
+if ($b) { $b.Dispose() }
+
+# 12d. Select tool (V): drag the rectangle by its top edge 40 right, 30 down.
+$o = OpenOverlay2
+SelectBox
+Key 0x42
+[Cap]::Drag($fx + 100, $fy + 150, $fx + 200, $fy + 250, $false)
+Key 0x56
+[Cap]::Drag($fx + 150, $fy + 150, $fx + 190, $fy + 180, $false)
+$b = Confirm
+Check 'moved rectangle: new top edge colored' ($b -and (Got $b ($fx + 190) ($fy + 180)) -eq 0xFF3B30)
+Check 'moved rectangle: old top edge gone' ($b -and (Got $b ($fx + 150) ($fy + 150)) -eq (Want ($fx + 150) ($fy + 150)))
+if ($b) { $b.Dispose() }
+
+# 12e. Select tool: click the rectangle, Delete removes it.
+$o = OpenOverlay2
+SelectBox
+Key 0x42
+[Cap]::Drag($fx + 100, $fy + 150, $fx + 200, $fy + 250, $false)
+Key 0x56
+[Cap]::Click($fx + 150, $fy + 150)
+Key 0x2E
+$b = Confirm
+$bad = if ($b) { [Cap]::Mismatches($b, 20, 20) } else { -1 }
+Check 'Delete removed the picked shape' ($bad -eq 0) "mismatches=$bad"
+if ($b) { $b.Dispose() }
+
+# 12f. Crop with the handles: bottom right +50,+20, then top left +20,+10.
+$o = OpenOverlay2
+SelectBox
+[Cap]::Drag($sx + 400, $sy + 300, $sx + 450, $sy + 320, $false)
+[Cap]::Drag($sx - 1, $sy - 1, $sx + 19, $sy + 9, $false)
+$b = Confirm
+$bad = if ($b) { [Cap]::Mismatches($b, 40, 30) } else { -1 }
+Check 'handles crop to 430x310, pixel-exact' ($b -and $b.Width -eq 430 -and $b.Height -eq 310 -and $bad -eq 0) "$(if ($b) { "$($b.Width)x$($b.Height)" }) mismatches=$bad"
+if ($b) { $b.Dispose() }
+
+# 12g. A stroke drawn past the selection edge shows up when the crop grows over it.
+$o = OpenOverlay2
+SelectBox
+[Cap]::Drag($fx + 300, $fy + 100, $fx + 500, $fy + 100, $false)
+[Cap]::Drag($sx + 400, $sy + 300, $fx + 520, $sy + 300, $false)
+$b = Confirm
+Check 'crop reveals the stroke past the old edge' ($b -and $b.Width -eq 500 -and (Got $b ($fx + 480) ($fy + 100)) -eq 0xFF3B30) "$(if ($b) { "$($b.Width)x$($b.Height)" })"
+if ($b) { $b.Dispose() }
+
+# 12h. Text (T): click, type, Enter commits, Enter confirms.
+$o = OpenOverlay2
+SelectBox
+Key 0x54
+[Cap]::Click($fx + 100, $fy + 150)
+Key 0x41; Key 0x42; Key 0x43
+Key $VK_RETURN
+$b = Confirm
+$d = if ($b) { [Cap]::DiffIn($b, 80, 115, 160, 170, 20, 20) } else { -1 }
+Check 'text drawn at the click' ($d -gt 30) "changed pixels=$d"
+if ($b) { $b.Dispose() }
+
+# 12i. Esc while typing drops the text and keeps the overlay.
+$o = OpenOverlay2
+SelectBox
+Key 0x54
+[Cap]::Click($fx + 100, $fy + 150)
+Key 0x41; Key 0x42
+Key $VK_ESCAPE
+Start-Sleep -Milliseconds 200
+Check 'Esc while typing keeps the overlay' ((CaptureProcs).Count -eq 1)
+$b = Confirm
+$bad = if ($b) { [Cap]::Mismatches($b, 20, 20) } else { -1 }
+Check 'dropped text is not in the image' ($bad -eq 0) "mismatches=$bad"
+if ($b) { $b.Dispose() }
+
+# 12j. Toolbar buttons: Copy copies, Save opens Save As, Cancel does nothing. Ctrl+S opens Save As.
+$o = OpenOverlay2
+SelectBox
+$t = TbItem 24
+[Cap]::Click($t.x, $t.y)
+$null = WaitClosed
+Check 'toolbar Copy' ((ClipSize) -eq '400x300') (ClipSize)
+Remove-Item "$out\*" -Recurse -Force -ErrorAction SilentlyContinue
+function WaitSaveAs { WaitFor { [Cap]::WindowExists('#32770', 'Save screenshot as') } 5000 }
+$o = OpenOverlay2
+SelectBox
+$t = TbItem 23
+[Cap]::Click($t.x, $t.y)
+Check 'toolbar Save opens Save As over the overlay' ((WaitSaveAs) -and (CaptureProcs).Count -eq 1)
+Start-Sleep -Milliseconds 400
+[Cap]::Type("$out\saveas1.png"); Key $VK_RETURN
+$null = WaitClosed
+$f = Join-Path $out 'saveas1.png'
+$ok = $false
+if (Test-Path $f) { $img = [Drawing.Image]::FromFile($f); $ok = $img.Width -eq 400 -and $img.Height -eq 300; $img.Dispose() }
+Check 'Save As wrote the typed file, 400x300, and closed' ($ok -and (CaptureProcs).Count -eq 0 -and (ClipSize) -eq 'none') "files=$((OutFiles).Count)"
+Check 'state.ini remembers the Save As folder' ((Get-Content (Join-Path $dir 'state.ini') -Raw) -match [regex]::Escape("last_save_as_folder=$out"))
+$o = OpenOverlay2
+SelectBox
+[Cap]::Press($VK_LCONTROL, $VK_S) | Out-Null
+$shown = WaitSaveAs
+Start-Sleep -Milliseconds 400
+Key $VK_ESCAPE
+Start-Sleep -Milliseconds 300
+Check 'Ctrl+S opens Save As; cancel keeps the overlay' ($shown -and (CaptureProcs).Count -eq 1 -and -not [Cap]::WindowExists('#32770', 'Save screenshot as'))
+Key $VK_ESCAPE
+Check 'Esc still closes after a cancelled Save As' (WaitClosed)
+Check 'cancelled Save As wrote nothing' ((OutFiles).Count -eq 1) "files=$((OutFiles).Count)"
+WriteIni "auto_save=false" "close_after_save=false"
+$o = OpenOverlay2
+SelectBox
+[Cap]::Press($VK_LCONTROL, $VK_S) | Out-Null
+$null = WaitSaveAs
+Start-Sleep -Milliseconds 400
+[Cap]::Type("$out\saveas2.jpg"); Key $VK_RETURN
+Start-Sleep -Milliseconds 600
+$f = Join-Path $out 'saveas2.jpg'
+$jpeg = (Test-Path $f) -and ([IO.File]::ReadAllBytes($f)[0..1] -join ',') -eq '255,216'
+Check 'close_after_save=false: JPEG by extension, overlay stays' ($jpeg -and (CaptureProcs).Count -eq 1)
+Key $VK_ESCAPE
+$null = WaitClosed
+WriteIni "auto_save=false"
+$o = OpenOverlay2
+SelectBox
+$t = TbItem 26
+[Cap]::Click($t.x, $t.y)
+$null = WaitClosed
+Check 'toolbar Cancel: nothing copied or saved' ((OutFiles).Count -eq 2 -and (ClipSize) -eq 'none')
+
+# 12m. Blur: pixelate 12 px blocks from the drag corner; pixels outside the blur keep the pattern.
+$o = OpenOverlay2
+SelectBox
+Key 0x55
+[Cap]::Drag($fx + 100, $fy + 100, $fx + 220, $fy + 180, $false)
+$b = Confirm
+$same = $b -and (Got $b ($fx + 101) ($fy + 101)) -eq (Got $b ($fx + 110) ($fy + 110))
+$changed = $b -and (Got $b ($fx + 101) ($fy + 101)) -ne (Want ($fx + 101) ($fy + 101))
+$next = $b -and (Got $b ($fx + 113) ($fy + 101)) -ne (Got $b ($fx + 110) ($fy + 101))
+Check 'blur: one 12 px block is one color, the next differs' ($same -and $changed -and $next)
+Check 'blur: pixels outside unchanged' ($b -and (Got $b ($fx + 250) ($fy + 100)) -eq (Want ($fx + 250) ($fy + 100)) -and (Got $b ($fx + 150) ($fy + 200)) -eq (Want ($fx + 150) ($fy + 200)))
+if ($b) { $b.Dispose() }
+
+# 12n. close_after_copy=false: Ctrl+C copies and the overlay stays.
+WriteIni "auto_save=false" "close_after_copy=false"
+$o = OpenOverlay2
+SelectBox
+[Cap]::Press($VK_LCONTROL, 0x43) | Out-Null
+Start-Sleep -Milliseconds 500
+Check 'close_after_copy=false: copied, overlay stays' ((ClipSize) -eq '400x300' -and (CaptureProcs).Count -eq 1) "clip=$(ClipSize)"
+Key $VK_ESCAPE
+Check 'Esc still closes after a copy that kept the overlay' (WaitClosed)
+
+# 12o. Toast: shown after Enter, process alive while it shows; the next capture removes it first.
+WriteIni "auto_save=false" "show_toast=true`r`ntoast_duration_ms=10000"
+$o = OpenOverlay2
+SelectBox
+Key $VK_RETURN
+Start-Sleep -Milliseconds 600
+$toast = [Cap]::WindowExists('PicoShotToast', '')
+Check 'toast shows after Enter, process alive' ($toast -and (CaptureProcs).Count -eq 1)
+$o = OpenOverlay
+Check 'next capture opens while the toast shows' $o.shown
+Check 'next capture closed the toast first' (-not [Cap]::WindowExists('PicoShotToast', ''))
+Key $VK_ESCAPE
+$null = WaitClosed
+WriteIni "auto_save=false"
+
+# 12k. Custom color: the swatch opens the picker; hue 0 plus the top-right corner is #FF0000.
+# Esc closes only the popover. The color is kept in state.ini for the next capture.
+$o = OpenOverlay2
+SelectBox
+$t = TbItem 16
+[Cap]::Click($t.x, $t.y); Start-Sleep -Milliseconds 100
+$line = LastLog 'popover: color'
+$picker = $line -match 'sv (-?\d+),(-?\d+),(-?\d+),(-?\d+), hue (-?\d+),(-?\d+),(-?\d+),(-?\d+)'
+Check 'custom swatch opens the color popover' $picker $line
+if ($picker) {
+    $sv = $Matches[1..4] | ForEach-Object { [int]$_ }; $hue = $Matches[5..8] | ForEach-Object { [int]$_ }
+    [Cap]::Click([int](($hue[0] + $hue[2]) / 2), $hue[1]); Start-Sleep -Milliseconds 60
+    [Cap]::Click($sv[2] - 1, $sv[1]); Start-Sleep -Milliseconds 60
+}
+Key $VK_ESCAPE
+Check 'Esc closes the popover only' ((CaptureProcs).Count -eq 1)
+[Cap]::Drag($fx + 60, $fy + 100, $fx + 300, $fy + 100, $false)
+$b = Confirm
+Check 'pen stroke in the picked color (#FF0000)' ($b -and (Got $b ($fx + 150) ($fy + 100)) -eq 0xFF0000) "$(if ($b) { Hex (Got $b ($fx + 150) ($fy + 100)) })"
+if ($b) { $b.Dispose() }
+Check 'state.ini holds custom_color=#FF0000' ((Get-Content (Join-Path $dir 'state.ini') -Raw) -match 'custom_color=#FF0000')
+$o = OpenOverlay2
+SelectBox
+Key 0x34
+[Cap]::Drag($fx + 60, $fy + 100, $fx + 300, $fy + 100, $false)
+$b = Confirm
+Check 'key 4 is the remembered custom color' ($b -and (Got $b ($fx + 150) ($fy + 100)) -eq 0xFF0000) "$(if ($b) { Hex (Got $b ($fx + 150) ($fy + 100)) })"
+if ($b) { $b.Dispose() }
+
+# 12l. Thickness: the right end of the slider is 64 px, so 25 px off the center is still ink.
+$o = OpenOverlay2
+SelectBox
+$t = TbItem 20
+[Cap]::Click($t.x, $t.y); Start-Sleep -Milliseconds 100
+$line = LastLog 'popover: width'
+$slider = $line -match 'track (-?\d+),(-?\d+),(-?\d+)'
+Check 'thickness button opens the slider' $slider $line
+if ($slider) { [Cap]::Click([int]$Matches[2], [int]$Matches[3]); Start-Sleep -Milliseconds 60 }
+Key $VK_ESCAPE
+Key 0x31
+[Cap]::Drag($fx + 60, $fy + 100, $fx + 300, $fy + 100, $false)
+$b = Confirm
+Check '64 px stroke: 25 px off center is ink' ($b -and (Got $b ($fx + 150) ($fy + 125)) -eq 0xFF3B30) "$(if ($b) { Hex (Got $b ($fx + 150) ($fy + 125)) })"
+Check '64 px stroke: 40 px off center unchanged' ($b -and (Got $b ($fx + 150) ($fy + 140)) -eq (Want ($fx + 150) ($fy + 140)))
+if ($b) { $b.Dispose() }
+
+# 13. Timed runs: hotkey to visible overlay, and peak memory at confirm.
 WriteIni "auto_save=true"
 [Cap]::SetCursorPos($primary.X + 50, $primary.Y + 600) | Out-Null
 for ($i = 0; $i -lt $Runs; $i++) {
