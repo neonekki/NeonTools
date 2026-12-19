@@ -265,45 +265,40 @@ jobs:
       - name: Write job summary
         if: always()
         shell: pwsh
+        env:
+          BRANCH: ${{ steps.vars.outputs.BRANCH }}
+          SHORT_SHA: ${{ steps.vars.outputs.SHORT_SHA }}
+          FULL_SHA: ${{ github.sha }}
+          ARTIFACT_NAME: ${{ steps.vars.outputs.ARTIFACT_NAME }}
+          BUILD_SUCCESS: ${{ steps.archive.outputs.BUILD_SUCCESS }}
+          ZIP_SIZE_MB: ${{ steps.archive.outputs.ZIP_SIZE_MB }}
+          EXE_SIZE: ${{ steps.build.outputs.EXE_SIZE }}
+          RUN_NUMBER: ${{ github.run_number }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
         run: |
-          $branch = "${{ steps.vars.outputs.BRANCH }}"
-          $sha = "${{ github.sha }}"
-          $shortSha = "${{ steps.vars.outputs.SHORT_SHA }}"
-          $artifactName = "${{ steps.vars.outputs.ARTIFACT_NAME }}"
-          $buildSuccess = "${{ steps.archive.outputs.BUILD_SUCCESS }}" -eq "true"
-          $zipSizeMB = "${{ steps.archive.outputs.ZIP_SIZE_MB }}"
-          $exeSize = "${{ steps.build.outputs.EXE_SIZE }}"
+          $exeSizeMB = if ($env:EXE_SIZE) { [math]::Round([int64]$env:EXE_SIZE / 1MB, 2) } else { "N/A" }
+          $status = if ($env:BUILD_SUCCESS -eq "true") { "✅ Success" } else { "❌ Failed" }
           
-          if ($exeSize) {
-            $exeSizeMB = [math]::Round([int64]$exeSize / 1MB, 2)
-          } else {
-            $exeSizeMB = "N/A"
-          }
+          @"
+          ## Build Summary
           
-          $status = if ($buildSuccess) { "✅ Success" } else { "❌ Failed" }
+          | Property | Value |
+          |----------|-------|
+          | **Branch** | ``$($env:BRANCH)`` |
+          | **Commit** | [$($env:SHORT_SHA)]($($env:REPO_URL)/commit/$($env:FULL_SHA)) |
+          | **Build Status** | $status |
+          | **Artifact Name** | ``$($env:ARTIFACT_NAME)`` |
+          | **Executable Size** | $exeSizeMB MB |
+          | **Archive Size** | $($env:ZIP_SIZE_MB) MB |
+          | **Run Number** | #$($env:RUN_NUMBER) |
           
-          $summary = @"
-## Build Summary
-
-| Property | Value |
-|----------|-------|
-| **Branch** | ``$branch`` |
-| **Commit** | [$shortSha](${{ github.server_url }}/${{ github.repository }}/commit/$sha) |
-| **Build Status** | $status |
-| **Artifact Name** | ``$artifactName`` |
-| **Executable Size** | $exeSizeMB MB |
-| **Archive Size** | $zipSizeMB MB |
-| **Run Number** | #${{ github.run_number }} |
-
-### Build Configuration
-- **Target**: Windows 11 x64
-- **Compiler**: MSVC (Visual Studio 2022)
-- **C++ Standard**: C++20
-- **Runtime**: Static CRT (/MT)
-- **Optimization**: /O2 (Release)
-
-### Download
-Download the artifact from the **Artifacts** section at the bottom of this workflow run.
-"@
+          ### Build Configuration
+          - **Target**: Windows 11 x64
+          - **Compiler**: MSVC (Visual Studio 2022)
+          - **C++ Standard**: C++20
+          - **Runtime**: Static CRT (/MT)
+          - **Optimization**: /O2 (Release)
           
-          $summary | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8
+          ### Download
+          Download the artifact from the **Artifacts** section at the bottom of this workflow run.
+          "@ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8
