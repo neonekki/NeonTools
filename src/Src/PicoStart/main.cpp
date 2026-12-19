@@ -138,6 +138,7 @@ static struct {
   wuc::SpriteVisual prefView{nullptr};
   float prefH = 0, prefScroll = 0;
   bool picking = false;  // a color dialog is open; losing focus to it keeps the menu open
+  ULONGLONG openTime = 0;  // tick count when Show() was called; suppresses immediate deactivation
   // Mouse: text selection in the search box, tile dragging.
   bool selecting = false, pressed = false, dragging = false, merge = false;
   bool showOnLoad = false, hc = false;  // hc: Windows high contrast is on
@@ -2154,6 +2155,8 @@ static void Show(HMONITOR mon = nullptr) {  // the Start button's monitor; the c
   FindStartButton();  // then refreshed, in case taskbar icons moved it
   SetFocus(g.edit);
   g.shown = true;
+  g.openTime = GetTickCount64();  // suppress WM_ACTIVATE WA_INACTIVE for a short window
+  OutputDebugStringW(L"[PicoStart] Show() completed\n");
   g.focusLook = false;
   if (g.underline) g.underline.StopAnimation(L"Scale"), g.underline.Scale({0, 1, 1});
   UpdateSearchBar();
@@ -2209,8 +2212,10 @@ static void StartLoad() {
 }
 
 static void Hide() {
+  OutputDebugStringW(L"[PicoStart] Hide() called\n");
   if (!g.shown) return;
   g.shown = false;
+  g.openTime = 0;
   if (GetCapture() == g.hwnd) ReleaseCapture();
   g.selecting = g.pressed = false;
   EndDrag(false);
@@ -2414,6 +2419,9 @@ struct Access : IAccessible {
 // From PicoHook.dll. wParam bit 1: the menu was open when the Start button was pressed. That press took focus and closed
 // it, so the click must not open it again.
 static void Toggle(HMONITOR mon, WPARAM how) {
+  wchar_t dbg[128];
+  swprintf_s(dbg, L"[PicoStart] Toggle(how=%llu) shown=%d\n", (unsigned long long)how, g.shown);
+  OutputDebugStringW(dbg);
   if (g.shown || (how & 2)) return Hide();
   Show(mon);
 }
@@ -2517,7 +2525,10 @@ static void TrayMenu() {
 
 static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   static const UINT toggleMsg = RegisterWindowMessageW(L"PicoStart.Toggle"), taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
-  if (msg == toggleMsg) return Toggle(MonitorFromWindow(HWND(lp), MONITOR_DEFAULTTOPRIMARY), wp), 1;
+  if (msg == toggleMsg) {
+    OutputDebugStringW(L"[PicoStart] toggleMsg received from hook\n");
+    return Toggle(MonitorFromWindow(HWND(lp), MONITOR_DEFAULTTOPRIMARY), wp), 1;
+  }
   if (msg == taskbarCreated) {  // explorer restarted: the tray icon and explorer's copy of the DLL are gone
     Tray(NIM_ADD);
     if (g.set.enabled) Inject();
@@ -2545,11 +2556,24 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       else if (wp == 12 && PrivateMemory() > kIdleFloor + (4 << 20)) Trim();  // grew back while closed
       return 0;
     case WM_HOTKEY:
+      OutputDebugStringW(L"[PicoStart] WM_HOTKEY (Ctrl+Alt+Z)\n");
       g.shown ? Hide() : Show();
       return 0;
-    case WM_ACTIVATE:
-      if (LOWORD(wp) == WA_INACTIVE && !g.picking && g.shown) Hide();
+    case WM_ACTIVATE: {
+      const bool inactive = LOWORD(wp) == WA_INACTIVE;
+      const ULONGLONG elapsed = GetTickCount64() - g.openTime;
+      wchar_t dbg[128];
+      swprintf_s(dbg, L"[PicoStart] WM_ACTIVATE %s, shown=%d, elapsed=%llums\n",
+                 inactive ? L"INACTIVE" : L"ACTIVE", g.shown, elapsed);
+      OutputDebugStringW(dbg);
+      // Suppress deactivation within 200ms of Show() to avoid the click-open race:
+      // the mouse-up on the Start button can trigger a focus change that arrives after Show() runs.
+      if (inactive && !g.picking && g.shown && elapsed > 200) {
+        OutputDebugStringW(L"[PicoStart] Hide() from WM_ACTIVATE\n");
+        Hide();
+      }
       return 0;
+    }
     case WM_SETCURSOR:
       if (LOWORD(lp) == HTCLIENT) {
         POINT p;
