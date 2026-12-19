@@ -2,13 +2,20 @@
 // WH_GETMESSAGE hook (HookInject). Inside explorer it:
 // - stops twinui.dll registering the Win and Ctrl+Esc shell hotkeys, so Windows sends Progman WM_SYSCOMMAND SC_TASKLIST instead;
 // - eats that message on Progman's thread and toggles PicoStart (the Win key);
-// - lets Start button clicks through, so Windows plays the button's own hover, press and release, then eats the message the
-//   button posts to Progman to open the stock menu, and toggles PicoStart instead.
+// - lets Start button clicks through, so Windows plays the button's own hover, press and release, then catches the stock menu
+//   being opened and toggles PicoStart instead. Builds differ in how the button opens it, so both ways are caught:
+//   a message the button posts to Progman (kStartClick, build 26300), and the immersive launcher's ShowStartView (older builds).
 // Explorer never waits on PicoStart: it posts one message, or starts PicoStart.exe when the menu window is missing.
+// Everything it does goes to %LOCALAPPDATA%\PicoStart\picostart.log (picolog.h).
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <objbase.h>
+#include <servprov.h>
 #include <string.h>
 #include <wchar.h>
+#include "picolog.h"
+
+#define LOG(...) PicoLog(L"hook", __VA_ARGS__)
 
 static HMODULE g_self;
 static HHOOK g_prog, g_mouse;
@@ -16,10 +23,20 @@ static void** g_slot;  // twinui's import of ShellRegisterHotKey, while patched
 static FARPROC g_real;  // user32's ShellRegisterHotKey
 static HWND g_down;     // taskbar that got the last left button down
 static bool g_on, g_openAtDown;
-// Posted to Progman by a Start button click, after the button's own press animation (wParam 1; seen on builds 26100 to 26300).
+static ULONGLONG g_lastStart;  // tick of the last Start button toggle
+static HANDLE g_patcher;       // the thread patching the launcher
+static int g_progmanLogged;
+// Posted to Progman by a Start button click, after the button's own press animation (wParam 1; build 26300).
 constexpr UINT kStartClick = WM_USER + 0x133;
 static UINT g_toggleMsg, g_unhookMsg;
 constexpr wchar_t kProp[] = L"PicoStart.Hooked";  // on Shell_TrayWnd: one copy of the hook per explorer
+
+static void Patch(void** slot, void* to) {
+  DWORD old;
+  VirtualProtect(slot, sizeof *slot, PAGE_READWRITE, &old);
+  InterlockedExchangePointer(slot, to);
+  VirtualProtect(slot, sizeof *slot, old, &old);
+}
 
 // ---- the Win key: twinui registers it with user32's ShellRegisterHotKey (ordinal 2671, not exported by name)
 
@@ -29,8 +46,8 @@ static BOOL WINAPI NoStartKeys(HWND hwnd, int id, UINT mods, UINT vk, HWND targe
   return reinterpret_cast<RegisterFn>(g_real)(hwnd, id, mods, vk, target);
 }
 static void NTAPI DropStartKeys(ULONG_PTR) {  // runs on the thread that registered them: ids 1 and 2 are Win and Ctrl+Esc
-  UnregisterHotKey(nullptr, 1);
-  UnregisterHotKey(nullptr, 2);
+  const BOOL win = UnregisterHotKey(nullptr, 1), ctrlEsc = UnregisterHotKey(nullptr, 2);
+  LOG(L"stock Win and Ctrl+Esc hotkeys dropped: %d %d", win, ctrlEsc);
 }
 
 // The IAT slot through which `module` calls `ordinal` of `dll`, from the normal or the delay-load import table.
@@ -53,12 +70,6 @@ static void** ImportSlot(HMODULE module, char const* dll, WORD ordinal) {
       if (auto s = find(d->DllNameRVA, d->ImportAddressTableRVA, d->ImportNameTableRVA)) return s;
   return nullptr;
 }
-static void Patch(void** slot, void* to) {
-  DWORD old;
-  VirtualProtect(slot, sizeof *slot, PAGE_READWRITE, &old);
-  InterlockedExchangePointer(slot, to);
-  VirtualProtect(slot, sizeof *slot, old, &old);
-}
 
 // ---- telling PicoStart
 
@@ -68,26 +79,92 @@ static void Toggle(HWND taskbar, WPARAM how) {
     DWORD pid = 0;
     GetWindowThreadProcessId(menu, &pid);
     AllowSetForegroundWindow(pid);  // explorer owns the input, so it can let the menu take focus
-    PostMessageW(menu, g_toggleMsg, how, LPARAM(taskbar));
+    const BOOL ok = PostMessageW(menu, g_toggleMsg, how, LPARAM(taskbar));
+    LOG(L"toggle %llu posted to PicoStart (pid %lu): %d, error %lu", static_cast<unsigned long long>(how), pid, ok, ok ? 0 : GetLastError());
     return;
   }
   // shortcut: a hung PicoStart gets the message late; the stock menu is no fallback since Enabled blocks its host
   wchar_t exe[MAX_PATH], cmd[MAX_PATH + 24] = L"\"";
   const DWORD n = GetModuleFileNameW(g_self, exe, MAX_PATH);
   wchar_t* slash = wcsrchr(exe, L'\\');
-  if (!n || n == MAX_PATH || !slash || wcscpy_s(slash + 1, MAX_PATH - (slash + 1 - exe), L"PicoStart.exe")) return;
+  if (!n || n == MAX_PATH || !slash || wcscpy_s(slash + 1, MAX_PATH - (slash + 1 - exe), L"PicoStart.exe")) return LOG(L"toggle: no PicoStart.exe path");
   wcscat_s(cmd, exe);
   wcscat_s(cmd, L"\" -hooked -show");  // opens once loaded
   STARTUPINFOW si{sizeof si};
   PROCESS_INFORMATION pi;
   AllowSetForegroundWindow(ASFW_ANY);
-  if (CreateProcessW(exe, cmd, nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) CloseHandle(pi.hThread), CloseHandle(pi.hProcess);
+  if (CreateProcessW(exe, cmd, nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+    LOG(L"toggle: PicoStart was not running, started %s (pid %lu)", exe, pi.dwProcessId);
+    CloseHandle(pi.hThread), CloseHandle(pi.hProcess);
+  } else {
+    LOG(L"toggle: PicoStart was not running, starting %s failed, error %lu", exe, GetLastError());
+  }
+}
+
+// The Start button was clicked (or tapped, or pressed with the keyboard), by either route.
+static void StartPressed(wchar_t const* via) {
+  const ULONGLONG now = GetTickCount64();
+  if (now - g_lastStart < 300) return LOG(L"Start button via %s: same press as the last one, ignored", via);
+  g_lastStart = now;
+  HWND menu = FindWindowW(L"PicoStart.Menu", nullptr);
+  const bool open = g_down ? g_openAtDown : menu && IsWindowVisible(menu);
+  LOG(L"Start button via %s, menu was %s", via, open ? L"open" : L"closed");
+  Toggle(g_down ? g_down : FindWindowW(L"Shell_TrayWnd", nullptr), open ? 2 : 0);
+  g_down = nullptr;
+}
+
+// ---- the immersive launcher: builds that do not post kStartClick open the stock menu through its ShowStartView
+// (IImmersiveLauncher, vtable slot 3, as in ExplorerPatcher). Build 26300 does not serve it (QueryService: E_NOTIMPL).
+
+static const CLSID kImmersiveShell = {0xc2f03a33, 0x21f5, 0x47fa, {0xb4, 0xbb, 0x15, 0x63, 0x62, 0xa2, 0xf2, 0x39}};
+static const GUID kLauncherService = {0x6f86e01c, 0xc649, 0x4d61, {0xbe, 0x23, 0xf1, 0x32, 0x2d, 0xde, 0xca, 0x9d}};
+static const IID kLauncher = {0xd8d60399, 0xa0f1, 0xf987, {0x55, 0x51, 0x32, 0x1f, 0xd1, 0xb4, 0x98, 0x64}};
+static void** g_showSlot;  // the launcher's ShowStartView, while patched
+static void* g_realShow;
+
+static HRESULT STDMETHODCALLTYPE ShowStartView(void*, int method, int flags) {
+  LOG(L"launcher ShowStartView(method %d, flags %d)", method, flags);
+  StartPressed(L"launcher");
+  return S_OK;  // the stock menu stays closed; its host is blocked anyway
+}
+
+static DWORD WINAPI PatchLauncher(void*) {  // a thread of its own: explorer's threads never wait on COM here
+  const HRESULT init = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+  IServiceProvider* shell = nullptr;
+  IUnknown* launcher = nullptr;
+  HRESULT hr = CoCreateInstance(kImmersiveShell, nullptr, CLSCTX_LOCAL_SERVER, IID_PPV_ARGS(&shell));
+  if (SUCCEEDED(hr)) hr = shell->QueryService(kLauncherService, kLauncher, reinterpret_cast<void**>(&launcher));
+  if (FAILED(hr) || !launcher) {
+    LOG(L"launcher not served (0x%08X): the Start button must post kStartClick", static_cast<unsigned>(hr));
+  } else {
+    void** slot = *reinterpret_cast<void***>(launcher) + 3;
+    HMODULE owner = nullptr;
+    wchar_t path[MAX_PATH] = L"?";
+    if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, static_cast<LPCWSTR>(*slot), &owner))
+      GetModuleFileNameW(owner, path, MAX_PATH);
+    wchar_t const* name = wcsrchr(path, L'\\') ? wcsrchr(path, L'\\') + 1 : path;
+    // Only explorer's own launcher: a COM proxy (another apartment) has a vtable in combase, and patching that would be wrong.
+    if (_wcsnicmp(name, L"twinui", 6)) {
+      LOG(L"launcher's ShowStartView is in %s, not twinui: not patched", name);
+    } else if (g_on && !g_showSlot) {
+      g_realShow = *slot;
+      g_showSlot = slot;
+      Patch(slot, reinterpret_cast<void*>(ShowStartView));
+      LOG(L"launcher's ShowStartView in %s patched", name);
+    }
+  }
+  if (launcher) launcher->Release();
+  if (shell) shell->Release();
+  if (SUCCEEDED(init)) CoUninitialize();
+  return 0;
 }
 
 // ---- leaving explorer
 
 static DWORD WINAPI Unload(void*) {
+  if (g_patcher) WaitForSingleObject(g_patcher, 10000);
   Sleep(1000);  // lets hook calls already running on explorer's threads return before the code goes away
+  LOG(L"unloaded");
   FreeLibraryAndExitThread(g_self, 0);
 }
 static void Leave() {
@@ -97,9 +174,14 @@ static void Leave() {
   UnhookWindowsHookEx(g_mouse);
   if (HWND tray = FindWindowW(L"Shell_TrayWnd", nullptr)) RemovePropW(tray, kProp);
   // The Win key opens Windows' own menu again: without its hotkey Windows sends SC_TASKLIST, which Progman handles.
-  const bool ours = g_slot && *g_slot == reinterpret_cast<void*>(NoStartKeys);
-  if (ours) Patch(g_slot, reinterpret_cast<void*>(g_real));
-  if (!g_slot || ours)  // another program chained after this patch still calls in here: stay loaded
+  const bool keys = g_slot && *g_slot == reinterpret_cast<void*>(NoStartKeys);
+  const bool show = g_showSlot && *g_showSlot == reinterpret_cast<void*>(ShowStartView);
+  if (keys) Patch(g_slot, reinterpret_cast<void*>(g_real));
+  if (show) Patch(g_showSlot, g_realShow), g_showSlot = nullptr;
+  // another program chained after a patch still calls in here: stay loaded
+  const bool chained = (g_slot && !keys) || (g_showSlot && !show);
+  LOG(L"leaving explorer%s", chained ? L", staying loaded: another program patched after PicoHook" : L"");
+  if (!chained)
     if (HANDLE t = CreateThread(nullptr, 0, Unload, nullptr, 0, nullptr)) CloseHandle(t);
 }
 
@@ -110,23 +192,25 @@ static LRESULT CALLBACK ProgmanHook(int code, WPARAM wp, LPARAM lp) {
     MSG* m = reinterpret_cast<MSG*>(lp);
     if (m->message == WM_SYSCOMMAND && (m->wParam & 0xfff0) == SC_TASKLIST) {  // the Win key or Ctrl+Esc
       m->message = WM_NULL;
+      LOG(L"Win key");
       Toggle(FindWindowW(L"Shell_TrayWnd", nullptr), 1);
     } else if (m->message == kStartClick && m->hwnd == GetShellWindow()) {  // the Start button, by mouse, touch, pen or keyboard
       m->message = WM_NULL;
-      HWND menu = FindWindowW(L"PicoStart.Menu", nullptr);
-      const bool open = g_down ? g_openAtDown : menu && IsWindowVisible(menu);
-      Toggle(g_down ? g_down : FindWindowW(L"Shell_TrayWnd", nullptr), open ? 2 : 0);
-      g_down = nullptr;
+      StartPressed(L"Progman message");
     } else if (m->message == g_unhookMsg) {
       m->message = WM_NULL;
       Leave();
+    } else if (m->message >= WM_USER && m->message < WM_APP && m->hwnd == GetShellWindow() && g_progmanLogged++ < 200) {
+      // shows which message a build's Start button posts, if it is a new one (the first 200, so it cannot fill the log)
+      LOG(L"Progman got WM_USER+0x%X (wParam 0x%llX, lParam 0x%llX)", m->message - WM_USER, static_cast<unsigned long long>(m->wParam),
+          static_cast<unsigned long long>(m->lParam));
     }
   }
   return CallNextHookEx(nullptr, code, wp, lp);
 }
 
-// Watches left presses on the taskbars without eating them. The Start button's click arrives later as kStartClick, and by
-// then the press has taken focus from an open PicoStart, closing it: remembering that it was open keeps the click from reopening it.
+// Watches left presses on the taskbars without eating them. The Start button's click arrives later, and by then the press
+// has taken focus from an open PicoStart, closing it: remembering that it was open keeps the click from reopening it.
 static LRESULT CALLBACK MouseHook(int code, WPARAM wp, LPARAM lp) {
   if (code == HC_ACTION && (wp == WM_LBUTTONDOWN || wp == WM_NCLBUTTONDOWN)) {
     HWND bar = GetAncestor(reinterpret_cast<MOUSEHOOKSTRUCT*>(lp)->hwnd, GA_ROOT);
@@ -141,23 +225,36 @@ static LRESULT CALLBACK MouseHook(int code, WPARAM wp, LPARAM lp) {
 }
 
 static void Enter() {
+  wchar_t path[MAX_PATH] = L"?";
+  GetModuleFileNameW(g_self, path, MAX_PATH);
   HWND tray = FindWindowW(L"Shell_TrayWnd", nullptr), prog = GetShellWindow();
-  if (!tray || !prog || GetPropW(tray, kProp)) return;  // another copy already runs in this explorer
-  wchar_t path[MAX_PATH];
-  if (!GetModuleFileNameW(g_self, path, MAX_PATH) || !LoadLibraryW(path)) return;  // pinned: PicoStart removes the injection hook
+  if (!tray || !prog) return LOG(L"%s: no taskbar (%p) or Progman (%p) yet", path, tray, prog);
+  if (HANDLE other = GetPropW(tray, kProp)) {  // another copy already runs in this explorer
+    wchar_t otherPath[MAX_PATH] = L"?";
+    GetModuleFileNameW(static_cast<HMODULE>(other), otherPath, MAX_PATH);
+    return LOG(L"%s %s not started: explorer already runs %s%s", PICOSTART_VERSION, path, otherPath,
+               other == g_self ? L"" : L" (an older copy: restart the PC to drop it)");
+  }
+  if (!LoadLibraryW(path)) return LOG(L"%s: pinning failed, error %lu", path, GetLastError());  // PicoStart removes the injection hook
   g_toggleMsg = RegisterWindowMessageW(L"PicoStart.Toggle");
   g_unhookMsg = RegisterWindowMessageW(L"PicoStart.Unhook");
   g_prog = SetWindowsHookExW(WH_GETMESSAGE, ProgmanHook, nullptr, GetWindowThreadProcessId(prog, nullptr));
   g_mouse = SetWindowsHookExW(WH_MOUSE, MouseHook, nullptr, GetCurrentThreadId());
   g_on = true;
   SetPropW(tray, kProp, HANDLE(g_self));
+  LOG(L"%s %s in explorer: Progman hook %p, mouse hook %p", PICOSTART_VERSION, path, g_prog, g_mouse);
+  if (g_patcher) CloseHandle(g_patcher);
+  g_patcher = CreateThread(nullptr, 0, PatchLauncher, nullptr, 0, nullptr);
   g_real = GetProcAddress(GetModuleHandleW(L"user32.dll"), MAKEINTRESOURCEA(2671));
   HMODULE twinui = GetModuleHandleW(L"twinui.dll");
-  if (!g_real || !twinui || !(g_slot = ImportSlot(twinui, "user32.dll", 2671))) return;
+  if (!g_real || !twinui || !(g_slot = ImportSlot(twinui, "user32.dll", 2671)))
+    return LOG(L"Win key hotkey not patched: ShellRegisterHotKey %p, twinui %p, import %p", g_real, twinui, g_slot);
   Patch(g_slot, reinterpret_cast<void*>(NoStartKeys));
   // twinui registered the keys at sign-in already: drop them on its own thread
-  if (HWND shell = FindWindowW(L"ApplicationManager_ImmersiveShellWindow", nullptr))
-    if (HANDLE t = OpenThread(THREAD_SET_CONTEXT, FALSE, GetWindowThreadProcessId(shell, nullptr))) QueueUserAPC(DropStartKeys, t, 0), CloseHandle(t);
+  HWND shell = FindWindowW(L"ApplicationManager_ImmersiveShellWindow", nullptr);
+  HANDLE t = shell ? OpenThread(THREAD_SET_CONTEXT, FALSE, GetWindowThreadProcessId(shell, nullptr)) : nullptr;
+  if (t) QueueUserAPC(DropStartKeys, t, 0), CloseHandle(t);
+  LOG(L"Win key hotkey patched; immersive shell window %p, thread %s", shell, t ? L"queued" : L"not found");
 }
 
 // PicoStart.exe's injection hook on the taskbar thread. The first message sets everything up; then PicoStart is told to remove

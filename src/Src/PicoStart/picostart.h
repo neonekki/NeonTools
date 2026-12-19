@@ -16,6 +16,9 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include "picolog.h"
+
+#define LOG(...) PicoLog(L"app", __VA_ARGS__)
 
 namespace wuc = winrt::Windows::UI::Composition;
 using winrt::Windows::Foundation::Numerics::float2;
@@ -124,12 +127,17 @@ struct Settings {
 };
 Settings LoadSettings();  // defaults when missing; a damaged file is kept as settings.json.bak
 void SaveSettings(Settings const& s);
+bool EnableFirstRun();  // no settings yet: writes ones with Enabled on, keeping first-run pins; false if settings exist
 
 // install.cpp: per-user install to %LOCALAPPDATA%\Programs\PicoStart. Both return the process exit code.
 int Install();
 int Uninstall();
-// Blocks (on = false) or restores the stock Start and Search hosts. Needs admin: run as `PicoStart.exe -stock off|on`.
-int Stock(bool on);
+// Blocks (on = false) or restores the stock Start and Search hosts. Needs admin: run as `PicoStart.exe -stock off|on|defer`.
+// kill: also stop the running hosts (off). `defer` blocks without stopping them, so Windows' menu works until the restart.
+int Stock(bool on, bool kill = true);
+bool StockBlocked();                    // PicoStart's block on the stock Start host is in place
+std::wstring ExeDir();                  // the folder of this exe
+void CleanOld(std::wstring const& dir); // deletes files an upgrade renamed to *.old once nothing has them loaded
 bool RunElevated(wchar_t const* args);  // runs this exe as admin and waits; false if refused or failed
 bool StockMenuPresent();                // Windows' own Start menu files exist (debloat tools often delete them)
 void UnhookOld();                       // asks an older PicoStart's Open-Shell DLL to leave explorer.exe

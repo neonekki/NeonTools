@@ -74,6 +74,15 @@ Settings LoadSettings() {
   return s;
 }
 
+// Only "enabled": the rest stays at its defaults, and with no pins saved the first start still adds the first-run pins.
+bool EnableFirstRun() {
+  const std::wstring dir = Folder(), file = dir + L"\\settings.json";
+  if (dir.empty() || GetFileAttributesW(file.c_str()) != INVALID_FILE_ATTRIBUTES) return false;
+  CreateDirectoryW(dir.c_str(), nullptr);
+  std::ofstream(file, std::ios::binary) << R"({"version": 2, "enabled": true})";
+  return true;
+}
+
 void SaveSettings(Settings const& s) {
   json pins = json::array();
   for (auto const& p : s.pins) {

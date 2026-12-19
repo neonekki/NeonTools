@@ -375,3 +375,10 @@ Start button, compact view, motion and Windows colors (2026-12-19):
 - Animations dropdown (`motion`, replaces the Animations switch and style): Instant, Calm, Bouncy, Pop (spring zoom), Cascade (tiles pop in one by one), Jelly (stretch and wobble). Springy styles also overshoot on hover, pages and popups. Every style has press feedback (the highlight and tiles sink, then pop back). The window has 32 DIPs of extra room around the panel so overshoot is not cut off.
 - Colors: a first "Windows" swatch in Theme (theme 4: follows dark or light Windows mode) and in Accent color (`windowsAccent`: Windows' accent, AccentLight2 on dark and AccentDark1 on light).
 - Testing rule: never send WM_CLOSE to explorer's "Critical Error" Shell_Dialog. Closing it signs out or restarts the PC (it did on 2026-12-19).
+
+Installer, launcher hook and logs (0.4.1, 2026-12-19):
+- 0.4.0 broke on a friend's build 26200 (0.3.1 works there). Likely cause: 26200 opens Start through the immersive launcher, not `WM_USER + 0x133`, so the click reached the blocked stock host. Unconfirmed until his log comes back.
+- PicoHook now also patches the launcher's ShowStartView (IImmersiveLauncher, slot 3, SID {6F86E01C-C649-4D61-BE23-F1322DDECA9D}) when explorer serves it, only if the vtable is in a twinui module; Leave() restores it. A 300 ms guard stops one click toggling twice. It also logs the first 200 unknown WM_USER messages Progman gets.
+- Installer: unhooks, closes then kills any other PicoStart.exe, logs whether explorer still holds the DLL, copies (renaming a locked file to *.old, deleted at the next start), blocks the stock host without stopping it (`-stock defer`, one admin prompt, skipped when already blocked), turns Enabled on for a first install only, then asks to restart. It no longer starts PicoStart: that happens at sign-in.
+- Log: %LOCALAPPDATA%\PicoStart\picostart.log, from both PicoStart.exe ("app") and PicoHook.dll in explorer ("hook"); crashes log the module offset.
+- Not checked: the launcher patch on any real 26100/26200 machine, a full install and restart.

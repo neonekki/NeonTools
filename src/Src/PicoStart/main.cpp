@@ -2168,7 +2168,6 @@ static void Show(HMONITOR mon = nullptr) {  // the Start button's monitor; the c
   SetFocus(g.edit);
   g.shown = true;
   g.openTime = GetTickCount64();  // suppress WM_ACTIVATE WA_INACTIVE for a short window
-  OutputDebugStringW(L"[PicoStart] Show() completed\n");
   g.focusLook = false;
   if (g.underline) g.underline.StopAnimation(L"Scale"), g.underline.Scale({0, 1, 1});
   UpdateSearchBar();
@@ -2248,7 +2247,6 @@ static void StartLoad() {
 }
 
 static void Hide() {
-  OutputDebugStringW(L"[PicoStart] Hide() called\n");
   if (!g.shown) return;
   g.shown = false;
   g.openTime = 0;
@@ -2464,9 +2462,7 @@ struct Access : IAccessible {
 // From PicoHook.dll. wParam bit 1: the menu was open when the Start button was pressed. That press took focus and closed
 // it, so the click must not open it again.
 static void Toggle(HMONITOR mon, WPARAM how) {
-  wchar_t dbg[128];
-  swprintf_s(dbg, L"[PicoStart] Toggle(how=%llu) shown=%d\n", (unsigned long long)how, g.shown);
-  OutputDebugStringW(dbg);
+  LOG(L"toggle %llu from the hook, menu %s", static_cast<unsigned long long>(how), g.shown ? L"open" : L"closed");
   if (g.shown || (how & 2)) return Hide();
   Show(mon);
 }
@@ -2480,13 +2476,14 @@ static void Inject() {  // loads PicoHook.dll into explorer's taskbar thread
   HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
   const bool explorer = process && QueryFullProcessImageNameW(process, 0, path, &size) && !_wcsicmp(wcsrchr(path, L'\\') + 1, L"explorer.exe");
   if (process) CloseHandle(process);
-  if (!explorer || g.inject) return;  // another shell, or already injecting
+  if (!explorer || g.inject) return LOG(L"inject: %s", g.inject ? L"already injecting" : L"the taskbar is not explorer's");  // another shell, or already injecting
   GetModuleFileNameW(nullptr, path, MAX_PATH);
   wcscpy_s(wcsrchr(path, L'\\') + 1, MAX_PATH - (wcsrchr(path, L'\\') + 1 - path), L"PicoHook.dll");
   // Mapped only to hand its hook procedure to Windows; the DLL runs in explorer, never here.
   g.dll = LoadLibraryExW(path, nullptr, DONT_RESOLVE_DLL_REFERENCES);
   auto proc = g.dll ? reinterpret_cast<HOOKPROC>(GetProcAddress(g.dll, "HookInject")) : nullptr;
   g.inject = proc ? SetWindowsHookExW(WH_GETMESSAGE, proc, g.dll, thread) : nullptr;
+  LOG(L"inject %s into explorer (pid %lu, thread %lu): dll %p, hook %p, error %lu", path, pid, thread, g.dll, g.inject, g.inject ? 0 : GetLastError());
   if (g.inject) PostMessageW(tray, WM_NULL, 0, 0);  // the hook runs on the next message
   else if (g.dll) FreeLibrary(g.dll), g.dll = nullptr;
 }
@@ -2494,6 +2491,7 @@ static void Inject() {  // loads PicoHook.dll into explorer's taskbar thread
 // The DLL pins itself in explorer, then posts WM_CLEAR to this window so the injection hook can go.
 static LRESULT CALLBACK HookWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   if (msg == WM_CLEAR && g.inject) {
+    LOG(L"the hook is in explorer; injection hook removed");
     UnhookWindowsHookEx(g.inject);
     FreeLibrary(g.dll);
     g.inject = nullptr;
@@ -2520,6 +2518,7 @@ static void Hook() {
 // Enabled on: block the stock Start and search hosts (one admin prompt) and hook explorer.
 // Enabled off: unblock them and unhook; Windows starts its own menu again on the next Win key press.
 static void SetEnabled(bool on) {
+  LOG(L"Enabled %s", on ? L"on" : L"off");
   if (!RunElevated(on ? L"-stock off" : L"-stock on")) {
     MessageBoxW(nullptr, on ? L"PicoStart needs administrator rights to turn off the Windows Start menu and search hosts."
                             : L"PicoStart needs administrator rights to turn the Windows Start menu and search hosts back on.",
@@ -2572,10 +2571,10 @@ static void TrayMenu() {
 static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   static const UINT toggleMsg = RegisterWindowMessageW(L"PicoStart.Toggle"), taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
   if (msg == toggleMsg) {
-    OutputDebugStringW(L"[PicoStart] toggleMsg received from hook\n");
     return Toggle(MonitorFromWindow(HWND(lp), MONITOR_DEFAULTTOPRIMARY), wp), 1;
   }
   if (msg == taskbarCreated) {  // explorer restarted: the tray icon and explorer's copy of the DLL are gone
+    LOG(L"explorer restarted");
     Tray(NIM_ADD);
     if (g.set.enabled) Inject();
     return 0;
@@ -2595,20 +2594,14 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       else if (wp == 12 && PrivateMemory() > kIdleFloor + (4 << 20)) Trim();  // grew back while closed
       return 0;
     case WM_HOTKEY:
-      OutputDebugStringW(L"[PicoStart] WM_HOTKEY (Ctrl+Alt+Z)\n");
       g.shown ? Hide() : Show();
       return 0;
     case WM_ACTIVATE: {
       const bool inactive = LOWORD(wp) == WA_INACTIVE;
       const ULONGLONG elapsed = GetTickCount64() - g.openTime;
-      wchar_t dbg[128];
-      swprintf_s(dbg, L"[PicoStart] WM_ACTIVATE %s, shown=%d, elapsed=%llums\n",
-                 inactive ? L"INACTIVE" : L"ACTIVE", g.shown, elapsed);
-      OutputDebugStringW(dbg);
       // Suppress deactivation within 200ms of Show() to avoid the click-open race:
       // the mouse-up on the Start button can trigger a focus change that arrives after Show() runs.
       if (inactive && !g.picking && g.shown && elapsed > 200) {
-        OutputDebugStringW(L"[PicoStart] Hide() from WM_ACTIVATE\n");
         Hide();
       }
       return 0;
@@ -2773,11 +2766,46 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
+// Crashes end up in the log: the exception and the module offset where it happened (match it against PicoStart.pdb).
+static LONG WINAPI Crashed(EXCEPTION_POINTERS* e) {
+  void* at = e->ExceptionRecord->ExceptionAddress;
+  HMODULE m = nullptr;
+  wchar_t name[MAX_PATH] = L"?";
+  if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, static_cast<LPCWSTR>(at), &m))
+    GetModuleFileNameW(m, name, MAX_PATH);
+  LOG(L"crash: exception 0x%08lX at %s+0x%llX", e->ExceptionRecord->ExceptionCode, name,
+      static_cast<unsigned long long>(static_cast<char*>(at) - reinterpret_cast<char*>(m)));
+  return EXCEPTION_CONTINUE_SEARCH;
+}
+
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
+  SetUnhandledExceptionFilter(Crashed);
+  std::set_terminate([] {
+    try {
+      throw;
+    } catch (winrt::hresult_error const& e) {
+      LOG(L"crash: unhandled error 0x%08X %s", static_cast<unsigned>(e.code()), e.message().c_str());
+    } catch (std::exception const& e) {
+      LOG(L"crash: unhandled exception %hs", e.what());
+    } catch (...) {
+      LOG(L"crash: unhandled exception");
+    }
+    std::abort();
+  });
+  {
+    wchar_t build[16] = L"?", exe[MAX_PATH] = L"?";
+    DWORD size = sizeof build, ubr = 0, ubrSize = sizeof ubr;
+    constexpr wchar_t kNt[] = L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion";
+    RegGetValueW(HKEY_LOCAL_MACHINE, kNt, L"CurrentBuild", RRF_RT_REG_SZ, nullptr, build, &size);
+    RegGetValueW(HKEY_LOCAL_MACHINE, kNt, L"UBR", RRF_RT_REG_DWORD, nullptr, &ubr, &ubrSize);
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    LOG(L"PicoStart %s on Windows build %s.%lu: %s %s", PICOSTART_VERSION, build, ubr, exe, cmd);
+  }
   if (wcsstr(cmd, L"-selftest")) return SelfCheck();
   if (wcsstr(cmd, L"-uninstall")) return Uninstall();
   if (wcsstr(cmd, L"-install")) return Install();
   if (wcsstr(cmd, L"-stock off")) return Stock(false);  // run elevated by SetEnabled
+  if (wcsstr(cmd, L"-stock defer")) return Stock(false, false);  // run elevated by Install
   if (wcsstr(cmd, L"-stock on")) return Stock(true);
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
   // Instant open: Windows slows windowless background processes (EcoQoS). The menu must answer the Win key at full speed.
@@ -2790,11 +2818,13 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
   g.showOnLoad = wcsstr(cmd, L"-show") != nullptr;
   CreateMutexW(nullptr, FALSE, L"PicoStart.Instance");
   if (GetLastError() == ERROR_ALREADY_EXISTS) {
+    LOG(L"already running: %s", FindWindowW(L"PicoStart.Menu", nullptr) ? L"passed the command on, exiting" : L"no menu window yet, exiting");
     if (HWND other = FindWindowW(L"PicoStart.Menu", nullptr); other && quit) PostMessageW(other, WM_CLOSE, 0, 0);
     else if (other && wcsstr(cmd, L"-toggle")) PostMessageW(other, WM_APP_TRAY, 0, NIN_SELECT);  // opens or closes, like the tray icon
     return 0;
   }
   if (quit) return 0;
+  CleanOld(ExeDir());  // what an upgrade moved aside, free now that explorer restarted
   try {
     winrt::init_apartment(winrt::apartment_type::single_threaded);
     DispatcherQueueOptions opts{sizeof opts, DQTYPE_THREAD_CURRENT, DQTAT_COM_STA};
@@ -2845,6 +2875,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
     const UINT toggleMsg = RegisterWindowMessageW(L"PicoStart.Toggle");
     ChangeWindowMessageFilterEx(g.hwnd, toggleMsg, MSGFLT_ALLOW, nullptr);
     Tray(NIM_ADD);
+    LOG(L"menu ready; Enabled %d, stock blocked %d, %s", g.set.enabled, StockBlocked(), hooked ? L"hook already in explorer" : g.set.enabled ? L"hooking now" : L"not hooking");
     if (wcsstr(cmd, L"-enable") && !g.set.enabled) SetEnabled(true);
     else if (g.set.enabled && !hooked) Hook();  // -hooked: the DLL is already in explorer
     if (!g.set.enabled) RegisterHotKey(g.hwnd, 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'Z');
@@ -2857,6 +2888,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
     // Exit now: static Composition objects outliving the dispatcher queue could hang teardown, and settings are already saved.
     ExitProcess(0);
   } catch (winrt::hresult_error const& e) {
+    LOG(L"start failed: 0x%08X %s", static_cast<unsigned>(e.code()), e.message().c_str());
     MessageBoxW(nullptr, e.message().c_str(), L"PicoStart", MB_ICONERROR);
     return 1;
   }

@@ -180,7 +180,7 @@ jobs:
           )
 
           rem The hook PicoStart loads into explorer.exe; the installer ships it beside PicoStart.exe
-          cl /nologo /std:c++20 /O2 /W3 /MT /DUNICODE /D_UNICODE /DNDEBUG /LD /Fo%OBJ%\ /Fe%OUT%\PicoHook.dll picohook.cpp /link user32.lib /NOIMPLIB /NOEXP
+          cl /nologo /std:c++20 /O2 /W3 /MT /DUNICODE /D_UNICODE /DNDEBUG /LD /Fo%OBJ%\ /Fe%OUT%\PicoHook.dll picohook.cpp /link user32.lib ole32.lib /NOIMPLIB /NOEXP
           if errorlevel 1 (
             echo ::error::PicoHook.dll compilation failed
             exit /b 1
@@ -229,7 +229,7 @@ jobs:
           RebootMode=N
           InstallPrompt=Install PicoStart, a lightweight Start menu for Windows 11?
           DisplayLicense=
-          FinishMessage=PicoStart is installed and running. Press the Windows key to open it.
+          FinishMessage=
           TargetName=$target
           FriendlyName=PicoStart Setup
           AppLaunched=PicoStart.exe -install
