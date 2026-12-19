@@ -178,6 +178,13 @@ jobs:
             echo ::error::C++ compilation failed
             exit /b 1
           )
+
+          rem The hook PicoStart loads into explorer.exe; the installer ships it beside PicoStart.exe
+          cl /nologo /std:c++20 /O2 /W3 /MT /DUNICODE /D_UNICODE /DNDEBUG /LD /Fo%OBJ%\ /Fe%OUT%\PicoHook.dll picohook.cpp /link user32.lib /NOIMPLIB /NOEXP
+          if errorlevel 1 (
+            echo ::error::PicoHook.dll compilation failed
+            exit /b 1
+          )
           
           echo.
           echo ========================================

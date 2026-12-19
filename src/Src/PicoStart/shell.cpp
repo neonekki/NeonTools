@@ -88,6 +88,101 @@ std::vector<Entry> LoadRecent(size_t count, int iconPx) {
   return recent;
 }
 
+static bool Less(std::wstring const& a, std::wstring const& b) {
+  return CompareStringEx(LOCALE_NAME_USER_DEFAULT, LINGUISTIC_IGNORECASE | SORT_DIGITSASNUMBERS, a.c_str(), -1, b.c_str(), -1, nullptr, nullptr, 0) ==
+         CSTR_LESS_THAN;
+}
+
+static void Icons(std::vector<Node> const& nodes, std::map<std::wstring, Bitmap>& out) {
+  for (auto& n : nodes) out[n.e.target] = n.e.icon, Icons(n.kids, out);
+}
+
+// Adds dir's shortcuts and folders to `into`. A folder already there from the other Programs folder takes the contents of both.
+static void Walk(std::wstring const& dir, std::vector<Node>& into, IWICImagingFactory* wic, int px, std::map<std::wstring, Bitmap> const& known) {
+  WIN32_FIND_DATAW fd;
+  HANDLE find = FindFirstFileW((dir + L"\\*").c_str(), &fd);
+  if (find == INVALID_HANDLE_VALUE) return;
+  do {
+    const std::wstring_view file = fd.cFileName;
+    const bool folder = fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY;
+    auto ext = [&](wchar_t const* e) {
+      const size_t n = wcslen(e);
+      return file.size() > n && CompareStringOrdinal(file.data() + file.size() - n, int(n), e, int(n), TRUE) == CSTR_EQUAL;
+    };
+    if (file == L"." || file == L".." || (fd.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN) || (!folder && (ext(L".ini") || ext(L".url"))))
+      continue;  // desktop.ini, and web links as in LoadApps
+    const std::wstring path = dir + L"\\" + fd.cFileName;
+    com_ptr<IShellItem> item;
+    PWSTR name = nullptr;  // the shell's name: localized, no .lnk
+    if (FAILED(SHCreateItemFromParsingName(path.c_str(), nullptr, IID_PPV_ARGS(item.put()))) || FAILED(item->GetDisplayName(SIGDN_NORMALDISPLAY, &name)))
+      continue;
+    const std::wstring label = name;
+    CoTaskMemFree(name);
+    auto same = std::find_if(into.begin(), into.end(), [&](Node const& n) {
+      return n.folder == folder && CompareStringOrdinal(n.e.name.c_str(), -1, label.c_str(), -1, TRUE) == CSTR_EQUAL;
+    });
+    if (same != into.end() && !folder) continue;  // the same shortcut in both Programs folders
+    Node* node = same != into.end() ? &*same : nullptr;
+    if (!node) {
+      auto k = known.find(path);
+      node = &into.emplace_back(Node{{label, path}, {}, folder});
+      node->e.icon = k != known.end() && k->second ? k->second : IconOf(wic, item.get(), px);
+    }
+    if (folder) Walk(path, node->kids, wic, px, known);
+  } while (FindNextFileW(find, &fd));
+  FindClose(find);
+}
+
+static void Order(std::vector<Node>& nodes) {  // empty folders out; shortcuts first, then folders, each A to Z
+  std::erase_if(nodes, [](Node const& n) { return n.folder && n.kids.empty(); });
+  std::sort(nodes.begin(), nodes.end(), [](Node const& a, Node const& b) { return a.folder != b.folder ? b.folder : Less(a.e.name, b.e.name); });
+  for (auto& n : nodes) Order(n.kids);
+}
+
+std::vector<Node> LoadPrograms(std::vector<Node> const& old, std::vector<Entry> const& apps, int iconPx) {
+  auto wic = create_instance<IWICImagingFactory>(CLSID_WICImagingFactory);
+  std::map<std::wstring, Bitmap> known;
+  Icons(old, known);
+  std::vector<Node> tree;
+  for (auto id : {&FOLDERID_Programs, &FOLDERID_CommonPrograms}) {
+    PWSTR dir = nullptr;
+    if (SUCCEEDED(SHGetKnownFolderPath(*id, 0, nullptr, &dir))) Walk(dir, tree, wic.get(), iconPx, known);
+    CoTaskMemFree(dir);
+  }
+  for (auto& a : apps)  // Store apps have no shortcut file
+    if (IsPackaged(a.target)) tree.push_back({a});
+  Order(tree);
+  return tree;
+}
+
+std::vector<Usage> LoadUsage() {
+  std::vector<Usage> out;
+  DWORD track = 1, size = sizeof track;  // Settings > Privacy > General: "Let Windows improve Start and search results by tracking app launches"
+  RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", L"Start_TrackProgs", RRF_RT_REG_DWORD, nullptr,
+               &track, &size);
+  HKEY key;
+  if (!track || RegOpenKeyExW(HKEY_CURRENT_USER,
+                              L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\UserAssist\\{CEBFF5CD-ACE2-4F4F-9178-9926F41749EA}\\Count",
+                              0, KEY_READ, &key) != ERROR_SUCCESS)
+    return out;
+  wchar_t name[1024];
+  BYTE data[72];  // Windows 7 and later: run count at 4, last run FILETIME at 60
+  for (DWORD i = 0;; ++i) {
+    DWORD n = ARRAYSIZE(name), bytes = sizeof data;
+    const LSTATUS r = RegEnumValueW(key, i, name, &n, nullptr, nullptr, data, &bytes);
+    if (r == ERROR_NO_MORE_ITEMS) break;
+    if (r != ERROR_SUCCESS || bytes < 68) continue;  // a longer or shorter record is not an app
+    for (wchar_t* c = name; *c; ++c)  // value names are ROT13
+      if ((*c | 32) >= L'a' && (*c | 32) <= L'z') *c = wchar_t((*c | 32) <= L'm' ? *c + 13 : *c - 13);
+    Usage u{name};
+    memcpy(&u.count, data + 4, sizeof u.count);
+    memcpy(&u.time, data + 60, sizeof u.time);
+    if (u.count) out.push_back(std::move(u));
+  }
+  RegCloseKey(key);
+  return out;
+}
+
 void Launch(std::wstring const& target, bool admin) {
   SHELLEXECUTEINFOW sei{sizeof sei};
   sei.lpFile = target.c_str();

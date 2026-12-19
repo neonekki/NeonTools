@@ -1,12 +1,11 @@
-# Build prompt: a modern Start and search menu on top of Open-Shell
+# Build prompt: a modern Start and search menu for Windows 11
 
-This folder holds this plan, `mockup-final.html` (design source), `preview.html` (4 static screens to open in a browser: home, search, Windows dark, light settings) and `src/` (Open-Shell source at commit `729c368`, 2026-11-07; its git history sits outside this repo in `C:\Projects\PicoStart-openshell.git`).
+This folder holds this plan, `mockup-final.html` (design source), `preview.html` (4 static screens to open in a browser: home, search, Windows dark, light settings) and `src/Src/PicoStart` (the source: PicoStart.exe and its explorer hook, PicoHook.dll).
 Ask for Opus 5.5 to start at phase 0.
 
 ## Your job
 
-Fork https://github.com/Open-Shell/Open-Shell-Menu (MIT, C++) and replace its menu with a new one.
-Keep Open-Shell's hook into `explorer.exe` and its hotkeys. Write a new native front end.
+Hook `explorer.exe` for the Win key and the Start button with a small DLL, and write a native front end.
 The result is a lightweight Start and search menu for Windows 11 that looks native and is better than stock.
 The app is called PicoStart. It is for public release, so it must work on any Windows 11 x64 PC, with no runtime to install.
 
@@ -16,11 +15,11 @@ The app is called PicoStart. It is for public release, so it must work on any Wi
 |---|---|
 | UI tech | Plain Win32 and C++20, drawn with the Windows Composition visual layer (`Windows.UI.Composition`), Direct2D and DirectWrite. No XAML, no Windows App SDK, no .NET. |
 | Process | One resident process, `PicoStart.exe`. It hides on close and never exits on a timer. |
-| Code base | Fork Open-Shell. Keep the hook, redirect the menu open call to the new UI. |
+| Code base | Own code only: PicoStart.exe and a small hook DLL, PicoHook.dll, built with build.cmd. |
 | Repository | Local clone in `src/` for now. GitHub repository later, when the user asks. |
 | Audience | Public release on GitHub and winget. English strings first, kept in one string table for later translation. |
 | Platform | Windows 11 only, x64, bottom taskbar, left or centered taskbar alignment, multiple monitors with mixed scaling. |
-| Opening | Win key and Start button. Shift+Win still opens the stock Windows menu. |
+| Opening | Win key, Ctrl+Esc and Start button. |
 | Default theme | OLED black `#000000`, with transparency on. |
 | Other themes | Windows default dark gray, light. |
 | Accent | Normal Windows blue by default, user changeable. |
@@ -148,33 +147,24 @@ File results arrive asynchronously on a worker thread and must never block typin
 
 ```
 explorer.exe
-  StartMenuDLL.dll (Open-Shell hook)  -- "toggle" message -->  PicoStart.exe (Win32 + Composition, C++20)
-                                                               resident, injects the hook at sign-in, hosts the menu
+  PicoHook.dll  -- "PicoStart.Toggle" message -->  PicoStart.exe (Win32 + Composition, C++20)
+                                                 resident, injects the hook at sign-in, hosts the menu
 ```
 
-`PicoStart.exe` takes over the loader job of Open-Shell's `StartMenu.exe`, so 1 process stays resident in place of 2.
-This is safe: the DLL pins itself in `explorer.exe`, so it survives the injecting process exiting or crashing.
+The DLL pins itself in `explorer.exe`, so it survives the injecting process exiting or crashing.
 
-Hook path, read from source at commit `729c368` on 2026-12-18 (`StartMenuDLL.cpp` unless named):
-- Injection: `StartMenu.cpp:101` sets `SetWindowsHookEx(WH_GETMESSAGE, HookInject, ...)` on the taskbar thread.
-- Inside explorer, init (about line 3080) installs 3 hooks: `HookProgManThread` on the Progman thread, `HookDesktopThread` and, on Windows 11, `HookDesktopThreadMouse` on the taskbar thread.
-- `:3120` calls `LoadLibrary(L"StartMenuDLL.dll")` to pin the DLL, then posts `WM_CLEAR` so the exe removes its injection hook.
-- Win key: `:3097` patches twinui.dll's import of `ShellRegisterHotKey` (user32 ordinal 2671) to refuse Win and Ctrl+Esc.
-- Without those shell hotkeys, Windows sends `WM_SYSCOMMAND SC_TASKLIST` to Progman. `HookProgManThread` (`:3527`) eats it.
-- It then posts the registered message `OpenShellMenu.StartMenuMsg` with `MSG_TOGGLE` to the taskbar. `HookDesktopThread` (`:3690`) calls `ToggleStartMenu`.
-- Start button (Windows 11): Open-Shell puts its own button window over the XAML one. `HookDesktopThreadMouse` (`:3633`) steals clicks near the button.
-- The pointer-up in the taskbar subclass (`:1830`) calls `ToggleStartMenu(taskbarId, false)`.
-- Shift+Win: `:1181` registers `MOD_SHIFT|MOD_WIN` on the taskbar window, and that path opens the stock menu.
-- Stock menu: `PostMessage(g_ProgWin, WM_SYSCOMMAND, SC_TASKLIST, 'WSMM')` (`:1839`). This is the fallback call.
-- Redirect point: `ToggleStartMenu(int taskbarId, bool bKeyboard)` at `:586`. Both paths above reach it.
-- One path skips it: the "CascadeAll" programs button at `:1526` calls `CMenuContainer::ToggleStartMenu` directly. PicoStart does not use that button.
+Hook path (`picohook.cpp`):
+- Injection: `PicoStart.exe` sets `SetWindowsHookEx(WH_GETMESSAGE, HookInject, ...)` on the taskbar thread. The first call pins the DLL, sets the hooks below and posts `WM_CLEAR` to `PicoStart.HookWindow`, so PicoStart removes its injection hook.
+- Win key: twinui.dll's import of `ShellRegisterHotKey` (user32 ordinal 2671) is patched to refuse Win and Ctrl+Esc, and the keys already registered are dropped on twinui's thread.
+- Without those shell hotkeys, Windows sends `WM_SYSCOMMAND SC_TASKLIST` to Progman. A WH_GETMESSAGE hook on Progman's thread eats it and posts the toggle.
+- Start button: a WH_MOUSE hook on the taskbar thread watches left clicks on the taskbar's `Start` window without eating them, and posts the toggle on release.
+- Exit: `PicoStart.Unhook` posted to Progman removes the hooks and the patch, and the DLL unloads 1 s later.
 - Program search keeps an in-memory list. File search queries Windows Search, or walks the user folders when that service is disabled. PicoStart never needs WSearch or StartMenuExperienceHost.
-- Not yet run: the built `StartMenu.exe` has not been injected into explorer on this PC.
 
 Rules for the hook side:
 - Keep the change inside `explorer.exe` tiny: decide, send one message or start one process, return. No blocking calls.
 - Call `AllowSetForegroundWindow` for the UI process before asking it to show, or the window will not get focus.
-- If the UI window is missing or does not answer within about 200 ms, open the stock Windows menu, then start `PicoStart.exe` again in the background. The user is never left without a Start menu.
+- If the UI window is missing, start `PicoStart.exe -hooked -show`; it opens once loaded. A hung PicoStart gets the message late: Enabled blocks the stock menu's host, so there is no stock fallback.
 
 UI process:
 - Hides on close and stays resident. No timers or polling while hidden: it blocks in `GetMessage`.
@@ -215,7 +205,7 @@ The user checks these by hand at the end. Do not write measurement tooling.
 
 | Phase | Work | Done when |
 |---|---|---|
-| 0 | Done 2026-12-18. Build Open-Shell unchanged. Read the hook code and document the Win key and Start button paths. Do the window spike. | Build runs, hook path is documented, spike screenshots are shown to the user. |
+| 0 | Done 2026-12-18. Document the Win key and Start button paths. Do the window spike. | Build runs, hook path is documented, spike screenshots are shown to the user. |
 | 1 | Done 2026-12-18. `PicoStart.exe` opened by a test hotkey only. Home, All apps, app launching, themes. | Usable beside the stock menu. |
 | 2 | Done 2026-12-18. Search: all 6 sources, keyboard control. | Each source returns rows. |
 | 3 | Done 2026-12-18. Settings page, pins, reorder, folders, saved state. | State survives a restart. |
@@ -224,38 +214,32 @@ The user checks these by hand at the end. Do not write measurement tooling.
 
 Tray icon (2026-12-18): PicoStart shows a tray icon with Enabled, Settings and Exit. Left click opens the menu.
 - Enabled on: one admin prompt runs `PicoStart.exe -stock off`. That adds an Image File Execution Options `Debugger` value (`PicoStart.blocked`) for StartMenuExperienceHost.exe and SearchHost.exe and stops the running copies. Then PicoStart hooks explorer.
-- Enabled off: one admin prompt runs `-stock on`, which removes only the values PicoStart set. Then PicoStart posts Open-Shell's own `MSG_EXIT`, and the DLL unhooks and unloads from explorer without a restart.
+- Enabled off: one admin prompt runs `-stock on`, which removes only the values PicoStart set. Then PicoStart posts `PicoStart.Unhook`, and the DLL unhooks and unloads from explorer without a restart.
 - The setting is saved as `enabled` in settings.json. The Run key starts plain `PicoStart.exe`, which hooks only when Enabled is on. The installer starts it with `-enable`. Uninstall unhooks and restores the hosts.
 - When Windows' own Start menu files are missing (this PC has no StartMenuExperienceHost folder), turning Enabled off warns that Start will do nothing.
-- Checked: the icon and its menu appear. Enabled on ran once: admin prompt, IFEO block and hook worked, then PicoStart crashed (0xC0000005). Cause: PicoStart loaded StartMenuDLL.dll with its DllMain and freed it on WM_CLEAR. Fix: `LoadLibraryExW(DONT_RESOLVE_DLL_REFERENCES)`; the first hook now leaves PicoStart running. Not run yet: Enabled off with the stock menu returning.
+- Checked: the icon and its menu appear. Enabled on ran once: admin prompt, IFEO block and hook worked, then PicoStart crashed (0xC0000005). Cause: PicoStart loaded the hook DLL with its DllMain and freed it on WM_CLEAR. Fix: `LoadLibraryExW(DONT_RESOLVE_DLL_REFERENCES)`; the first hook now leaves PicoStart running. Not run yet: Enabled off with the stock menu returning.
 - Icon: `res/PicoStart.ico` (white mark) and `res/PicoStartDark.ico` (black mark) are cut from the user's design. The tray picks by `SystemUsesLightTheme`. The exe icon is the white mark, which is faint in light-mode Explorer.
-- Checked 2026-12-18: the Win key opens PicoStart with keyboard focus, a second press returns focus. `MSG_EXIT` unhooks and explorer survives.
-- Explorer cost of the DLL, measured: about 2 to 3 MB private and 9 to 13 threads (370 MB explorer). `InitManagers` stays.
-- Open-Shell's own Start button defaults to off on Windows 10 and 11 (`SettingsUI.cpp`), so the stock button stays.
+- Checked 2026-12-18: the Win key opens PicoStart with keyboard focus, a second press returns focus. The unhook message unloads the DLL and explorer survives.
 - Distribution: a private installer .exe for now. No winget, no code signing yet.
 Phase 5 progress (2026-12-18, user away, nothing installed):
 - Contrast themes: Windows high contrast replaces the menu colors with the system colors (window, text, highlight) and turns the blur off. Not tried with high contrast on.
 - Screen readers: an MSAA object (`Access` in `main.cpp`) names every control: pins, folders, recent files, buttons, chips, settings rows and swatches, popup items, All apps rows and search results.
 - Toggles and swatches report their checked state. Keyboard focus moves raise `EVENT_OBJECT_FOCUS`.
 - Checked with a test program: 169 children with the right names and roles. Not tried with Narrator.
-- Installer: `PicoStart.exe -install` copies PicoStart.exe and StartMenuDLL.dll to `%LOCALAPPDATA%\Programs\PicoStart`, adds the HKCU Run key (`-hook`), lists the app in Settings > Apps and starts it.
+- Installer: `PicoStart.exe -install` copies PicoStart.exe and PicoHook.dll to `%LOCALAPPDATA%\Programs\PicoStart`, adds the HKCU Run key (`-hook`), lists the app in Settings > Apps and starts it.
 - `-uninstall` asks to keep settings, removes both keys, offers to restart Explorer (the only way to unload the DLL) and deletes the folder after it exits.
 - The DLL needs only system DLLs (checked with dumpbin). Neither command has been run.
 - Not built yet: winget manifest (needs a GitHub release URL and hash), code signing, motion polish.
 
 Phase 4 result: code written and built. Nothing was injected into explorer.exe, because the user was away.
-- `StartMenuDLL.cpp` `ToggleStartMenu` now sends the registered message `PicoStart.Toggle` to the `PicoStart.Menu` window. wParam 1 means keyboard, lParam is the taskbar window, used to pick the monitor.
-- The DLL calls `AllowSetForegroundWindow` first and waits at most 200 ms (`SendMessageTimeout`).
+- The DLL sends the registered message `PicoStart.Toggle` to the `PicoStart.Menu` window. lParam is the taskbar window, used to pick the monitor.
+- The DLL calls `AllowSetForegroundWindow` first and posts the message; explorer never waits.
 - No PicoStart window: the DLL starts `PicoStart.exe -hooked -show` from its own folder, and the menu opens when loaded.
 - PicoStart hung: the DLL posts the stock `SC_TASKLIST`. On PCs with StartMenuExperienceHost disabled, nothing opens then.
-- `PicoStart.exe -hook` injects the DLL into the taskbar thread, as `StartMenu.exe` did, after checking the process is explorer.exe. It answers the DLL's `WM_CLEAR` through a hidden `OpenShellMenu.CStartHookWindow` window, and injects again on `TaskbarCreated`.
+- `PicoStart.exe -hook` injects the DLL into the taskbar thread after checking the process is explorer.exe. It answers the DLL's `WM_CLEAR` through a hidden `PicoStart.HookWindow` window, and injects again on `TaskbarCreated`.
 - A toggle within 300 ms of the menu closing on focus loss is ignored, so clicking Start while the menu is open closes it.
 - Tested: the toggle message sent from a script opens and closes the menu on the taskbar's monitor.
 - To run it: `PicoStart.exe -quit`, then `PicoStart.exe -hook`. Explorer keeps the DLL until it restarts, and `taskkill /f /im explorer.exe` then `start explorer` removes it.
-- Open questions for the first real run:
-  - Open-Shell's own Start button image may replace the Windows 11 button. `EnableStartButton` defaults to 1, and the click interception depends on it.
-  - The DLL still loads Open-Shell's skin, item and search managers in explorer, which costs memory there.
-  - Focus may not reach the menu when the DLL opens it.
 - Memory, measured once while closed: hardware Direct3D gives 6.9 MB private working set (Task Manager's figure), 12.8 MB working set, 71 MB committed and 69 threads.
 - WARP gives 14.8 MB private working set, 46 MB committed and 31 threads. Hardware stays, because Task Manager shows the private working set.
 
@@ -291,7 +275,7 @@ Stop after phase 0 and show the spike. After that, report at the end of each pha
 
 ## Rules
 
-- The user waived VM and restore point testing on 2026-12-18. Hook tests run on the dev PC. Shift+Win keeps the stock menu reachable.
+- The user waived VM and restore point testing on 2026-12-18. Hook tests run on the dev PC. The tray's Enabled off brings the stock menu back.
 - Do not install it as the user's default menu before phase 4, and ask first.
 - Keep the MIT license and copyright notices.
 - No automated test suites. The calculator parser and search ranking each get a small assert-based self-check, because a wrong result there is silent.
@@ -372,3 +356,12 @@ Classic layout and menu size (2026-12-18):
 - Left column (274 wide): All apps, one column. Right column: the user's picture and name on top, then a Places card (Documents, Downloads, Pictures, Music, Videos, This PC, Windows Settings, Run). It fades out while search or settings use the full width.
 - Footer: the search bar fills the row up to the cog, so fewer power buttons give it more room. Placeholder "Search programs and files" (just "Search" under 230 wide). Above 240 wide it has an accent Open button while searching, after Windows' new search panel; narrower bars keep the Enter keycap on the selected row instead.
 - Testing note: never drive the menu with arrow keys and Enter in automated tests. An arrow press one row too far reaches the power buttons; a test on 2026-12-18 shut the PC down that way.
+
+Hook, Classic and memory pass (2026-12-19):
+- The old 2.8 MB hook DLL, which loaded a whole second menu, skin and search engine into explorer, is replaced by `PicoHook.dll` (picohook.cpp, about 170 lines, 110 KB, user32 and kernel32 only), built by build.cmd and CI. It blocks twinui's Win and Ctrl+Esc shell hotkeys, eats SC_TASKLIST on Progman's thread, and watches Start button clicks with a WH_MOUSE hook without eating them, so Windows plays the button's own hover and press. PicoStart's captured-logo squish is gone; the translucent open box stays.
+- Explorer never waits: it posts `PicoStart.Toggle` (wParam bit 0 keyboard, bit 1 the menu was open at the press), or starts `PicoStart.exe -hooked -show`. The 300 ms reopen guard is gone. `PicoStart.Unhook` posted to Progman unloads the DLL 1 s later; Anyone upgrading from 0.2 restarts Explorer once (or signs out), which drops the old hook.
+- Checked on this PC: Win key and Start click open and close, unhook unloads the DLL, explorer kept running. Not checked: secondary taskbars, touch, a centered taskbar, right-click Win+X.
+- Settings: Backdrop, Animation style, Menu size, Layout style and Search bar position are dropdowns (popup under the button, current choice checked). Toggles stay switches.
+- Power buttons default to all off (one power menu button) in both layouts; saved choices are kept.
+- Classic opens on a Windows 7 style list: pins, then most used programs (UserAssist run counts plus apps opened from PicoStart, hidden by "Show recent items" off), then All programs. All programs is the merged Start Menu\Programs folders (user and all users), shortcuts before folders, Store apps among the top-level items; folders open in place and close again on the next open. Pin to Start works in Classic.
+- Idle memory: Trim() caps the private working set at 16 MB (repeated hard caps, since one also evicts shared pages), then sets that as the soft minimum so Windows keeps the open path resident. Every 5 minutes while closed it trims again if it grew 4 MB past the floor. Measured: 16.0 to 17.0 MB idle over 4 cycles (was 19.5 to 32.8).

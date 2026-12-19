@@ -51,6 +51,22 @@ struct Entry {
 };
 std::vector<Entry> LoadApps(std::vector<Entry> const& old, int iconPx);  // reuses old icons by target
 std::vector<Entry> LoadRecent(size_t count, int iconPx);
+// Classic's All programs, as in Windows 7: the Start menu's Programs folders (the user's and all users', merged), shortcuts
+// before folders, each A to Z, with Store apps (packaged `apps`) among the top-level shortcuts. Reuses old icons by target.
+struct Node {
+  Entry e;  // a folder's target is its path
+  std::vector<Node> kids;
+  bool folder = false, open = false;
+};
+std::vector<Node> LoadPrograms(std::vector<Node> const& old, std::vector<Entry> const& apps, int iconPx);
+// How often each app was started, from the UserAssist registry key Windows 7's most used list reads. Empty when Windows'
+// "Track app launches" is off. id: an AppsFolder parsing name (app ID, or {known folder}\path.exe).
+struct Usage {
+  std::wstring id;
+  uint32_t count;
+  uint64_t time;  // FILETIME of the last start
+};
+std::vector<Usage> LoadUsage();
 void Launch(std::wstring const& target, bool admin = false);
 void Used(std::wstring const& target);  // main.cpp: Launch reports each start so Recent can list apps
 std::wstring Ago(FILETIME ft);  // "5 minutes ago"
@@ -94,8 +110,8 @@ struct Settings {
   int layout = 0;    // 0 Modern (pinned grid), 1 Classic (two-column list, like Windows 7)
   uint32_t accent = 0x3dc4ff, custom = 0x808080;
   bool motion = true, recent = true, top = true, files = true, settings = true;
-  // Footer power buttons; with none on, one button opens the power menu.
-  bool pLock = true, pSignOut = true, pSleep = true, pHibernate = false, pRestart = true, pShutDown = true;
+  // Footer power buttons; with none on (the default, in both layouts), one button opens the power menu.
+  bool pLock = false, pSignOut = false, pSleep = false, pHibernate = false, pRestart = false, pShutDown = false;
   bool enabled = false;  // PicoStart replaces the Windows Start menu; off until the user turns it on from the tray
   bool hasPins = false;  // false until the user's pins are saved once
   std::vector<Pin> pins;
@@ -111,4 +127,4 @@ int Uninstall();
 int Stock(bool on);
 bool RunElevated(wchar_t const* args);  // runs this exe as admin and waits; false if refused or failed
 bool StockMenuPresent();                // Windows' own Start menu files exist (debloat tools often delete them)
-void Unhook();                          // asks StartMenuDLL.dll to remove its hooks and leave explorer.exe
+void Unhook();                          // asks PicoHook.dll to leave explorer.exe

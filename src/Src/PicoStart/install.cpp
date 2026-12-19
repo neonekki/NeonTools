@@ -1,5 +1,5 @@
 // Per-user install and uninstall: no admin rights, nothing outside the user's profile and HKCU.
-// `PicoStart.exe -install` copies PicoStart.exe and StartMenuDLL.dll to %LOCALAPPDATA%\Programs\PicoStart,
+// `PicoStart.exe -install` copies PicoStart.exe and PicoHook.dll to %LOCALAPPDATA%\Programs\PicoStart,
 // starts it with the sign-in Run key and lists it in Settings > Apps. `-uninstall` reverses that.
 #include "picostart.h"
 #include <shlobj.h>
@@ -8,7 +8,7 @@
 constexpr wchar_t kRun[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 constexpr wchar_t kUninstall[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\PicoStart";
 constexpr wchar_t kVersion[] = L"0.2.0";
-constexpr wchar_t const* kFiles[] = {L"PicoStart.exe", L"StartMenuDLL.dll"};
+constexpr wchar_t const* kFiles[] = {L"PicoStart.exe", L"PicoHook.dll"};
 
 static std::wstring KnownFolder(KNOWNFOLDERID const& id) {
   PWSTR p = nullptr;
@@ -43,11 +43,11 @@ static void CloseRunning() {  // asks the running menu to exit and waits up to 3
   }
 }
 static bool Ask(wchar_t const* text) { return MessageBoxW(nullptr, text, L"PicoStart", MB_YESNO | MB_ICONQUESTION) == IDYES; }
-void Unhook() {  // Open-Shell's own exit request: MSG_EXIT is 8 in StartMenuDLL.h's TMenuMsgParam
-  if (HWND tray = FindWindowW(L"Shell_TrayWnd", nullptr)) PostMessageW(tray, RegisterWindowMessageW(L"OpenShellMenu.StartMenuMsg"), 8, 0);
+void Unhook() {
+  if (HWND prog = GetShellWindow()) PostMessageW(prog, RegisterWindowMessageW(L"PicoStart.Unhook"), 0, 0);  // PicoHook.dll
 }
 
-// Explorer keeps an old StartMenuDLL.dll loaded until it restarts. A loaded file cannot be overwritten, but it can be
+// Explorer keeps an old PicoHook.dll loaded until it unhooks or restarts. A loaded file cannot be overwritten, but it can be
 // renamed: the old one moves aside as *.old and is deleted by a later install once Explorer has let go of it.
 static bool Replace(std::wstring const& from, std::wstring const& to) {
   if (CopyFileW(from.c_str(), to.c_str(), FALSE)) return true;
@@ -60,7 +60,7 @@ int Install() {
   if (to.empty()) return 1;
   Unhook();  // an older PicoStart DLL left hooked would open a second menu on each Start press
   CloseRunning();
-  Sleep(300);  // lets Explorer handle the unhook before -enable hooks the new DLL
+  Sleep(1500);  // the hook leaves explorer 1 s after the unhook; hooking sooner would keep its old code loaded
   SHCreateDirectoryExW(nullptr, to.c_str(), nullptr);
   WIN32_FIND_DATAW fd;
   if (HANDLE h = FindFirstFileW((to + L"\\*.old").c_str(), &fd); h != INVALID_HANDLE_VALUE) {

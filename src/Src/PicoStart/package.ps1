@@ -29,7 +29,7 @@ UserQuietInstCmd=
 SourceFiles=SourceFiles
 [Strings]
 FILE0="PicoStart.exe"
-FILE1="StartMenuDLL.dll"
+FILE1="PicoHook.dll"
 [SourceFiles]
 SourceFiles0=$out\
 [SourceFiles0]

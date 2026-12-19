@@ -46,7 +46,7 @@ Settings LoadSettings() {
     s.zoom = std::clamp(j.value("menuSize", 100), 80, 125);
     s.recent = j.value("showRecent", true);
     s.top = j.value("version", 1) < 2 || j.value("searchOnTop", true);  // version 1 saved the old bottom default: move it to the top once
-    const bool all = j.value("allPowerButtons", true);  // older settings: all or one menu button
+    const bool all = j.value("allPowerButtons", false);  // older settings: all or one menu button
     const json pw = j.value("powerButtons", json::object());
     s.pLock = pw.value("lock", all), s.pSignOut = pw.value("signOut", all), s.pSleep = pw.value("sleep", all);
     s.pHibernate = pw.value("hibernate", false), s.pRestart = pw.value("restart", all), s.pShutDown = pw.value("shutDown", all);
