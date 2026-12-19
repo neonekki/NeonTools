@@ -382,3 +382,7 @@ Installer, launcher hook and logs (0.4.1, 2026-12-19):
 - Installer: unhooks, closes then kills any other PicoStart.exe, logs whether explorer still holds the DLL, copies (renaming a locked file to *.old, deleted at the next start), blocks the stock host without stopping it (`-stock defer`, one admin prompt, skipped when already blocked), turns Enabled on for a first install only, then asks to restart. It no longer starts PicoStart: that happens at sign-in.
 - Log: %LOCALAPPDATA%\PicoStart\picostart.log, from both PicoStart.exe ("app") and PicoHook.dll in explorer ("hook"); crashes log the module offset.
 - Not checked: the launcher patch on any real 26100/26200 machine, a full install and restart.
+Start button click on 25H2 (0.4.2, 2026-12-20):
+- Issue #5: on build 26200 (25H2) a Start button click opened the stock menu; the Win key worked. Neither kStartClick nor the launcher patch caught the click there.
+- PicoHook reads the build (RtlGetVersion). Before 26300 it eats left clicks on each taskbar's Start button again, as 0.3.1 did, and toggles PicoStart on release. 26300 keeps the native press animation path.
+- Not checked: any run of 0.4.2. Built only.
