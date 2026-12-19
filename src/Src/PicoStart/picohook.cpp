@@ -2,8 +2,7 @@
 // WH_GETMESSAGE hook (HookInject). Inside explorer it:
 // - stops twinui.dll registering the Win and Ctrl+Esc shell hotkeys, so Windows sends Progman WM_SYSCOMMAND SC_TASKLIST instead;
 // - eats that message on Progman's thread and toggles PicoStart (the Win key);
-// - watches left clicks on each taskbar's Start button without eating them, so Windows still plays its own hover and press
-//   animation, and toggles PicoStart on release.
+// - eats left clicks on each taskbar's Start button, so the blocked stock menu never starts, and toggles PicoStart on release.
 // Explorer never waits on PicoStart: it posts one message, or starts PicoStart.exe when the menu window is missing.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -132,17 +131,22 @@ static HWND StartAt(HWND hwnd, POINT pt) {
 static LRESULT CALLBACK MouseHook(int code, WPARAM wp, LPARAM lp) {
   if (code == HC_ACTION) {
     auto* m = reinterpret_cast<MOUSEHOOKSTRUCT*>(lp);
-    if (wp == WM_LBUTTONDOWN || wp == WM_NCLBUTTONDOWN) {
-      g_down = StartAt(m->hwnd, m->pt);
-      HWND menu = g_down ? FindWindowW(L"PicoStart.Menu", nullptr) : nullptr;
+    const bool down = wp == WM_LBUTTONDOWN || wp == WM_NCLBUTTONDOWN || wp == WM_LBUTTONDBLCLK || wp == WM_NCLBUTTONDBLCLK;
+    if (down && (g_down = StartAt(m->hwnd, m->pt))) {
+      HWND menu = FindWindowW(L"PicoStart.Menu", nullptr);
       g_openAtDown = menu && IsWindowVisible(menu);
-    } else if ((wp == WM_LBUTTONUP || wp == WM_NCLBUTTONUP) && g_down) {
+      return 1;
+    }
+    if ((wp == WM_LBUTTONUP || wp == WM_NCLBUTTONUP) && g_down) {
       HWND bar = g_down;
       g_down = nullptr;
       if (StartAt(m->hwnd, m->pt) == bar) Toggle(bar, g_openAtDown ? 2 : 0);  // released on the button: a click
+      return 1;
     }
   }
-  return CallNextHookEx(nullptr, code, wp, lp);  // never eaten: Windows draws the button's own hover and press
+  // Start clicks are eaten: reaching Windows' own button they start the blocked stock menu, which shows "Critical error" and
+  // takes focus from PicoStart, closing it again.
+  return CallNextHookEx(nullptr, code, wp, lp);
 }
 
 static void Enter() {

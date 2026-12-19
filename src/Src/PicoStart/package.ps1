@@ -1,7 +1,8 @@
 # Builds the installer: PicoStart-Setup.exe, a self-extracting package made by Windows' own IExpress that runs
-# "PicoStart.exe -install". Run build.cmd first. Output: ..\..\build\bin\Release64\PicoStart-Setup.exe
+# "PicoStart.exe -install". Run build.cmd first. Output: PicoStart-Setup.exe beside the built files (CI passes its own -Out).
+param([string]$Out = "$PSScriptRoot\..\..\build\bin\Release64")
 $ErrorActionPreference = 'Stop'
-$out = (Resolve-Path "$PSScriptRoot\..\..\build\bin\Release64").Path
+$out = (Resolve-Path $Out).Path
 $target = "$out\PicoStart-Setup.exe"
 $sed = "$env:TEMP\PicoStart-Setup.sed"
 @"

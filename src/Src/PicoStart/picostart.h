@@ -91,7 +91,10 @@ enum Chip { ChipAll, ChipApps, ChipFiles, ChipSettings };
 // At most 6 rows: calculator or run row, then matches, then web. `files` come from FileSearch.
 std::vector<Result> Search(std::wstring_view query, Chip chip, std::vector<Entry> const& apps, std::vector<Result> const& files,
                            std::vector<std::pair<std::wstring, uint64_t>> const& used = {},
-                           bool withSettings = true);
+                           bool withSettings = true, std::vector<Entry> const& tasks = {});
+// Every Control Panel task ("Adjust the appearance and performance of Windows"), from the shell's All Tasks folder: no
+// Windows Search needed. target: the task's parsing name, which Run looks up again, as task items do not parse back.
+std::vector<Entry> LoadTasks();
 // Queries the Windows Search index on a worker thread. Posts msg with wParam = gen, lParam = new std::vector<Result>.
 void FileSearch(HWND hwnd, UINT msg, std::wstring query, unsigned gen, int iconPx);
 void Run(Result const& r);
@@ -127,4 +130,5 @@ int Uninstall();
 int Stock(bool on);
 bool RunElevated(wchar_t const* args);  // runs this exe as admin and waits; false if refused or failed
 bool StockMenuPresent();                // Windows' own Start menu files exist (debloat tools often delete them)
+void UnhookOld();                       // asks an older PicoStart's Open-Shell DLL to leave explorer.exe
 void Unhook();                          // asks PicoHook.dll to leave explorer.exe

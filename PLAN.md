@@ -157,7 +157,7 @@ Hook path (`picohook.cpp`):
 - Injection: `PicoStart.exe` sets `SetWindowsHookEx(WH_GETMESSAGE, HookInject, ...)` on the taskbar thread. The first call pins the DLL, sets the hooks below and posts `WM_CLEAR` to `PicoStart.HookWindow`, so PicoStart removes its injection hook.
 - Win key: twinui.dll's import of `ShellRegisterHotKey` (user32 ordinal 2671) is patched to refuse Win and Ctrl+Esc, and the keys already registered are dropped on twinui's thread.
 - Without those shell hotkeys, Windows sends `WM_SYSCOMMAND SC_TASKLIST` to Progman. A WH_GETMESSAGE hook on Progman's thread eats it and posts the toggle.
-- Start button: a WH_MOUSE hook on the taskbar thread watches left clicks on the taskbar's `Start` window without eating them, and posts the toggle on release.
+- Start button: a WH_MOUSE hook on the taskbar thread eats left clicks on the taskbar's `Start` window and posts the toggle on release. Clicks let through started the blocked stock menu ("Critical error") and stole focus, closing PicoStart (fixed in 0.3.1).
 - Exit: `PicoStart.Unhook` posted to Progman removes the hooks and the patch, and the DLL unloads 1 s later.
 - Program search keeps an in-memory list. File search queries Windows Search, or walks the user folders when that service is disabled. PicoStart never needs WSearch or StartMenuExperienceHost.
 

@@ -7,7 +7,7 @@
 
 constexpr wchar_t kRun[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 constexpr wchar_t kUninstall[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\PicoStart";
-constexpr wchar_t kVersion[] = L"0.3.0";
+constexpr wchar_t kVersion[] = L"0.3.1";
 constexpr wchar_t const* kFiles[] = {L"PicoStart.exe", L"PicoHook.dll"};
 
 static std::wstring KnownFolder(KNOWNFOLDERID const& id) {
@@ -43,8 +43,14 @@ static void CloseRunning() {  // asks the running menu to exit and waits up to 3
   }
 }
 static bool Ask(wchar_t const* text) { return MessageBoxW(nullptr, text, L"PicoStart", MB_YESNO | MB_ICONQUESTION) == IDYES; }
+// Older PicoStart builds hooked explorer with Open-Shell's StartMenuDLL.dll (its exit request: MSG_EXIT, 8). Left in explorer
+// after an upgrade, it ate Start clicks and toggled the menu a second time, closing it again.
+void UnhookOld() {
+  if (HWND tray = FindWindowW(L"Shell_TrayWnd", nullptr)) PostMessageW(tray, RegisterWindowMessageW(L"OpenShellMenu.StartMenuMsg"), 8, 0);
+}
 void Unhook() {
   if (HWND prog = GetShellWindow()) PostMessageW(prog, RegisterWindowMessageW(L"PicoStart.Unhook"), 0, 0);  // PicoHook.dll
+  UnhookOld();
 }
 
 // Explorer keeps an old PicoHook.dll loaded until it unhooks or restarts. A loaded file cannot be overwritten, but it can be
@@ -68,6 +74,7 @@ int Install() {
     while (FindNextFileW(h, &fd));
     FindClose(h);
   }
+  DeleteFileW((to + L"\\StartMenuDLL.dll").c_str());  // the old hook, unloaded by UnhookOld
   if (_wcsicmp(from.c_str(), to.c_str()))
     for (auto f : kFiles)
       if (!Replace(from + L"\\" + f, to + L"\\" + f)) {

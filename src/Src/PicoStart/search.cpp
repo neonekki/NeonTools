@@ -302,7 +302,7 @@ static int Boost(Entry const& e, std::vector<std::pair<std::wstring, uint64_t>> 
 }
 
 std::vector<Result> Search(std::wstring_view query, Chip chip, std::vector<Entry> const& apps, std::vector<Result> const& files,
-                           std::vector<std::pair<std::wstring, uint64_t>> const& used, bool withSettings) {
+                           std::vector<std::pair<std::wstring, uint64_t>> const& used, bool withSettings, std::vector<Entry> const& tasks) {
   const size_t a = query.find_first_not_of(L' '), b = query.find_last_not_of(L' ');
   const std::wstring q(a == query.npos ? L"" : query.substr(a, b - a + 1)), lq = Lower(q);
   std::vector<Result> out;
@@ -338,6 +338,9 @@ std::vector<Result> Search(std::wstring_view query, Chip chip, std::vector<Entry
       Result r{Kind::Setting, s.name, std::wstring_view(s.uri).starts_with(L"ms-settings:") ? L"Settings" : L"Control Panel", s.uri, nullptr, m >= 0 ? at : 0, m >= 0 ? q.size() : 0};
       if (m >= 0 || Match(s.words, lq, &at) >= 0) found.push_back({m != 0, 1, r});
     }
+  if ((chip == ChipAll || chip == ChipSettings) && withSettings)
+    for (auto& t : tasks)  // after the named pages above, which sort first among equals
+      if (int m = Match(t.name, lq, &at); m >= 0) found.push_back({m, 1, {Kind::Setting, t.name, L"Control Panel", t.target, nullptr, at, q.size()}});
   if (chip == ChipAll || chip == ChipFiles)
     for (auto& f : files) {
       Result r = f;
@@ -364,6 +367,51 @@ std::vector<Result> Search(std::wstring_view query, Chip chip, std::vector<Entry
   return out;
 }
 
+static constexpr wchar_t kAllTasks[] = L"shell:::{ED7BA470-8E54-465E-825C-99712043E01C}";
+
+// Calls f(item, parsing name) for each Control Panel task until it returns true.
+template <class F> static void EachTask(F&& f) {
+  winrt::com_ptr<IShellItem> folder;
+  winrt::com_ptr<IEnumShellItems> items;
+  if (FAILED(SHCreateItemFromParsingName(kAllTasks, nullptr, IID_PPV_ARGS(folder.put()))) ||
+      FAILED(folder->BindToHandler(nullptr, BHID_EnumItems, IID_PPV_ARGS(items.put()))))
+    return;
+  for (winrt::com_ptr<IShellItem> item; items->Next(1, item.put(), nullptr) == S_OK; item = nullptr) {
+    PWSTR id = nullptr;
+    if (FAILED(item->GetDisplayName(SIGDN_DESKTOPABSOLUTEPARSING, &id))) continue;
+    const bool stop = f(item.get(), std::wstring(id));
+    CoTaskMemFree(id);
+    if (stop) return;
+  }
+}
+
+std::vector<Entry> LoadTasks() {
+  std::vector<Entry> out;
+  EachTask([&](IShellItem* item, std::wstring id) {
+    PWSTR name = nullptr;
+    if (SUCCEEDED(item->GetDisplayName(SIGDN_NORMALDISPLAY, &name))) out.push_back({name, std::move(id)});
+    CoTaskMemFree(name);
+    return false;
+  });
+  return out;
+}
+
+static void RunTask(std::wstring const& id) {
+  EachTask([&](IShellItem* item, std::wstring const& its) {
+    if (its != id) return false;
+    PIDLIST_ABSOLUTE pidl = nullptr;
+    if (SUCCEEDED(SHGetIDListFromObject(item, &pidl))) {
+      SHELLEXECUTEINFOW sei{sizeof sei};
+      sei.fMask = SEE_MASK_INVOKEIDLIST;
+      sei.lpIDList = pidl;
+      sei.nShow = SW_SHOWNORMAL;
+      ShellExecuteExW(&sei);
+      CoTaskMemFree(pidl);
+    }
+    return true;
+  });
+}
+
 void Run(Result const& r) {
   if (r.kind == Kind::Calc) {  // Enter copies the result
     if (!OpenClipboard(nullptr)) return;
@@ -384,6 +432,8 @@ void Run(Result const& r) {
     sei.lpParameters = args.empty() ? nullptr : args.c_str();
     sei.nShow = SW_SHOWNORMAL;
     ShellExecuteExW(&sei);
+  } else if (r.kind == Kind::Setting && r.target.starts_with(L"::")) {
+    RunTask(r.target);
   } else {
     Launch(r.target);
   }
@@ -571,6 +621,10 @@ int SelfCheck() {
   r = Search(L"s", ChipAll, std::vector<Entry>(5, Entry{L"Steam"}), fs);
   check(r.size() > 9 && r[3].kind == Kind::Setting && r[4].kind == Kind::File && r[5].kind == Kind::File && r[6].kind == Kind::App &&
         r.back().kind == Kind::Web);  // 3 apps, "Sound", 2 files, then the rest, then web
+  std::vector<Entry> tasks{{L"Adjust the appearance and performance of Windows", L"::t"}};
+  r = Search(L"appearance", ChipSettings, apps, {}, {}, true, tasks);
+  check(r.size() >= 2 && r.back().name == tasks[0].name && r.back().sub == L"Control Panel" && r.back().hit == 11);
+  check(Search(L"appearance", ChipSettings, apps, {}, {}, false, tasks).empty());
   if (!PowerRestricted()) {  // a whole command word comes first; a partial one never beats an app
     r = Search(L"Shutdown", ChipAll, apps, {});
     check(!r.empty() && r[0].kind == Kind::Power && r[0].target == std::to_wstring(int(Power::ShutDown)));

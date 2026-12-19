@@ -79,6 +79,7 @@ struct Loaded {
   std::vector<Entry> apps, recent;
   std::vector<Node> tree;  // Classic only
   std::vector<Usage> usage;
+  std::vector<Entry> tasks;  // Control Panel tasks, for search
 };
 struct PopItem {
   wchar_t const* glyph;
@@ -110,6 +111,7 @@ static struct {
   std::vector<Entry> apps, recent;
   std::vector<Node> tree;    // Classic's All programs
   std::vector<Usage> usage;  // Classic's most used programs
+  std::vector<Entry> tasks;  // Control Panel tasks, for search
   wuc::ContainerVisual listClip{nullptr};  // holds the All apps list surface, refilled when a Classic folder opens
   std::vector<size_t> slots;  // pinned tile number -> index in set.pins
   std::wstring user;
@@ -1028,7 +1030,7 @@ static void SideFor(Page p) {  // Classic: the right column shows on Home and Al
 }
 
 static void UpdateResults() {
-  g.results = Search(g.query, g.chip, g.apps, g.files, g.set.used, g.set.settings);
+  g.results = Search(g.query, g.chip, g.apps, g.files, g.set.used, g.set.settings, g.tasks);
   g.sel = std::clamp(g.sel, 0, std::max(0, int(g.results.size()) - 1));
   const bool wasFind = g.pages[Find].IsVisible();
   for (int i : {Home, All, Find, Prefs}) g.pages[i].IsVisible(i == Visible());
@@ -2066,7 +2068,7 @@ static void PaintStartGlow() {
   DeleteDC(dc);
 }
 
-// Windows plays the Start logo's own hover and press animation: PicoHook.dll lets the clicks through to the button.
+// PicoHook.dll eats Start clicks, so Windows draws no press: this glow shows the button pressed while the menu is open.
 static void ShowStartGlow() {
   const RECT b = g.startRect;
   if (!g.glowWnd || b.bottom <= b.top) return;
@@ -2203,6 +2205,7 @@ static void StartLoad() {
       auto prevTree = std::move(oldTree);
       loaded.reset(new Loaded{LoadApps(prev, px), recent && !classic ? LoadRecent(4, px) : std::vector<Entry>{}});
       if (classic) loaded->tree = LoadPrograms(prevTree, loaded->apps, px), loaded->usage = LoadUsage();
+      loaded->tasks = LoadTasks();
     } catch (...) {
     }
     if (PostMessageW(hwnd, WM_APP_LOADED, 0, LPARAM(loaded.get()))) loaded.release();
@@ -2468,6 +2471,7 @@ static void Hook() {
     g.hookWnd = CreateWindowExW(WS_EX_TOOLWINDOW, hc.lpszClassName, nullptr, WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, hc.hInstance, nullptr);
     ChangeWindowMessageFilterEx(g.hookWnd, WM_CLEAR, MSGFLT_ALLOW, nullptr);
   }
+  UnhookOld();
   Inject();
 }
 
@@ -2704,6 +2708,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       g.recent = std::move(loaded->recent);
       g.tree = std::move(loaded->tree);
       g.usage = std::move(loaded->usage);
+      g.tasks = std::move(loaded->tasks);
       if (!g.set.hasPins) FirstRunPins();
       if (g.showOnLoad) {
         g.showOnLoad = false;
