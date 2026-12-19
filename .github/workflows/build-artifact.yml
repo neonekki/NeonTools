@@ -190,12 +190,80 @@ jobs:
           echo ========================================
           echo Build successful!
           echo ========================================
-          dir %OUT%\*.exe
+          dir %OUT%\*.*
           
           rem Output file size for summary
           for %%F in (%OUT%\PicoStart.exe) do (
             echo EXE_SIZE=%%~zF >> %GITHUB_OUTPUT%
           )
+
+      # Create installer using IExpress
+      - name: Create installer
+        id: installer
+        shell: pwsh
+        run: |
+          $publishDir = Resolve-Path "${{ env.ARTIFACTS_DIR }}/publish"
+          $installerName = "PicoStart-Setup.exe"
+          $target = "$publishDir\$installerName"
+          $sed = "$env:TEMP\PicoStart-Setup.sed"
+          
+          # Verify required files exist
+          if (!(Test-Path "$publishDir\PicoStart.exe") -or !(Test-Path "$publishDir\PicoHook.dll")) {
+            Write-Host "::error::Missing PicoStart.exe or PicoHook.dll for installer"
+            exit 1
+          }
+          
+          # Create IExpress SED file
+          @"
+          [Version]
+          Class=IEXPRESS
+          SEDVersion=3
+          [Options]
+          PackagePurpose=InstallApp
+          ShowInstallProgramWindow=1
+          HideExtractAnimation=1
+          UseLongFileName=1
+          InsideCompressed=0
+          CAB_FixedSize=0
+          CAB_ResvCodeSigning=0
+          RebootMode=N
+          InstallPrompt=Install PicoStart, a lightweight Start menu for Windows 11?
+          DisplayLicense=
+          FinishMessage=PicoStart is installed and running. Press the Windows key to open it.
+          TargetName=$target
+          FriendlyName=PicoStart Setup
+          AppLaunched=PicoStart.exe -install
+          PostInstallCmd=<None>
+          AdminQuietInstCmd=
+          UserQuietInstCmd=
+          SourceFiles=SourceFiles
+          [Strings]
+          FILE0="PicoStart.exe"
+          FILE1="PicoHook.dll"
+          [SourceFiles]
+          SourceFiles0=$publishDir\
+          [SourceFiles0]
+          %FILE0%=
+          %FILE1%=
+          "@ | Set-Content -Encoding ascii $sed
+          
+          # Run IExpress (use 32-bit version as it's more reliable)
+          $ix = "$env:SystemRoot\SysWOW64\iexpress.exe"
+          if (!(Test-Path $ix)) { $ix = "$env:SystemRoot\System32\iexpress.exe" }
+          
+          Write-Host "Running IExpress: $ix"
+          Start-Process $ix -ArgumentList '/N', '/Q', $sed -Wait -NoNewWindow
+          
+          if (Test-Path $target) {
+            $size = (Get-Item $target).Length
+            $sizeMB = [math]::Round($size / 1MB, 2)
+            Write-Host "✅ Created installer: $target ($sizeMB MB)"
+            echo "INSTALLER_PATH=$target" >> $env:GITHUB_OUTPUT
+            echo "INSTALLER_SIZE=$sizeMB" >> $env:GITHUB_OUTPUT
+          } else {
+            Write-Host "::error::IExpress did not create the installer"
+            exit 1
+          }
 
       # Copy PDB to logs for debugging
       - name: Collect build artifacts
@@ -280,10 +348,12 @@ jobs:
           BUILD_SUCCESS: ${{ steps.archive.outputs.BUILD_SUCCESS }}
           ZIP_SIZE_MB: ${{ steps.archive.outputs.ZIP_SIZE_MB }}
           EXE_SIZE: ${{ steps.build.outputs.EXE_SIZE }}
+          INSTALLER_SIZE: ${{ steps.installer.outputs.INSTALLER_SIZE }}
           RUN_NUMBER: ${{ github.run_number }}
           REPO_URL: ${{ github.server_url }}/${{ github.repository }}
         run: |
           $exeSizeMB = if ($env:EXE_SIZE) { [math]::Round([int64]$env:EXE_SIZE / 1MB, 2) } else { "N/A" }
+          $installerMB = if ($env:INSTALLER_SIZE) { $env:INSTALLER_SIZE } else { "N/A" }
           $status = if ($env:BUILD_SUCCESS -eq "true") { "✅ Success" } else { "❌ Failed" }
           
           @"
@@ -296,6 +366,7 @@ jobs:
           | **Build Status** | $status |
           | **Artifact Name** | ``$($env:ARTIFACT_NAME)`` |
           | **Executable Size** | $exeSizeMB MB |
+          | **Installer Size** | $installerMB MB |
           | **Archive Size** | $($env:ZIP_SIZE_MB) MB |
           | **Run Number** | #$($env:RUN_NUMBER) |
           
@@ -307,5 +378,9 @@ jobs:
           - **Optimization**: /O2 (Release)
           
           ### Download
-          Download the artifact from the **Artifacts** section at the bottom of this workflow run.
+          The artifact contains:
+          - ``PicoStart-Setup.exe`` - Installer (run this to install)
+          - ``PicoStart.exe`` - Main executable
+          - ``PicoHook.dll`` - Explorer hook module
+          - ``PicoStart.pdb`` - Debug symbols
           "@ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8
