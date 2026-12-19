@@ -80,7 +80,7 @@ std::wstring UserName();
 Bitmap UserPicture();
 
 // search.cpp: the 6 search sources and their ranking.
-enum class Kind { Calc, Run, App, Setting, File, Web };
+enum class Kind { Calc, Run, App, Setting, File, Web, Power };  // Power: target is the Power value
 struct Result {
   Kind kind;
   std::wstring name, sub, target;

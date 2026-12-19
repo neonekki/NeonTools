@@ -205,6 +205,32 @@ static constexpr Setting kSettings[] = {
 
 // ---- ranking
 
+// Power actions by name, so "shutdown" then Enter shuts down. A whole command word puts the row first; a partial one lists
+// it after the apps, so "sign" then Enter still opens Signal rather than signing out.
+struct PowerWord {
+  Power p;
+  wchar_t const *name, *sub, *words;  // words: lowercase, '|' between them
+};
+static constexpr PowerWord kPower[] = {
+    {Power::ShutDown, L"Shut down", L"Turns the PC off", L"shut down|shutdown|power off|poweroff|turn off"},
+    {Power::Restart, L"Restart", L"Restarts the PC", L"restart|reboot"},
+    {Power::Lock, L"Lock", L"Locks the PC", L"lock|lock pc|lock screen"},
+    {Power::Sleep, L"Sleep", L"Low power, wakes in seconds", L"sleep|suspend"},
+    {Power::Hibernate, L"Hibernate", L"Saves to disk and powers off", L"hibernate"},
+    {Power::SignOut, L"Sign out", L"Closes your apps and signs out", L"sign out|signout|log off|logoff|log out|logout"},
+};
+static int PowerMatch(PowerWord const& w, std::wstring_view lq) {  // 0 a whole word, 1 the start of one, -1 none
+  int best = -1;
+  for (std::wstring_view rest = w.words; !rest.empty();) {
+    const size_t bar = rest.find(L'|');
+    const std::wstring_view word = rest.substr(0, bar);
+    rest = bar == rest.npos ? L"" : rest.substr(bar + 1);
+    if (word == lq) return 0;
+    if (lq.size() >= 2 && word.starts_with(lq)) best = 1;
+  }
+  return best;
+}
+
 static std::wstring Lower(std::wstring_view s) {
   std::wstring out(s);
   if (!out.empty()) LCMapStringEx(LOCALE_NAME_USER_DEFAULT, LCMAP_LOWERCASE, s.data(), int(s.size()), out.data(), int(out.size()), nullptr, nullptr, 0);
@@ -292,6 +318,15 @@ std::vector<Result> Search(std::wstring_view query, Chip chip, std::vector<Entry
   };
   std::vector<Candidate> found;
   size_t at = 0;
+  if (chip == ChipAll)
+    for (auto& w : kPower) {
+      const bool off = (w.p != Power::Lock && w.p != Power::SignOut && PowerRestricted()) || (w.p == Power::Hibernate && !CanHibernate());
+      const int m = off ? -1 : PowerMatch(w, lq);
+      const bool named = Lower(w.name).starts_with(lq);
+      Result r{Kind::Power, w.name, w.sub, std::to_wstring(int(w.p)), nullptr, 0, named ? q.size() : 0};
+      if (m == 0) out.insert(out.begin(), std::move(r));  // first, above the run row for shutdown.exe or logoff.exe: Enter runs it
+      else if (m == 1) found.push_back({1, 1, std::move(r)});
+    }
   if (chip == ChipAll || chip == ChipApps)
     for (auto& e : apps)
       if (int m = Match(e.name, lq, &at); m >= 0) {
@@ -340,6 +375,8 @@ void Run(Result const& r) {
       if (!SetClipboardData(CF_UNICODETEXT, mem)) GlobalFree(mem);
     }
     CloseClipboard();
+  } else if (r.kind == Kind::Power) {
+    DoPower(Power(std::stoi(r.target)));
   } else if (r.kind == Kind::Run && !IsLocation(r.target)) {
     auto [file, args] = SplitCommand(r.target);
     SHELLEXECUTEINFOW sei{sizeof sei};
@@ -534,5 +571,13 @@ int SelfCheck() {
   r = Search(L"s", ChipAll, std::vector<Entry>(5, Entry{L"Steam"}), fs);
   check(r.size() > 9 && r[3].kind == Kind::Setting && r[4].kind == Kind::File && r[5].kind == Kind::File && r[6].kind == Kind::App &&
         r.back().kind == Kind::Web);  // 3 apps, "Sound", 2 files, then the rest, then web
+  if (!PowerRestricted()) {  // a whole command word comes first; a partial one never beats an app
+    r = Search(L"Shutdown", ChipAll, apps, {});
+    check(!r.empty() && r[0].kind == Kind::Power && r[0].target == std::to_wstring(int(Power::ShutDown)));
+    r = Search(L"sign", ChipAll, {{L"Signal", L"s"}}, {});
+    check(r.size() >= 2 && r[0].kind == Kind::App &&
+          std::any_of(r.begin(), r.end(), [](Result const& x) { return x.kind == Kind::Power && x.name == L"Sign out"; }));
+    check(Search(L"reboot", ChipApps, apps, {}).empty());
+  }
   return failed;
 }

@@ -985,8 +985,8 @@ static void PaintResults(DC* dc) {  // every row, top row at 0
       Image(dc, r.icon.get(), {19, top + 16, 41, top + 38});
     } else {
       static constexpr std::pair<wchar_t const*, uint32_t> kGlyphs[] = {
-          {L"\xE8EF", 0x4fd6c0}, {L"\xE756", 0xd6d9e6}, {L"\xE71D", 0xc9d4f5}, {L"\xE713", 0xc9d4f5}, {L"\xE8A5", 0x6fb1ff}, {L"\xE774", 0x5cb3ff}};
-      auto [glyph, color] = kGlyphs[int(r.kind)];  // Calc, Run, App, Setting, File, Web
+          {L"\xE8EF", 0x4fd6c0}, {L"\xE756", 0xd6d9e6}, {L"\xE71D", 0xc9d4f5}, {L"\xE713", 0xc9d4f5}, {L"\xE8A5", 0x6fb1ff}, {L"\xE774", 0x5cb3ff}, {L"\xE7E8", 0xd6d9e6}};
+      auto [glyph, color] = kGlyphs[int(r.kind)];  // Calc, Run, App, Setting, File, Web, Power
       Text(dc, glyph, 20, Font::Icon, {18, top, 42, top + 54}, GlyphColor(color), DWRITE_TEXT_ALIGNMENT_CENTER);
     }
     if (r.sub.empty()) {
