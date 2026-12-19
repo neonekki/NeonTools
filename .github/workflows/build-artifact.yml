@@ -1,0 +1,237 @@
+# PicoStart CI - Builds native C++20 Windows application and uploads artifact
+# Project: Native Win32 GUI using Windows.UI.Composition, Direct2D, DirectWrite
+# Target: Windows 11 x64 only, static CRT (/MT), no runtime dependencies
+
+name: Build PicoStart
+
+on:
+  push:
+    branches: ['**']  # All branches
+    paths-ignore:
+      - '*.md'
+      - 'docs/**'
+      - 'LICENSE'
+  pull_request:
+    paths-ignore:
+      - '*.md'
+      - 'docs/**'
+      - 'LICENSE'
+  workflow_dispatch:  # Manual trigger
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # Edit these to change build settings
+  PROJECT_NAME: PicoStart
+  PROJECT_DIR: src/Src/PicoStart
+  CONFIGURATION: Release
+  PLATFORM: x64
+  ARTIFACTS_DIR: artifacts
+
+jobs:
+  build:
+    name: Build ${{ github.event.repository.name || 'PicoStart' }}
+    runs-on: windows-latest
+
+    steps:
+      # Checkout repository
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # Get short SHA for artifact naming
+      - name: Set build identifiers
+        id: vars
+        shell: pwsh
+        run: |
+          $shortSha = "${{ github.sha }}".Substring(0, 7)
+          $branch = "${{ github.ref_name }}" -replace '[^a-zA-Z0-9_-]', '-'
+          $artifactName = "${{ env.PROJECT_NAME }}-${branch}-${{ github.run_number }}-${shortSha}"
+          echo "SHORT_SHA=$shortSha" >> $env:GITHUB_OUTPUT
+          echo "BRANCH=$branch" >> $env:GITHUB_OUTPUT
+          echo "ARTIFACT_NAME=$artifactName" >> $env:GITHUB_OUTPUT
+
+      # Cache NuGet packages for nlohmann.json
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/packages.config') }}
+          restore-keys: |
+            nuget-${{ runner.os }}-
+
+      # Install nlohmann.json via NuGet (required dependency)
+      - name: Install NuGet dependencies
+        shell: pwsh
+        run: |
+          # Create packages directory structure expected by build.cmd
+          $packagesDir = "${{ env.PROJECT_DIR }}/../packages"
+          New-Item -ItemType Directory -Path $packagesDir -Force | Out-Null
+          
+          # Install nlohmann.json
+          nuget install nlohmann.json -Version 3.11.2 -OutputDirectory $packagesDir
+          
+          Write-Host "Installed packages:"
+          Get-ChildItem $packagesDir -Directory | ForEach-Object { Write-Host "  - $($_.Name)" }
+
+      # Setup MSVC environment and build
+      - name: Build with MSVC
+        id: build
+        shell: cmd
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          @echo off
+          setlocal enabledelayedexpansion
+          
+          rem Setup VS2022 environment (pre-installed on windows-latest)
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          if errorlevel 1 (
+            echo ::error::Failed to setup Visual Studio environment
+            exit /b 1
+          )
+          
+          rem Create output directories
+          set OUT=..\..\..\%ARTIFACTS_DIR%\publish
+          set OBJ=..\..\..\%ARTIFACTS_DIR%\obj
+          if not exist %OUT% mkdir %OUT%
+          if not exist %OBJ% mkdir %OBJ%
+          
+          echo Building %PROJECT_NAME%...
+          echo Output: %OUT%
+          echo.
+          
+          rem Compile resource file (icons)
+          echo Compiling resources...
+          rc /nologo /fo %OBJ%\PicoStart.res PicoStart.rc
+          if errorlevel 1 (
+            echo ::error::Resource compilation failed
+            exit /b 1
+          )
+          
+          rem Compile C++ sources with diagnostic output
+          echo Compiling C++ sources...
+          cl /nologo ^
+            /I..\packages\nlohmann.json.3.11.2\build\native\include ^
+            /std:c++20 /EHsc /O2 /W3 /MT ^
+            /DUNICODE /D_UNICODE /DNDEBUG ^
+            /Fo%OBJ%\ ^
+            /Fe%OUT%\PicoStart.exe ^
+            /diagnostics:column ^
+            main.cpp gfx.cpp shell.cpp search.cpp prefs.cpp install.cpp ^
+            %OBJ%\PicoStart.res ^
+            /link /subsystem:windows ^
+            user32.lib gdi32.lib dwmapi.lib shcore.lib windowsapp.lib CoreMessaging.lib ^
+            d2d1.lib d3d11.lib dxgi.lib dwrite.lib windowscodecs.lib ^
+            shell32.lib ole32.lib advapi32.lib dxguid.lib powrprof.lib ^
+            secur32.lib comdlg32.lib oleacc.lib oleaut32.lib
+          
+          if errorlevel 1 (
+            echo ::error::C++ compilation failed
+            exit /b 1
+          )
+          
+          echo.
+          echo Build successful!
+          dir %OUT%\*.exe
+          
+          rem Output file size for summary
+          for %%F in (%OUT%\PicoStart.exe) do (
+            echo EXE_SIZE=%%~zF >> %GITHUB_OUTPUT%
+          )
+
+      # Create zip archive of the build
+      - name: Create artifact archive
+        id: archive
+        if: always()
+        shell: pwsh
+        run: |
+          $publishDir = "${{ env.ARTIFACTS_DIR }}/publish"
+          $artifactName = "${{ steps.vars.outputs.ARTIFACT_NAME }}"
+          $zipPath = "${{ env.ARTIFACTS_DIR }}/${artifactName}.zip"
+          
+          if (Test-Path "$publishDir/PicoStart.exe") {
+            # Compress the publish folder
+            Compress-Archive -Path "$publishDir/*" -DestinationPath $zipPath -Force
+            $zipSize = (Get-Item $zipPath).Length
+            $zipSizeMB = [math]::Round($zipSize / 1MB, 2)
+            
+            Write-Host "Created: $zipPath ($zipSizeMB MB)"
+            echo "ZIP_PATH=$zipPath" >> $env:GITHUB_OUTPUT
+            echo "ZIP_SIZE=$zipSize" >> $env:GITHUB_OUTPUT
+            echo "ZIP_SIZE_MB=$zipSizeMB" >> $env:GITHUB_OUTPUT
+            echo "BUILD_SUCCESS=true" >> $env:GITHUB_OUTPUT
+          } else {
+            Write-Host "::warning::No executable found to archive"
+            echo "BUILD_SUCCESS=false" >> $env:GITHUB_OUTPUT
+          }
+
+      # Upload main artifact (the built application)
+      - name: Upload build artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.vars.outputs.ARTIFACT_NAME }}
+          path: ${{ env.ARTIFACTS_DIR }}/publish/
+          if-no-files-found: warn
+          retention-days: 14
+
+      # Upload build artifacts (obj files) for debugging failed builds
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs-${{ steps.vars.outputs.ARTIFACT_NAME }}
+          path: ${{ env.ARTIFACTS_DIR }}/obj/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      # Write job summary
+      - name: Write job summary
+        if: always()
+        shell: pwsh
+        run: |
+          $branch = "${{ steps.vars.outputs.BRANCH }}"
+          $sha = "${{ github.sha }}"
+          $shortSha = "${{ steps.vars.outputs.SHORT_SHA }}"
+          $artifactName = "${{ steps.vars.outputs.ARTIFACT_NAME }}"
+          $buildSuccess = "${{ steps.archive.outputs.BUILD_SUCCESS }}" -eq "true"
+          $zipSizeMB = "${{ steps.archive.outputs.ZIP_SIZE_MB }}"
+          $exeSize = "${{ steps.build.outputs.EXE_SIZE }}"
+          
+          if ($exeSize) {
+            $exeSizeMB = [math]::Round([int64]$exeSize / 1MB, 2)
+          } else {
+            $exeSizeMB = "N/A"
+          }
+          
+          $status = if ($buildSuccess) { "✅ Success" } else { "❌ Failed" }
+          
+          $summary = @"
+          ## Build Summary
+          
+          | Property | Value |
+          |----------|-------|
+          | **Branch** | ``$branch`` |
+          | **Commit** | [$shortSha](${{ github.server_url }}/${{ github.repository }}/commit/$sha) |
+          | **Build Status** | $status |
+          | **Artifact Name** | ``$artifactName`` |
+          | **Executable Size** | $exeSizeMB MB |
+          | **Archive Size** | $zipSizeMB MB |
+          | **Run Number** | #${{ github.run_number }} |
+          
+          ### Build Configuration
+          - **Target**: Windows 11 x64
+          - **Compiler**: MSVC (Visual Studio 2022)
+          - **C++ Standard**: C++20
+          - **Runtime**: Static CRT (/MT)
+          - **Optimization**: /O2 (Release)
+          
+          ### Download
+          Download the artifact from the **Artifacts** section at the bottom of this workflow run.
+          "@
+          
+          $summary | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8
