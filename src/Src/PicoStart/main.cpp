@@ -2492,8 +2492,7 @@ static void Tray(DWORD op) {
   n.uID = 1;
   n.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
   n.uCallbackMessage = WM_APP_TRAY;
-  n.hIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(  // white mark on a dark taskbar, black on a light one
-      RegDword(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", L"SystemUsesLightTheme", 0) ? 2 : 1));
+  n.hIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1));
   wcscpy_s(n.szTip, L"PicoStart");
   Shell_NotifyIconW(op, &n);
   n.uVersion = NOTIFYICON_VERSION_4;
@@ -2658,7 +2657,6 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_SETTINGCHANGE:  // contrast theme, accent or transparency changed: redraw on the next open
       g.t = MakeTheme(g.set);
       g.dirty = true;
-      Tray(NIM_MODIFY);  // light or dark taskbar
       return 0;
     case WM_APP_LOADED: {
       std::unique_ptr<Loaded> loaded(reinterpret_cast<Loaded*>(lp));
