@@ -7,7 +7,7 @@
 
 constexpr wchar_t kRun[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 constexpr wchar_t kUninstall[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\PicoStart";
-constexpr wchar_t kVersion[] = L"0.3.1";
+constexpr wchar_t kVersion[] = L"0.4.0";
 constexpr wchar_t const* kFiles[] = {L"PicoStart.exe", L"PicoHook.dll"};
 
 static std::wstring KnownFolder(KNOWNFOLDERID const& id) {

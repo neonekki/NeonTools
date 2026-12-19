@@ -35,13 +35,16 @@ Settings LoadSettings() {
   try {
     const json j = json::parse(in);
     in.close();
-    s.theme = std::clamp(j.value("theme", 0), 0, 3);
+    s.theme = std::clamp(j.value("theme", 0), 0, 4);
     s.accent = j.value("accent", s.accent) & 0xffffff;
+    s.winAccent = j.value("windowsAccent", false);
     s.custom = j.value("customColor", s.custom) & 0xffffff;
     if (s.accent == 0x60cdff) s.accent = 0x3dc4ff;  // the old "Windows blue", now the Start logo's blue
     s.backdrop = std::clamp(j.value("backdrop", j.value("transparency", true) ? 0 : 3), 0, 3);
-    s.motion = j.value("animations", true);
-    s.anim = std::clamp(j.value("animationStyle", 0), 0, 1);
+    // older settings: an Animations switch and Calm (0) or Bouncy (1)
+    const int old = !j.value("animations", true) ? 0 : j.value("animationStyle", 0) + 1;
+    s.anim = std::clamp(j.value("motion", old), 0, 5);
+    s.compact = j.value("compact", false);
     s.layout = std::clamp(j.value("layout", 0), 0, 1);
     s.zoom = std::clamp(j.value("menuSize", 100), 80, 125);
     s.recent = j.value("showRecent", true);
@@ -81,7 +84,7 @@ void SaveSettings(Settings const& s) {
     pins.push_back(pin);
   }
   json j{{"version", kVersion},          {"theme", s.theme},           {"accent", s.accent},
-               {"customColor", s.custom},      {"backdrop", s.backdrop},    {"animations", s.motion}, {"animationStyle", s.anim}, {"layout", s.layout}, {"menuSize", s.zoom},
+               {"customColor", s.custom},      {"backdrop", s.backdrop},    {"motion", s.anim}, {"windowsAccent", s.winAccent}, {"compact", s.compact}, {"layout", s.layout}, {"menuSize", s.zoom},
                {"showRecent", s.recent},       {"searchOnTop", s.top},       {"powerButtons", {{"lock", s.pLock}, {"signOut", s.pSignOut}, {"sleep", s.pSleep}, {"hibernate", s.pHibernate}, {"restart", s.pRestart}, {"shutDown", s.pShutDown}}},
                {"searchFiles", s.files},       {"searchSettings", s.settings}, {"enabled", s.enabled},
                {"pins", pins}};
