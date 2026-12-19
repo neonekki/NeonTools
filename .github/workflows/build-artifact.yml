@@ -43,6 +43,38 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
+      # Debug: Show installed Visual Studio and SDK versions
+      - name: Debug - Show VS and SDK info
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          Write-Host "=== Visual Studio Installations ===" -ForegroundColor Cyan
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          if (Test-Path $vswhere) {
+            & $vswhere -all -products * -format json | ConvertFrom-Json | ForEach-Object {
+              Write-Host "  - $($_.displayName) [$($_.installationVersion)]"
+              Write-Host "    Path: $($_.installationPath)"
+              Write-Host "    Channel: $($_.channelId)"
+            }
+          } else {
+            Write-Host "  vswhere not found"
+          }
+          
+          Write-Host "`n=== Windows SDK Versions ===" -ForegroundColor Cyan
+          $sdkRoot = "${env:ProgramFiles(x86)}\Windows Kits\10\Include"
+          if (Test-Path $sdkRoot) {
+            Get-ChildItem $sdkRoot -Directory | Sort-Object Name -Descending | Select-Object -First 5 | ForEach-Object {
+              Write-Host "  - $($_.Name)"
+            }
+          } else {
+            Write-Host "  Windows SDK not found at expected location"
+          }
+          
+          Write-Host "`n=== Environment ===" -ForegroundColor Cyan
+          Write-Host "  Runner OS: $env:RUNNER_OS"
+          Write-Host "  Runner Arch: $env:RUNNER_ARCH"
+          Write-Host "  Image Version: $env:ImageVersion"
+
       # Get short SHA for artifact naming
       - name: Set build identifiers
         id: vars
@@ -68,7 +100,7 @@ jobs:
       - name: Install NuGet dependencies
         shell: pwsh
         run: |
-          # Create packages directory structure expected by build.cmd
+          # Create packages directory structure expected by build
           $packagesDir = "${{ env.PROJECT_DIR }}/../packages"
           New-Item -ItemType Directory -Path $packagesDir -Force | Out-Null
           
@@ -78,7 +110,13 @@ jobs:
           Write-Host "Installed packages:"
           Get-ChildItem $packagesDir -Directory | ForEach-Object { Write-Host "  - $($_.Name)" }
 
-      # Setup MSVC environment and build
+      # Setup MSVC environment (replaces hardcoded vcvars path)
+      - name: Setup MSVC environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      # Build with MSVC
       - name: Build with MSVC
         id: build
         shell: cmd
@@ -87,43 +125,50 @@ jobs:
           @echo off
           setlocal enabledelayedexpansion
           
-          rem Setup VS2022 environment (pre-installed on windows-latest)
-          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          rem Verify MSVC is available (set up by ilammy/msvc-dev-cmd)
+          where cl.exe
           if errorlevel 1 (
-            echo ::error::Failed to setup Visual Studio environment
+            echo ::error::MSVC compiler not found in PATH
             exit /b 1
           )
+          cl /? 2>&1 | findstr /C:"Version"
           
           rem Create output directories
           set OUT=..\..\..\%ARTIFACTS_DIR%\publish
           set OBJ=..\..\..\%ARTIFACTS_DIR%\obj
+          set LOGS=..\..\..\%ARTIFACTS_DIR%\logs
           if not exist %OUT% mkdir %OUT%
           if not exist %OBJ% mkdir %OBJ%
+          if not exist %LOGS% mkdir %LOGS%
           
+          echo.
           echo Building %PROJECT_NAME%...
           echo Output: %OUT%
           echo.
           
           rem Compile resource file (icons)
-          echo Compiling resources...
+          echo [1/2] Compiling resources...
           rc /nologo /fo %OBJ%\PicoStart.res PicoStart.rc
           if errorlevel 1 (
             echo ::error::Resource compilation failed
             exit /b 1
           )
+          echo     Resources compiled successfully.
           
-          rem Compile C++ sources with diagnostic output
-          echo Compiling C++ sources...
+          rem Compile C++ sources
+          echo [2/2] Compiling C++ sources...
           cl /nologo ^
             /I..\packages\nlohmann.json.3.11.2\build\native\include ^
             /std:c++20 /EHsc /O2 /W3 /MT ^
             /DUNICODE /D_UNICODE /DNDEBUG ^
             /Fo%OBJ%\ ^
             /Fe%OUT%\PicoStart.exe ^
+            /Fd%OBJ%\PicoStart.pdb ^
+            /Zi ^
             /diagnostics:column ^
             main.cpp gfx.cpp shell.cpp search.cpp prefs.cpp install.cpp ^
             %OBJ%\PicoStart.res ^
-            /link /subsystem:windows ^
+            /link /subsystem:windows /DEBUG:FULL /PDB:%OUT%\PicoStart.pdb ^
             user32.lib gdi32.lib dwmapi.lib shcore.lib windowsapp.lib CoreMessaging.lib ^
             d2d1.lib d3d11.lib dxgi.lib dwrite.lib windowscodecs.lib ^
             shell32.lib ole32.lib advapi32.lib dxguid.lib powrprof.lib ^
@@ -135,13 +180,38 @@ jobs:
           )
           
           echo.
+          echo ========================================
           echo Build successful!
+          echo ========================================
           dir %OUT%\*.exe
           
           rem Output file size for summary
           for %%F in (%OUT%\PicoStart.exe) do (
             echo EXE_SIZE=%%~zF >> %GITHUB_OUTPUT%
           )
+
+      # Copy PDB to logs for debugging
+      - name: Collect build artifacts
+        if: always()
+        shell: pwsh
+        run: |
+          $logsDir = "${{ env.ARTIFACTS_DIR }}/logs"
+          $objDir = "${{ env.ARTIFACTS_DIR }}/obj"
+          $publishDir = "${{ env.ARTIFACTS_DIR }}/publish"
+          
+          New-Item -ItemType Directory -Path $logsDir -Force | Out-Null
+          
+          # Copy PDB files to logs
+          if (Test-Path "$objDir/*.pdb") {
+            Copy-Item "$objDir/*.pdb" $logsDir -Force -ErrorAction SilentlyContinue
+          }
+          if (Test-Path "$publishDir/*.pdb") {
+            Copy-Item "$publishDir/*.pdb" $logsDir -Force -ErrorAction SilentlyContinue
+          }
+          
+          # List what we collected
+          Write-Host "Build logs collected:"
+          Get-ChildItem $logsDir -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  - $($_.Name)" }
 
       # Create zip archive of the build
       - name: Create artifact archive
@@ -154,7 +224,7 @@ jobs:
           $zipPath = "${{ env.ARTIFACTS_DIR }}/${artifactName}.zip"
           
           if (Test-Path "$publishDir/PicoStart.exe") {
-            # Compress the publish folder
+            # Compress the publish folder (exe + pdb)
             Compress-Archive -Path "$publishDir/*" -DestinationPath $zipPath -Force
             $zipSize = (Get-Item $zipPath).Length
             $zipSizeMB = [math]::Round($zipSize / 1MB, 2)
@@ -179,13 +249,15 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-      # Upload build artifacts (obj files) for debugging failed builds
+      # Upload build logs (PDB files, obj files for debugging)
       - name: Upload build logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: build-logs-${{ steps.vars.outputs.ARTIFACT_NAME }}
-          path: ${{ env.ARTIFACTS_DIR }}/obj/
+          path: |
+            ${{ env.ARTIFACTS_DIR }}/logs/
+            ${{ env.ARTIFACTS_DIR }}/obj/*.pdb
           if-no-files-found: ignore
           retention-days: 7
 
@@ -211,27 +283,27 @@ jobs:
           $status = if ($buildSuccess) { "✅ Success" } else { "❌ Failed" }
           
           $summary = @"
-          ## Build Summary
-          
-          | Property | Value |
-          |----------|-------|
-          | **Branch** | ``$branch`` |
-          | **Commit** | [$shortSha](${{ github.server_url }}/${{ github.repository }}/commit/$sha) |
-          | **Build Status** | $status |
-          | **Artifact Name** | ``$artifactName`` |
-          | **Executable Size** | $exeSizeMB MB |
-          | **Archive Size** | $zipSizeMB MB |
-          | **Run Number** | #${{ github.run_number }} |
-          
-          ### Build Configuration
-          - **Target**: Windows 11 x64
-          - **Compiler**: MSVC (Visual Studio 2022)
-          - **C++ Standard**: C++20
-          - **Runtime**: Static CRT (/MT)
-          - **Optimization**: /O2 (Release)
-          
-          ### Download
-          Download the artifact from the **Artifacts** section at the bottom of this workflow run.
-          "@
+## Build Summary
+
+| Property | Value |
+|----------|-------|
+| **Branch** | ``$branch`` |
+| **Commit** | [$shortSha](${{ github.server_url }}/${{ github.repository }}/commit/$sha) |
+| **Build Status** | $status |
+| **Artifact Name** | ``$artifactName`` |
+| **Executable Size** | $exeSizeMB MB |
+| **Archive Size** | $zipSizeMB MB |
+| **Run Number** | #${{ github.run_number }} |
+
+### Build Configuration
+- **Target**: Windows 11 x64
+- **Compiler**: MSVC (Visual Studio 2022)
+- **C++ Standard**: C++20
+- **Runtime**: Static CRT (/MT)
+- **Optimization**: /O2 (Release)
+
+### Download
+Download the artifact from the **Artifacts** section at the bottom of this workflow run.
+"@
           
           $summary | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8
