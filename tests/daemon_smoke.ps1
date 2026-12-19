@@ -112,7 +112,7 @@ Check 'daemon window appears' (WaitFor { [PicoShotCtl]::Running() } 3000)
 $s = Status
 Check 'status: running, enabled, hotkey, takeover' ((Has $s ($F.RUNNING + $F.ENABLED + $F.HOTKEY + $F.TAKEOVER))) ("status=0x{0:X}" -f $s)
 Check 'status: no error, no warning' ((ErrCode $s) -eq 0 -and -not (Has $s $F.SETTINGS_WARNING)) ("status=0x{0:X}" -f $s)
-Check 'GET_VERSION = 0.1.0' ([PicoShotCtl]::Send($CMD.GET_VERSION) -eq 0x000100)
+Check 'GET_VERSION = 0.1.1' ([PicoShotCtl]::Send($CMD.GET_VERSION) -eq 0x000101)
 Check 'reserved CAPTURE returns 0' ([PicoShotCtl]::Send($CMD.CAPTURE) -eq 0)
 Check 'unknown command returns 0' ([PicoShotCtl]::Send(99) -eq 0)
 

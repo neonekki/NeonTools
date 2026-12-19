@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(PicoShot VERSION 0.1.0 LANGUAGES CXX RC)
+project(PicoShot VERSION 0.1.1 LANGUAGES CXX RC)
 
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "PicoShot builds for x64 only.")
