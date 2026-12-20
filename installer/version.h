@@ -3,5 +3,5 @@
 #pragma once
 #define PICO_VERSION_MAJOR 0
 #define PICO_VERSION_MINOR 4
-#define PICO_VERSION_PATCH 0
-#define PICO_VERSION_STR "0.4.0"
+#define PICO_VERSION_PATCH 1
+#define PICO_VERSION_STR "0.4.1"
