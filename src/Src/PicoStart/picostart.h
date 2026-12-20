@@ -31,7 +31,6 @@ using Draw = std::function<void(DC*)>;
 void GfxInit(wuc::Compositor const& comp, std::function<void()> onDeviceReplaced);
 wuc::SpriteVisual Paint(float w, float h, float scale, Draw const& draw);  // new w × h sprite, rasterized at scale
 void Repaint(wuc::SpriteVisual const& sprite, float scale, Draw const& draw);
-void Resize(wuc::SpriteVisual const& sprite, float w, float h, float scale);  // new size, contents undefined until Repaint
 D2D1_COLOR_F Rgb(uint32_t rgb, float alpha = 1);
 enum class Font { Text, Semibold, Icon };
 void Fill(DC* dc, D2D1_RECT_F r, float radius, D2D1_COLOR_F color);
@@ -95,6 +94,7 @@ enum Chip { ChipAll, ChipApps, ChipFiles, ChipSettings };
 std::vector<Result> Search(std::wstring_view query, Chip chip, std::vector<Entry> const& apps, std::vector<Result> const& files,
                            std::vector<std::pair<std::wstring, uint64_t>> const& used = {},
                            bool withSettings = true, std::vector<Entry> const& tasks = {});
+bool NameMatches(std::wstring_view name, std::wstring_view query);  // a word of name starts with query
 // Every Control Panel task ("Adjust the appearance and performance of Windows"), from the shell's All Tasks folder: no
 // Windows Search needed. target: the task's parsing name, which Run looks up again, as task items do not parse back.
 std::vector<Entry> LoadTasks();
@@ -111,7 +111,7 @@ struct Pin {
 struct Settings {
   int theme = 0;     // 0 black, 1 gray, 2 light, 3 custom color, 4 Windows mode (gray or light)
   int backdrop = 0;  // 0 acrylic, 1 Mica, 2 Mica Alt, 3 solid
-  int anim = 1;      // animation style, Motion in main.cpp: 0 instant, 1 calm, 2 bouncy, 3 pop, 4 cascade, 5 jelly
+  int anim = 1;      // animation style, Motion in main.cpp: 0 instant, 1 snappy, 2 springy
   int zoom = 100;    // menu size in percent of the Windows scale, one of kZooms in main.cpp
   int layout = 0;    // 0 Modern (pinned grid), 1 Classic (two-column list, like Windows 7)
   uint32_t accent = 0x3dc4ff, custom = 0x808080;

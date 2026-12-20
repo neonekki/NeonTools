@@ -6,7 +6,7 @@
 #include <nlohmann/json.hpp>
 
 using json = nlohmann::json;
-constexpr int kVersion = 2;  // 2: search bar on top became the default
+constexpr int kVersion = 3;  // 2: search bar on top became the default; 3: 3 animation styles
 
 static std::string Utf8(std::wstring const& s) {
   std::string out(WideCharToMultiByte(CP_UTF8, 0, s.data(), int(s.size()), nullptr, 0, nullptr, nullptr), '\0');
@@ -44,6 +44,11 @@ Settings LoadSettings() {
     // older settings: an Animations switch and Calm (0) or Bouncy (1)
     const int old = !j.value("animations", true) ? 0 : j.value("animationStyle", 0) + 1;
     s.anim = std::clamp(j.value("motion", old), 0, 5);
+    if (j.value("version", 1) < 3) {  // Calm and Cascade are now Snappy; Bouncy, Pop and Jelly are Springy
+      static constexpr int kNow[] = {0, 1, 2, 2, 1, 2};
+      s.anim = kNow[s.anim];
+    }
+    s.anim = std::min(s.anim, 2);
     s.compact = j.value("compact", false);
     s.underline = j.value("searchLine", true);
     s.layout = std::clamp(j.value("layout", 0), 0, 1);

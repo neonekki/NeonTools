@@ -48,6 +48,7 @@ struct Theme {
   float alpha;
   bool light;
   uint32_t tint = 0xffffff;  // hue of the translucent layers and rims
+  bool operator==(Theme const&) const = default;
 };
 // shortcut: first-run pins matched by English display name; other languages start with fewer pins until the user pins.
 constexpr wchar_t const* kDefaultPins[] = {L"File Explorer", L"Microsoft Edge", L"Settings",        L"Terminal",
@@ -59,8 +60,10 @@ constexpr int kZooms[] = {80, 90, 100, 110, 125};  // Menu size choices, percent
 constexpr wchar_t const* kBackdrops[] = {L"Acrylic", L"Mica", L"Mica Alt", L"Solid"};
 constexpr std::pair<wchar_t const*, uint32_t> kSurfaces[] = {{L"Black", 0x000000}, {L"Gray", 0x2a2a2a}, {L"Light", 0xf3f3f3}};
 // Animation style (Settings::anim): how the menu opens and closes, and how lively hovers, presses, pages and popups are.
-enum Motion { Instant, Calm, Bouncy, Pop, Cascade, Jelly };
-constexpr wchar_t const* kMotions[] = {L"Instant", L"Calm", L"Bouncy", L"Pop", L"Cascade", L"Jelly"};
+enum Motion { Instant, Snappy, Springy };
+constexpr wchar_t const* kMotions[] = {L"Instant", L"Snappy", L"Springy"};
+constexpr float RISE = EDGE;  // DIPs the panel rises as it opens: no more than the gap to the taskbar, so nothing is cut off
+constexpr UINT kTrimAfter = 3 * 60 * 1000;  // closed this long before Trim(), so quick reopens stay in RAM
 
 enum Page { Home, All, Find, Prefs };  // Find: search results, Prefs: the settings page
 constexpr int POP = 10;                // page id of popup menu items
@@ -100,12 +103,12 @@ static struct {
   wuc::Compositor comp{nullptr};
   wuc::Desktop::DesktopWindowTarget target{nullptr};
   wuc::ContainerVisual panel{nullptr}, pages[4]{nullptr, nullptr, nullptr, nullptr};
-  wuc::SpriteVisual list{nullptr}, thumb{nullptr}, recentCards{nullptr}, side{nullptr};  // side: Classic's right column
+  wuc::SpriteVisual list{nullptr}, thumb{nullptr}, side{nullptr}, cog{nullptr};  // side: Classic's right column; cog: its highlight
+  bool built[4] = {};  // pages painted since the last Build()
   bool sideOn = true;
   wuc::ShapeVisual hover{nullptr};
   wuc::CompositionRoundedRectangleGeometry hoverShape{nullptr};
   std::vector<std::pair<wuc::Visual, float3>> tiles;  // visual and resting offset, for the open spring
-  float3 recentBase{};
   std::vector<Hot> hots;
   std::vector<Row> rows;
   std::vector<std::pair<float, wchar_t>> letters;
@@ -137,8 +140,11 @@ static struct {
   bool ring = false;     // keyboard focus ring shown
   POINT mouse{-1, -1};
   D2D1_POINT_2F anchor{};  // where the next popup opens
-  wuc::SpriteVisual searchBar{nullptr}, underline{nullptr}, chips{nullptr}, resultsView{nullptr}, pill{nullptr}, caret{nullptr}, popup{nullptr}, dropBar{nullptr};
+  wuc::SpriteVisual searchBar{nullptr}, underline{nullptr}, chips{nullptr}, pill{nullptr}, caret{nullptr}, popup{nullptr}, dropBar{nullptr};
   wuc::ContainerVisual resList{nullptr};  // result rows and the pill, moved by scrolling
+  wuc::ContainerVisual resultsView{nullptr};
+  std::vector<wuc::SpriteVisual> resRows;  // one surface per result row, reused between searches
+  size_t resPainted = 0;                   // rows painted for the current results, from the top
   float resScroll = 0;
   wuc::ShapeVisual focusRing{nullptr};
   wuc::CompositionRoundedRectangleGeometry ringShape{nullptr};
@@ -157,7 +163,6 @@ static struct {
   bool showOnLoad = false, hc = false;  // hc: Windows high contrast is on
   bool closing = false, hoverOn = false;  // close animation running; the window is still on screen
   int closeGen = 0;
-  bool focusLook = false;  // caret and accent underline shown; off until the open slide lands or a key is typed
   SIZE panelPx{};  // window region: the panel in pixels and its corner radius
   int panelR = 0;
   HMODULE dll{};  // PicoHook.dll while it is being injected
@@ -169,7 +174,8 @@ static struct {
 } g;
 
 static void Hide(bool back = false);  // back: return focus to the window that had it before the menu
-static void ShowPage(Page p);
+static void ShowPage(Page p, bool animate = true);
+static void Need(Page p);
 static void Fit(HMONITOR mon, bool gap);
 static void OpenRow(size_t i);
 // Pixels per DIP: the monitor's Windows scale times the Menu size setting. Every size scales together, so the layout stays aligned.
@@ -279,7 +285,7 @@ static Theme MakeTheme(Settings const& s) {
 // ---- helpers
 
 static Theme const& T() { return g.t; }
-// Idle memory: the same floor after every close, and no cold start on the next open.
+// Idle memory: the same floor once closed for kTrimAfter, and no cold start on the next open.
 // Task Manager's Memory column is the private working set. Trim() cuts it to kIdleFloor with a short hard maximum: Windows
 // drops the least recently used pages first, so what the last rebuild touched (surfaces, drawing code) stays and the next
 // open finds it in RAM. The cap counts shared system DLL pages too, so it is set from the private figure, not a fixed size.
@@ -432,30 +438,9 @@ static void Animate(wuc::CompositionObject const& v, wchar_t const* prop, std::o
   Start(v, prop, a, dur, delay);
 }
 
-// A damped spring as key frames, so it lasts exactly `dur` and Composition runs it like any other animation. damping: 1 lands
-// without overshoot, .3 wobbles a few times. The spring has settled (0.2% left) at the end.
-template <class T>  // damping below 1
-static void Spring(wuc::CompositionObject const& v, wchar_t const* prop, T from, T to, ms dur, float damping, ms delay = 0ms) {
-  auto a = [] {
-    if constexpr (std::is_same_v<T, float>) return g.comp.CreateScalarKeyFrameAnimation();
-    else if constexpr (std::is_same_v<T, float2>) return g.comp.CreateVector2KeyFrameAnimation();
-    else return g.comp.CreateVector3KeyFrameAnimation();
-  }();
-  auto linear = g.comp.CreateLinearEasingFunction();
-  a.InsertKeyFrame(0, from);
-  const float w = 6.2f / damping, wd = w * std::sqrt(1 - damping * damping);
-  constexpr int kFrames = 32;
-  for (int i = 1; i < kFrames; ++i) {
-    const float t = float(i) / kFrames, p = 1 - std::exp(-damping * w * t) * (std::cos(wd * t) + damping * w / wd * std::sin(wd * t));
-    a.InsertKeyFrame(t, from + (to - from) * p, linear);
-  }
-  a.InsertKeyFrame(1, to, linear);
-  Start(v, prop, a, dur, delay);
-}
-
-// Bouncy, Pop and Jelly overshoot and settle on hovers, pages and popups too; Calm and Cascade glide.
-static bool Springy() { return g.set.anim == Bouncy || g.set.anim == Pop || g.set.anim == Jelly; }
-static wuc::CompositionEasingFunction Settle() { return Springy() ? Ease(.2f, 1.3f, .35f, 1) : Ease(.1f, .9f, .2f, 1); }
+// Springy overshoots and settles on open, hovers, pages and popups; Snappy glides.
+static bool Lively() { return g.set.anim == Springy; }
+static wuc::CompositionEasingFunction Settle() { return Lively() ? Ease(.2f, 1.3f, .35f, 1) : Ease(.1f, .9f, .2f, 1); }
 
 // ---- hover and input
 
@@ -518,8 +503,8 @@ static void ShowHover(D2D1_RECT_F r, float radius) {
     g.hoverShape.Size(size);
     g.hover.Opacity(1);
   } else if (g.hoverOn) {
-    auto ease = Springy() ? Ease(.2f, 1.25f, .4f, 1) : Ease(.2f, 0, 0, 1);
-    const ms dur = Springy() ? 200ms : 140ms;
+    auto ease = Lively() ? Ease(.2f, 1.25f, .4f, 1) : Ease(.2f, 0, 0, 1);
+    const ms dur = Lively() ? 150ms : 90ms;
     Animate(g.hoverShape, L"Offset", std::nullopt, at, dur, ease);
     Animate(g.hoverShape, L"Size", std::nullopt, size, dur, ease);
   } else {
@@ -527,7 +512,7 @@ static void ShowHover(D2D1_RECT_F r, float radius) {
     g.hoverShape.StopAnimation(L"Size");
     g.hoverShape.Offset(at);
     g.hoverShape.Size(size);
-    Animate(g.hover, L"Opacity", std::nullopt, 1.f, 110ms, Ease(0, 0, .2f, 1));
+    Animate(g.hover, L"Opacity", std::nullopt, 1.f, 80ms, Ease(0, 0, .2f, 1));
   }
   g.hoverOn = true;
 }
@@ -535,7 +520,7 @@ static void ShowHover(D2D1_RECT_F r, float radius) {
 static void HideHover() {
   if (!g.hoverOn) return;
   g.hoverOn = false;
-  if (g.motion) Animate(g.hover, L"Opacity", std::nullopt, 0.f, 160ms, Ease(.4f, 0, .6f, 1));
+  if (g.motion) Animate(g.hover, L"Opacity", std::nullopt, 0.f, 120ms, Ease(.4f, 0, .6f, 1));
   else g.hover.Opacity(0);
 }
 
@@ -564,13 +549,13 @@ static void Squeeze(bool on) {
   if (g.squeezeSlot >= 0 && g.squeezeSlot < int(g.tiles.size())) {
     auto& tile = g.tiles[g.squeezeSlot].first;
     if (on) Animate(tile, L"Scale", std::nullopt, float3{.9f, .9f, 1}, 90ms, Ease(.3f, 0, .5f, 1));
-    else Animate(tile, L"Scale", std::nullopt, float3{1, 1, 1}, 380ms, Ease(.2f, 1.9f, .4f, 1));
+    else Animate(tile, L"Scale", std::nullopt, float3{1, 1, 1}, 200ms, Ease(.2f, 1.9f, .4f, 1));
   }
   if (!on && !FocusRect(r, radius)) return;
   const float k = on ? std::min(3.f, (r.bottom - r.top) * .06f) : 0;  // sinks 6%, at most 3 DIPs, on each side
   const float2 at{r.left + k, r.top + k}, size{r.right - r.left - 2 * k, r.bottom - r.top - 2 * k};
   auto ease = on ? Ease(.3f, 0, .5f, 1) : Ease(.2f, 1.9f, .4f, 1);
-  const ms dur = on ? 90ms : 380ms;
+  const ms dur = on ? 70ms : 200ms;
   Animate(g.hoverShape, L"Offset", std::nullopt, at, dur, ease);
   Animate(g.hoverShape, L"Size", std::nullopt, size, dur, ease);
 }
@@ -589,7 +574,7 @@ static void Select(int i) {  // moves the accent pill to search row i
   UpdatePill();
   const float3 to = Snap(0, i * (CARD + 2));
   if (g.motion)
-    Animate(g.pill, L"Offset", std::nullopt, to, 280ms, Ease(.2f, 1.35f, .35f, 1));
+    Animate(g.pill, L"Offset", std::nullopt, to, Lively() ? 160ms : 100ms, Settle());
   else
     g.pill.Offset(to);
 }
@@ -621,7 +606,7 @@ static void ClosePopup() {
   };
   if (!g.motion || !g.shown) return remove();
   auto batch = g.comp.CreateScopedBatch(wuc::CompositionBatchTypes::Animation);
-  Animate(pop, L"Opacity", std::nullopt, 0.f, 110ms, Ease(.4f, 0, 1, 1));
+  Animate(pop, L"Opacity", std::nullopt, 0.f, 80ms, Ease(.4f, 0, 1, 1));
   batch.End();
   batch.Completed([remove](auto&&, auto&&) { remove(); });
 }
@@ -670,10 +655,10 @@ static void OpenPopup(std::vector<PopItem> items, bool keyboard, float above = -
     SetRing(true);
   }
   if (!g.motion) return;
-  const ms dur = Springy() ? 280ms : 150ms;
+  const ms dur = Lively() ? 200ms : 110ms;
   Animate(g.popup, L"Offset", Snap(x, y + 8), Snap(x, y), dur, Settle());
-  Animate(g.popup, L"Opacity", 0.f, 1.f, 150ms, Ease(.1f, .9f, .2f, 1));
-  if (!Springy()) return;
+  Animate(g.popup, L"Opacity", 0.f, 1.f, 90ms, Ease(.1f, .9f, .2f, 1));
+  if (!Lively()) return;
   g.popup.CenterPoint({w / 2, y < g.anchor.y ? h : 0, 0});  // grows out of the side it opened from
   Animate(g.popup, L"Scale", float3{.88f, .88f, 1}, float3{1, 1, 1}, dur, Settle());
 }
@@ -688,14 +673,15 @@ static bool WantGlass() {  // Windows' "Transparency effects" switch wins over t
 static void Changed() {  // saves and redraws; keyboard focus stays on the same control
   SaveSettings(g.set);
   g.glass = WantGlass();
-  const int hot = g.hot;
-  const bool ring = g.ring;
+  int page = 0, nth = -1;  // the focused control: the nth hot of its page
+  if (g.ring && g.hot >= 0) {
+    page = g.hots[g.hot].page;
+    for (int i = 0; i <= g.hot; ++i) nth += g.hots[i].page == page;
+  }
   g.t = MakeTheme(g.set);
   Build();
-  if (ring && hot >= 0 && hot < int(g.hots.size()) && HotLive(hot)) {
-    SetHover(hot, -1);
-    SetRing(true);
-  }
+  for (size_t i = 0; nth >= 0 && i < g.hots.size(); ++i)
+    if (g.hots[i].page == page && nth-- == 0 && HotLive(i)) SetHover(int(i), -1), SetRing(true);
 }
 
 static bool Pinned(std::wstring const& target) {
@@ -882,7 +868,7 @@ static void PaintList(DC* dc) {  // the whole list; scrolling moves the surface
 
 // Scrolling moves a tall surface. The compositor runs the glide at the display's refresh rate.
 static void Glide(wuc::Visual const& v, float3 to, bool glide) {
-  if (glide && g.motion) return Animate(v, L"Offset", std::nullopt, to, 260ms, Ease(.25f, .8f, .3f, 1));
+  if (glide && g.motion) return Animate(v, L"Offset", std::nullopt, to, 180ms, Ease(.25f, .8f, .3f, 1));
   v.StopAnimation(L"Offset");
   v.Offset(to);
 }
@@ -905,13 +891,19 @@ static void SetHomeScroll(float y, bool glide = false) {
 static float ThumbH() { return std::max(24.f, LIST_H * LIST_H / g.listH); }
 
 static void ListScroll(float to, bool glide = true) {
+  if (!g.list) {  // not built yet
+    g.scroll = 0;
+    return;
+  }
   g.scroll = std::clamp(to, 0.f, std::max(0.f, g.listH - LIST_H));
   Glide(g.list, Snap(0, -g.scroll), glide);
   if (g.thumb) Glide(g.thumb, Snap(LW - 4, g.scroll / (g.listH - LIST_H) * (LIST_H - ThumbH())), glide);
 }
 
+static void PaintRows();
 static void ResScroll(float to, bool glide = true) {  // rows are CARD high, 2 apart
   g.resScroll = std::clamp(to, 0.f, std::max(0.f, g.results.size() * (CARD + 2) - 2 - RES_H));
+  PaintRows();
   Glide(g.resList, Snap(0, -g.resScroll), glide);
 }
 
@@ -1012,8 +1004,7 @@ static void PaintSearchBar(DC* dc) {
 
 static void Blink() {  // caret blink runs on the compositor; stopped in Hide()
   g.caret.StopAnimation(L"Opacity");
-  g.caret.Opacity(g.focusLook ? 1.f : 0.f);
-  if (!g.focusLook) return;
+  g.caret.Opacity(1);
   const UINT t = GetCaretBlinkTime();
   if (!g.shown || !g.motion || t == INFINITE) return;
   auto a = g.comp.CreateScalarKeyFrameAnimation();
@@ -1024,17 +1015,6 @@ static void Blink() {  // caret blink runs on the compositor; stopped in Hide()
   a.Duration(ms(2 * t));
   a.IterationBehavior(wuc::AnimationIterationBehavior::Forever);
   g.caret.StartAnimation(L"Opacity", a);
-}
-
-// The search box turns focused once the panel has landed: the accent underline grows from the center, then the caret blinks.
-static void FocusLook() {
-  if (g.focusLook || !g.shown) return;
-  g.focusLook = true;
-  if (g.underline) {
-    if (g.motion) Animate(g.underline, L"Scale", float3{0, 1, 1}, float3{1, 1, 1}, 240ms, Ease(.1f, .9f, .2f, 1));
-    else g.underline.Scale({1, 1, 1});
-  }
-  Blink();
 }
 
 static size_t Caret() {  // caret position: the end of the selection the user is moving
@@ -1075,24 +1055,38 @@ static void PaintChips(DC* dc) {
   }
 }
 
-static void PaintResults(DC* dc) {  // every row, top row at 0
-  if (g.results.empty()) Text(dc, L"No matches", 14, Font::Text, {18, 0, CW, CARD}, Sub());
-  for (size_t i = 0; i < g.results.size(); ++i) {
-    Result const& r = g.results[i];
-    const float top = i * (CARD + 2), mid = top + CARD / 2;
-    if (r.icon) {
-      Image(dc, r.icon.get(), {19, mid - 11, 41, mid + 11});
+static void PaintRow(DC* dc, size_t i) {  // one result, at 0
+  if (g.results.empty()) return Text(dc, L"No matches", 14, Font::Text, {18, 0, CW, CARD}, Sub());
+  Result const& r = g.results[i];
+  const float top = 0, mid = CARD / 2;
+  if (r.icon) {
+    Image(dc, r.icon.get(), {19, mid - 11, 41, mid + 11});
+  } else {
+    static constexpr std::pair<wchar_t const*, uint32_t> kGlyphs[] = {
+        {L"\xE8EF", 0x4fd6c0}, {L"\xE756", 0xd6d9e6}, {L"\xE71D", 0xc9d4f5}, {L"\xE713", 0xc9d4f5}, {L"\xE8A5", 0x6fb1ff}, {L"\xE774", 0x5cb3ff}, {L"\xE7E8", 0xd6d9e6}};
+    auto [glyph, color] = kGlyphs[int(r.kind)];  // Calc, Run, App, Setting, File, Web, Power
+    Text(dc, glyph, 20, Font::Icon, {18, top, 42, top + CARD}, GlyphColor(color), DWRITE_TEXT_ALIGNMENT_CENTER);
+  }
+  if (r.sub.empty()) {
+    TextHit(dc, r.name, 14, {58, top, CW - 92, top + CARD}, Ink(), r.hit, r.hitLen, Accent());
+  } else {
+    TextHit(dc, r.name, 14, {58, mid - 19, CW - 92, mid + 1}, Ink(), r.hit, r.hitLen, Accent());
+    Text(dc, r.sub, 12, Font::Text, {58, mid + 2, CW - 92, mid + 19}, Sub());
+  }
+}
+
+// A keystroke paints the rows in view, not all 60; scrolling paints the next ones as they come up.
+static void PaintRows() {
+  const size_t n = g.results.empty() ? 1 : std::min(g.results.size(), size_t((g.resScroll + RES_H) / (CARD + 2)) + 1);
+  for (; g.resPainted < n; ++g.resPainted) {
+    const size_t i = g.resPainted;
+    const Draw draw = [i](DC* dc) { PaintRow(dc, i); };
+    if (i == g.resRows.size()) {
+      g.resRows.push_back(Paint(CW, CARD, g.scale, draw));
+      Place(g.resultsView, g.resRows[i], 0, i * (CARD + 2));
     } else {
-      static constexpr std::pair<wchar_t const*, uint32_t> kGlyphs[] = {
-          {L"\xE8EF", 0x4fd6c0}, {L"\xE756", 0xd6d9e6}, {L"\xE71D", 0xc9d4f5}, {L"\xE713", 0xc9d4f5}, {L"\xE8A5", 0x6fb1ff}, {L"\xE774", 0x5cb3ff}, {L"\xE7E8", 0xd6d9e6}};
-      auto [glyph, color] = kGlyphs[int(r.kind)];  // Calc, Run, App, Setting, File, Web, Power
-      Text(dc, glyph, 20, Font::Icon, {18, top, 42, top + CARD}, GlyphColor(color), DWRITE_TEXT_ALIGNMENT_CENTER);
-    }
-    if (r.sub.empty()) {
-      TextHit(dc, r.name, 14, {58, top, CW - 92, top + CARD}, Ink(), r.hit, r.hitLen, Accent());
-    } else {
-      TextHit(dc, r.name, 14, {58, mid - 19, CW - 92, mid + 1}, Ink(), r.hit, r.hitLen, Accent());
-      Text(dc, r.sub, 12, Font::Text, {58, mid + 2, CW - 92, mid + 19}, Sub());
+      Repaint(g.resRows[i], g.scale, draw);
+      g.resRows[i].IsVisible(true);
     }
   }
 }
@@ -1127,17 +1121,24 @@ static void SideFor(Page p) {  // Classic: the right column shows on Home and Al
 static void UpdateResults() {
   g.results = Search(g.query, g.chip, g.apps, g.files, g.set.used, g.set.settings, g.tasks);
   g.sel = std::clamp(g.sel, 0, std::max(0, int(g.results.size()) - 1));
+  Need(Visible());
   const bool wasFind = g.pages[Find].IsVisible();
   for (int i : {Home, All, Find, Prefs}) g.pages[i].IsVisible(i == Visible());
   SideFor(Visible());
   if (g.motion && g.shown && (Visible() == Find) != wasFind) {  // search starts or ends: the new page rises into place
-    Animate(g.pages[Visible()], L"Offset", float3{0, 14, 0}, float3{0, 0, 0}, Springy() ? 340ms : 260ms, Settle());
-    Animate(g.pages[Visible()], L"Opacity", 0.f, 1.f, 180ms, Ease(0, 0, .2f, 1));
+    Animate(g.pages[Visible()], L"Offset", float3{0, 10, 0}, float3{0, 0, 0}, Lively() ? 220ms : 130ms, Settle());
+    Animate(g.pages[Visible()], L"Opacity", 0.f, 1.f, 100ms, Ease(0, 0, .2f, 1));
   }
-  if (g.query.empty()) return Resize(g.resultsView, CW, CARD, g.scale);  // frees a long list's pixels
+  g.resPainted = 0;
+  if (g.query.empty()) {  // keeps one screen of row surfaces and frees the rest of a long list
+    while (g.resRows.size() > size_t(RES_H / (CARD + 2)) + 1) {
+      g.resultsView.Children().Remove(g.resRows.back());
+      g.resRows.pop_back();
+    }
+    return;
+  }
+  for (auto& row : g.resRows) row.IsVisible(false);
   Repaint(g.chips, g.scale, PaintChips);
-  Resize(g.resultsView, CW, std::max(CARD, g.results.size() * (CARD + 2) - 2), g.scale);
-  Repaint(g.resultsView, g.scale, PaintResults);
   UpdatePill();
   g.pill.StopAnimation(L"Offset");
   g.pill.Offset(Snap(0, g.sel * (CARD + 2)));
@@ -1157,7 +1158,8 @@ static void OnQuery() {  // EN_CHANGE from the edit control
   }
   g.query = std::move(q);
   g.sel = 0, g.resScroll = 0;
-  g.files.clear();
+  // File rows stay while the new search runs, so the list does not jump; those that no longer match go at once.
+  std::erase_if(g.files, [](Result const& f) { return g.query.empty() || !NameMatches(f.name, g.query); });
   ++g.gen;  // file results for older text are dropped
   if (!g.query.empty() && g.set.files) FileSearch(g.hwnd, WM_APP_FILES, g.query, g.gen, g.iconPx);
   UpdateResults();
@@ -1234,14 +1236,15 @@ static bool OnKey(UINT vk) {
 
 static LRESULT CALLBACK EditProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   if (msg == WM_NCHITTEST) return HTTRANSPARENT;  // the menu handles the mouse; it draws the text where the edit is not
-  if (msg == WM_KEYDOWN || msg == WM_CHAR) FocusLook();  // typing before the slide lands
   if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) && OnKey(UINT(wp))) {
     UpdateSearchBar();
     return 0;
   }
   if (msg == WM_CHAR && wcschr(L"\r\n\x1b\t\x01\x7f", wchar_t(wp))) return 0;  // keys handled above; the edit would beep or type them
+  const unsigned gen = g.gen;
   LRESULT r = CallWindowProcW(g.editProc, hwnd, msg, wp, lp);
-  if (msg == WM_KEYDOWN || msg == WM_CHAR) UpdateSearchBar();  // caret or selection may have moved
+  // The caret or selection may have moved. A changed query already repainted the bar (OnQuery).
+  if ((msg == WM_KEYDOWN || msg == WM_CHAR) && gen == g.gen) UpdateSearchBar();
   return r;
 }
 
@@ -1337,7 +1340,7 @@ static void BuildHome(wuc::ContainerVisual const& page) {
     return D2D1_RECT_F{x, y, x + cw, y + CARD};
   };
   const auto recent = RecentItems();
-  g.recentCards = Paint(CW, 34 + 2 * CARD + 6, s, [&](DC* dc) {
+  auto cards = Paint(CW, 34 + 2 * CARD + 6, s, [&](DC* dc) {
     if (recent.empty() || !g.set.recent) return;  // nothing to show, or Recent is turned off
     Text(dc, L"Recent", 14, Font::Semibold, {8, 0, CW, 28}, Ink());
     for (size_t i = 0; i < recent.size(); ++i) {
@@ -1350,8 +1353,7 @@ static void BuildHome(wuc::ContainerVisual const& page) {
       Text(dc, e.when, 12, Font::Text, {r.left + 48, mid + 1, r.right - 14, mid + 18}, Sub());
     }
   });
-  Place(page, g.recentCards, 0, ry);
-  g.recentBase = g.recentCards.Offset();
+  Place(page, cards, 0, ry);
   if (g.set.recent)
     for (size_t i = 0; i < recent.size(); ++i)
       AddHot(Move(card(i), PAD, cy + ry), 20, Home, Opener(recent[i].target)).name = recent[i].name + L", " + recent[i].when;
@@ -1856,8 +1858,6 @@ static void BuildChrome(wuc::ContainerVisual const& panel) {
   g.underline = nullptr;
   if (!g.hc && g.set.underline) {  // focused Windows 11 text box: a solid accent bottom edge that follows the rounded corners
     g.underline = Paint(SBW, 2, s, [](DC* dc) { Fill(dc, {0, 2 - BAR, SBW, 2}, 14, Accent()); });
-    g.underline.CenterPoint({SBW / 2, 1, 0});
-    g.underline.Scale({g.focusLook ? 1.f : 0.f, 1, 1});
     Place(panel, g.underline, PAD, sy + BAR - 2);
   }
   g.caret = g.comp.CreateSpriteVisual();
@@ -1868,6 +1868,9 @@ static void BuildChrome(wuc::ContainerVisual const& panel) {
   if (Classic()) BuildSide(panel);
 
   const float m = FOOT / 2;  // footer row middle: buttons are 40 high around it
+  g.cog = Paint(40, 40, s, [](DC* dc) { Fill(dc, {0, 0, 40, 40}, 20, Layer()); });
+  Place(panel, g.cog, PAD + cogX, fy + m - 20);
+  g.cog.IsVisible(g.page == Prefs);
   Place(panel, Paint(CW, FOOT, s, [&](DC* dc) {
           const D2D1_RECT_F av{6, m - 15, 36, m + 15};
           if (!Classic()) {  // Classic's user is at the top of the right column
@@ -1879,7 +1882,6 @@ static void BuildChrome(wuc::ContainerVisual const& panel) {
             }
             Text(dc, g.user, 13, Font::Text, {48, m - 20, 49 + nameW, m + 20}, Ink());
           }
-          if (g.page == Prefs) Fill(dc, {cogX, m - 20, cogX + 40, m + 20}, 20, Layer());
           Text(dc, L"\xE713", 16, Font::Icon, {cogX, m - 20, cogX + 40, m + 20}, Ink(), DWRITE_TEXT_ALIGNMENT_CENTER);
           Fill(dc, {p0 - 9, m - 10, p0 - 8, m + 10}, 0, Stroke());
           for (size_t i = 0; i < power.size(); ++i)
@@ -1931,11 +1933,19 @@ static void BuildSearch(wuc::ContainerVisual const& page) {
   g.pill = Paint(CW, CARD, g.scale, PaintPill);
   g.pill.IsVisible(false);
   Place(g.resList, g.pill, 0, 0);
-  g.resultsView = Paint(CW, CARD, g.scale, PaintResults);
+  g.resultsView = g.comp.CreateContainerVisual();
   Place(g.resList, g.resultsView, 0, 0);
   Place(clip, g.resList, 0, 0);
   Place(page, clip, 0, 38);
-  ResScroll(g.resScroll, false);
+}
+
+// All apps, search and Settings are painted on first visit, so a rebuild (also one at open) costs only Home.
+static void Need(Page p) {
+  if (g.built[p]) return;
+  g.built[p] = true;
+  if (p == All) BuildAll(g.pages[All]);
+  if (p == Find) BuildSearch(g.pages[Find]);
+  if (p == Prefs) BuildPrefs(g.pages[Prefs]);
 }
 
 static void Build() {
@@ -1947,9 +1957,14 @@ static void Build() {
   g.popup = nullptr;
   g.homeList = g.homeThumb = nullptr;
   g.homeH = 0;
+  g.rows.clear();  // they point into g.apps and g.tree
+  g.letters.clear();
+  g.chipRects.clear();
+  g.resRows.clear();
+  g.list = g.thumb = g.chips = g.pill = g.prefView = nullptr;
+  g.listClip = g.resList = g.resultsView = nullptr;
   auto panel = c.CreateContainerVisual();
   panel.Size({W, H});
-  panel.CenterPoint({W / 2, H, 0});  // the open animation grows the panel up from its bottom edge, in DIPs
   auto outline = c.CreateRoundedRectangleGeometry();
   outline.Size({W, H});
   outline.CornerRadius({R, R});
@@ -2003,13 +2018,12 @@ static void Build() {
   for (int p : {Home, All, Find, Prefs}) {
     g.pages[p] = c.CreateContainerVisual();
     g.pages[p].Size({CW, CH});
+    g.pages[p].IsVisible(p == Visible());
+    g.built[p] = p == Home;
     content.Children().InsertAtTop(g.pages[p]);
   }
   if (Classic()) BuildClassicHome(g.pages[Home]);
   else BuildHome(g.pages[Home]);
-  BuildAll(g.pages[All]);
-  BuildSearch(g.pages[Find]);
-  BuildPrefs(g.pages[Prefs]);
   BuildChrome(panel);
 
   g.hover = c.CreateShapeVisual();
@@ -2034,7 +2048,7 @@ static void Build() {
   panel.Children().InsertAtTop(g.focusRing);
 
   g.panel = panel;
-  auto root = c.CreateContainerVisual();  // DPI scale lives here, so the panel's own scale pivots on its bottom edge at any DPI
+  auto root = c.CreateContainerVisual();  // DPI scale lives here, so the panel moves in DIPs
   root.Scale({g.scale, g.scale, 1});
   root.Offset({float(Room()), float(Room()), 0});
   root.Children().InsertAtTop(panel);
@@ -2109,22 +2123,18 @@ static void Drag(float x, float y) {
 
 // ---- pages, show and hide
 
-static void ShowPage(Page p) {
+static void ShowPage(Page p, bool animate) {
   ClosePopup();
   SetHover(-1, -1);
-  const Page was = g.page;
   g.page = p;
+  Need(Visible());
   if (p == Prefs) SetPrefScroll(0);
-  if ((was == Prefs) != (p == Prefs)) {  // the cog shows whether settings are open
-    Build();
-    if (!g.motion) return;
-  }
+  g.cog.IsVisible(p == Prefs);  // the cog shows whether settings are open
   for (int i : {Home, All, Find, Prefs}) g.pages[i].IsVisible(i == Visible());
   SideFor(Visible());
-  if (!g.motion) return;
-  Animate(g.pages[p], L"Offset", float3{p == Home ? -32.f : 32.f, 0, 0}, float3{0, 0, 0}, Springy() ? 380ms : 300ms,
-          Springy() ? Settle() : Ease(.2f, 0, 0, 1));
-  Animate(g.pages[p], L"Opacity", 0.f, 1.f, 170ms, Ease(.1f, .9f, .2f, 1));
+  if (!g.motion || !animate) return;
+  Animate(g.pages[p], L"Offset", float3{p == Home ? -16.f : 16.f, 0, 0}, float3{0, 0, 0}, Lively() ? 220ms : 140ms, Settle());
+  Animate(g.pages[p], L"Opacity", 0.f, 1.f, 100ms, Ease(.1f, .9f, .2f, 1));
 }
 
 // Aliased region with a smaller radius than the clip: it holds the anti-aliased edge, corners stay click-through.
@@ -2159,25 +2169,6 @@ static void Fit(HMONITOR mon, bool gap) {
   // The edit sits under the search text so the IME candidate window opens there. It draws nothing itself.
   MoveWindow(g.edit, room + std::lround((PAD + 45) * g.scale), room + std::lround((SearchY() + BAR / 2 - 10) * g.scale),
              std::lround((SBW - 63) * g.scale), std::lround(20 * g.scale), FALSE);
-}
-
-// Cascade: the pinned tiles pop up one by one, then Recent; Classic's columns land one after the other.
-static void Ripple() {
-  ms at = 70ms;
-  auto pop = Ease(.2f, 1.5f, .4f, 1), fade = Ease(0, 0, .2f, 1);
-  auto land = [&](wuc::Visual const& v, float3 base, float scale) {
-    Animate(v, L"Offset", base + float3{0, 18, 0}, base, 440ms, pop, at);
-    if (scale < 1) Animate(v, L"Scale", float3{scale, scale, 1}, float3{1, 1, 1}, 440ms, pop, at);
-    Animate(v, L"Opacity", 0.f, 1.f, 200ms, fade, at);
-    at += 24ms;
-  };
-  for (auto& [tile, base] : g.tiles) land(tile, base, .55f);
-  if (Classic()) {
-    land(g.pages[Home], {0, 0, 0}, 1);
-    if (g.side) land(g.side, g.side.Offset(), 1);
-  } else if (g.recentCards) {
-    land(g.recentCards, g.recentBase, 1);
-  }
 }
 
 // Takes the foreground, also from a fullscreen app. A zero mouse move makes this the process that sent the last input, which
@@ -2228,13 +2219,13 @@ static void Show(HMONITOR mon = nullptr) {  // the Start button's monitor; the c
   }
   g.scroll = 0;
   const bool folded = Collapse(g.tree);  // Classic folders open again closed, as in Windows 7
-  if (g.dirty || g.page == Prefs) {
+  if (g.dirty) {
     g.page = Home;
     Build();
   } else {
-    if (folded) FillList();
+    if (folded && g.built[All]) FillList();
     ListScroll(0, false);
-    if (g.page != Home) ShowPage(Home);
+    if (g.page != Home) ShowPage(Home, false);
   }
 
   SetHomeScroll(0);
@@ -2244,66 +2235,32 @@ static void Show(HMONITOR mon = nullptr) {  // the Start button's monitor; the c
   SetPropW(g.hwnd, L"PicoStart.Open", HANDLE(1));  // read by PicoHook
   SetTimer(g.hwnd, 13, 250, nullptr);
   g.openTime = GetTickCount64();  // suppress WM_ACTIVATE WA_INACTIVE for a short window
-  g.focusLook = false;
-  if (g.underline) g.underline.StopAnimation(L"Scale"), g.underline.Scale({0, 1, 1});
   UpdateSearchBar();
 
+  g.panel.StopAnimation(L"Offset");
+  g.panel.StopAnimation(L"Opacity");
   if (!g.motion) {
-    g.panel.StopAnimation(L"Offset");
-    g.panel.StopAnimation(L"Opacity");
-    g.panel.StopAnimation(L"Scale");
-    g.panel.Scale({1, 1, 1});
     g.panel.Offset({0, 0, 0});
     g.panel.Opacity(1);
-    FocusLook();
     return;
   }
-  // The panel moves in one piece, from the taskbar edge. A reopen mid-close continues from where it is.
-  g.panel.StopAnimation(L"Offset");
-  g.panel.StopAnimation(L"Scale");
-  g.panel.StopAnimation(L"Opacity");
-  if (!reopening) g.panel.Scale({1, 1, 1}), g.panel.Opacity(1);
-  const float3 down{0, H + EDGE, 0}, rest{0, 0, 0}, one{1, 1, 1};
+  // A short rise with a fade. A reopen mid close continues from where the panel is.
+  const std::optional<float3> from = reopening ? std::nullopt : std::optional<float3>{float3{0, RISE, 0}};
+  const std::optional<float> faded = reopening ? std::nullopt : std::optional<float>{0.f};
   auto batch = g.comp.CreateScopedBatch(wuc::CompositionBatchTypes::Animation);
-  if (reopening) {  // back from wherever the close left it
-    Animate(g.panel, L"Offset", std::nullopt, rest, 280ms, Settle());
-    Animate(g.panel, L"Scale", std::nullopt, one, 280ms, Settle());
-    Animate(g.panel, L"Opacity", std::nullopt, 1.f, 120ms, Ease(0, 0, .2f, 1));
-  } else {
-    switch (g.set.anim) {
-      case Bouncy:  // overshoots about 3% of the travel, then settles
-        Animate(g.panel, L"Offset", down, rest, 440ms, Ease(.2f, 1.18f, .32f, 1));
-        break;
-      case Pop:  // zooms out of the taskbar edge and springs past its size, then settles
-        Spring(g.panel, L"Scale", float3{.82f, .82f, 1}, one, 560ms, .42f);
-        Spring(g.panel, L"Offset", float3{0, 28, 0}, rest, 560ms, .6f);
-        Animate(g.panel, L"Opacity", 0.f, 1.f, 130ms, Ease(0, 0, .2f, 1));
-        break;
-      case Cascade:  // a quick rise, then the contents land one after another (Ripple, below)
-        Animate(g.panel, L"Offset", float3{0, 70, 0}, rest, 280ms, Ease(.1f, .9f, .2f, 1));
-        Animate(g.panel, L"Opacity", 0.f, 1.f, 160ms, Ease(0, 0, .2f, 1));
-        break;
-      case Jelly:  // flies up stretched tall, lands and wobbles
-        Spring(g.panel, L"Offset", down, rest, 520ms, .72f);
-        Spring(g.panel, L"Scale", float3{.9f, 1.12f, 1}, one, 820ms, .28f);
-        break;
-      default:  // Calm: a long, soft deceleration
-        Animate(g.panel, L"Offset", down, rest, 330ms, Ease(.16f, 1, .3f, 1));
-    }
-  }
+  Animate(g.panel, L"Offset", from, float3{0, 0, 0}, Lively() ? 220ms : 140ms,
+          Lively() ? Ease(.2f, 1.6f, .4f, 1) : Ease(.1f, .9f, .2f, 1));
+  Animate(g.panel, L"Opacity", faded, 1.f, 90ms, Ease(0, 0, .2f, 1));
   batch.End();
-  if (!reopening && g.set.anim == Cascade) Ripple();  // outside the batch: the search box turns focused when the panel lands
   batch.Completed([gen = ++g.closeGen](auto&&, auto&&) {
-    if (!g.shown || gen != g.closeGen) return;
-    SetRegion(false);  // the gap under the panel is click-through again
-    FocusLook();
+    if (g.shown && gen == g.closeGen) SetRegion(false);  // the gap under the panel is click-through again
   });
 }
 
 static void StartLoad() {
   if (g.loading) return;
   g.loading = true;
-  std::thread([old = g.apps, oldTree = Classic() ? g.tree : std::vector<Node>{}, classic = Classic(), px = g.iconPx, hwnd = g.hwnd,
+  std::thread([old = g.apps, tasks = g.tasks, oldTree = Classic() ? g.tree : std::vector<Node>{}, classic = Classic(), px = g.iconPx, hwnd = g.hwnd,
                recent = g.set.recent, urgent = g.showOnLoad]() mutable {
     if (!urgent) SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);  // a reload while closed never competes with apps
     winrt::init_apartment(winrt::apartment_type::single_threaded);
@@ -2313,7 +2270,7 @@ static void StartLoad() {
       auto prevTree = std::move(oldTree);
       loaded.reset(new Loaded{LoadApps(prev, px), recent && !classic ? LoadRecent(4, px) : std::vector<Entry>{}});
       if (classic) loaded->tree = LoadPrograms(prevTree, loaded->apps, px), loaded->usage = LoadUsage();
-      loaded->tasks = LoadTasks();
+      loaded->tasks = tasks.empty() ? LoadTasks() : std::move(tasks);  // Windows' list does not change
     } catch (...) {
     }
     if (PostMessageW(hwnd, WM_APP_LOADED, 0, LPARAM(loaded.get()))) loaded.release();
@@ -2342,23 +2299,15 @@ static void Hide(bool back) {
     ShowWindow(g.hwnd, SW_HIDE);
     Reset();
     SetTimer(g.hwnd, 7, 5000, nullptr);   // reload apps once the Win key spam stops
-    SetTimer(g.hwnd, 8, 15000, nullptr);  // then trim, also when the reload finds nothing new
+    SetTimer(g.hwnd, 8, kTrimAfter, nullptr);
+    if (g.dirty) SetTimer(g.hwnd, 14, 200, nullptr);  // after a launch: rebuild now, so the next open does not have to
   };
   if (!g.motion) return finish();
   g.closing = true;
   auto batch = g.comp.CreateScopedBatch(wuc::CompositionBatchTypes::Animation);
   SetRegion(true);
-  const float3 down{0, H + EDGE, 0};
-  if (g.set.anim == Pop) {  // shrinks back toward the taskbar and fades
-    Animate(g.panel, L"Scale", std::nullopt, float3{.9f, .9f, 1}, 150ms, Ease(.4f, 0, 1, 1));
-    Animate(g.panel, L"Opacity", std::nullopt, 0.f, 150ms, Ease(.4f, 0, 1, 1));
-  } else if (g.set.anim == Jelly) {  // gathers itself up a little, squashes, then drops
-    Animate(g.panel, L"Offset", std::nullopt, down, 260ms, Ease(.45f, -.5f, .85f, .5f));
-    Animate(g.panel, L"Scale", std::nullopt, float3{1.05f, .94f, 1}, 260ms, Ease(.45f, -.5f, .85f, .5f));
-  } else {  // speeds up down behind the taskbar edge
-    Animate(g.panel, L"Offset", std::nullopt, down, 180ms, Ease(.7f, 0, 1, .5f));
-    if (g.set.anim == Cascade) Animate(g.panel, L"Opacity", std::nullopt, 0.f, 180ms, Ease(.7f, 0, 1, .5f));
-  }
+  Animate(g.panel, L"Offset", std::nullopt, float3{0, RISE, 0}, 90ms, Ease(.4f, 0, 1, 1));
+  Animate(g.panel, L"Opacity", std::nullopt, 0.f, 90ms, Ease(.4f, 0, 1, 1));
   batch.End();
   batch.Completed([gen = ++g.closeGen](auto&&, auto&&) {
     if (g.closing && gen == g.closeGen) g.closing = false, finish();
@@ -2672,6 +2621,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_TIMER:
       if (wp == 7) KillTimer(hwnd, 7), StartLoad();  // reloads apps and recent files, then rebuilds; no polling
       if (wp == 8 && (KillTimer(hwnd, 8), !g.shown)) Trim();
+      if (wp == 14 && (KillTimer(hwnd, 14), !g.shown && !g.closing && g.dirty)) g.page = Home, Build();
       if (wp == 13) KillTimer(hwnd, 13), CheckFocus();
       if (wp == 12 && g.shown) KillTimer(hwnd, 12);
       else if (wp == 12 && PrivateMemory() > kIdleFloor + (4 << 20)) Trim();  // grew back while closed
@@ -2801,10 +2751,16 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_DPICHANGED:
       return 0;  // Show() sizes the window for its monitor
     case WM_SYSCOLORCHANGE:
-    case WM_SETTINGCHANGE:  // contrast theme, accent or transparency changed: redraw on the next open
-      g.t = MakeTheme(g.set);
-      g.dirty = true;
+    case WM_SETTINGCHANGE: {  // sent often; redraws only when the contrast theme, colors or transparency changed
+      const bool wasHc = g.hc;
+      g.hc = HighContrast();
+      const bool glass = WantGlass();
+      const Theme t = MakeTheme(g.set);
+      if (g.hc == wasHc && glass == g.glass && t == g.t) return 0;
+      g.glass = glass, g.t = t, g.dirty = true;
+      if (!g.shown) SetTimer(hwnd, 14, 500, nullptr);  // rebuilt while closed, so the next open stays warm
       return 0;
+    }
     case WM_APP_LOADED: {
       std::unique_ptr<Loaded> loaded(reinterpret_cast<Loaded*>(lp));
       if (wp == 1) return StartLoad(), 0;  // Recent was turned on: load it
@@ -2823,6 +2779,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       const bool sameUse = std::equal(g.usage.begin(), g.usage.end(), loaded->usage.begin(), loaded->usage.end(),
                                       [](Usage const& x, Usage const& y) { return x.id == y.id && x.count == y.count; });
       const bool changed = g.dirty || !same(g.apps, loaded->apps) || !same(g.recent, loaded->recent) || !sameTree(g.tree, loaded->tree) || !sameUse;
+      if (!changed && !g.showOnLoad) return 0;  // All apps rows point into the current lists
       g.apps = std::move(loaded->apps);
       g.recent = std::move(loaded->recent);
       g.tree = std::move(loaded->tree);
@@ -2836,7 +2793,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
       }
       if (changed) Build();  // while hidden, so the next open is warm; skipped when nothing changed
-      if (!g.shown && changed) SetTimer(hwnd, 8, 10000, nullptr);  // the rebuild touched new pages: trim again once it settles
+      if (!g.shown && changed) SetTimer(hwnd, 8, kTrimAfter, nullptr);  // the rebuild touched new pages: trim again later
       return 0;
     }
     case WM_APP_REBUILD:

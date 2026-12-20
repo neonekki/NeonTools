@@ -399,3 +399,14 @@ Full list, install default and search line (0.4.4, 2026-12-20):
 - Every install sets Enabled on. An old "off" setting survived the 0.4.2 install on 2026-12-20. PicoStart also blocks the stock hosts at start when Enabled and unblocked.
 - Settings toggle "Search bar line" (`searchLine`) hides the accent underline.
 - The right column card runs to the bottom of the content, level with All programs, with its 8 rows spread evenly.
+
+
+Speed pass (0.5.0, 2026-12-20):
+- Animation styles are Instant, Snappy and Springy (settings schema 3 maps the old 6). The panel rises 12 px and fades: 140 ms or 220 ms in, 90 ms out. The caret and accent line show at once.
+- All apps, search and Settings are painted on first visit. Opening Settings, and a Windows settings broadcast that changes no color, no longer rebuild the menu. A rebuild after a launch or a theme change runs while closed.
+- Search paints one surface per row, only down to the bottom of the view. File rows stay while the next search runs, old icon loading stops for a newer query, and file icons are cached by type. No file name index is kept.
+- Control Panel tasks are read once. A reload that finds nothing new keeps the old lists: All apps rows pointed into freed memory before.
+- The idle trim runs 3 minutes after closing.
+- Measured, 2 runs each against 0.4.4, not installed: private working set after loading 63 to 74 MB before, 39 to 40 MB after. After visiting every page 69 to 77 MB before, 63 to 64 MB after.
+- Decided by the user: no search-first home like Vain's.
+- Not checked: the animations by eye, Classic layout, the trimmed idle figure, the hook with this build.

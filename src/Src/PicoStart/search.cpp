@@ -1,5 +1,6 @@
 // Search: calculator, run commands, apps, Windows settings, files (Windows Search index) and web.
 #include "picostart.h"
+#include <map>
 #include <atlbase.h>
 #include <atldbcli.h>
 #include <searchapi.h>
@@ -245,6 +246,12 @@ static int Match(std::wstring_view name, std::wstring const& lowerQuery, size_t*
   return -1;
 }
 
+bool NameMatches(std::wstring_view name, std::wstring_view query) {
+  size_t at;
+  const size_t a = query.find_first_not_of(L' '), b = query.find_last_not_of(L' ');
+  return a != query.npos && Match(name, Lower(query.substr(a, b - a + 1)), &at) >= 0;
+}
+
 // What a file is, shown under its name in place of its folder.
 static std::wstring TypeOf(std::wstring const& path) {
   const DWORD attr = GetFileAttributesW(path.c_str());
@@ -443,6 +450,24 @@ void Run(Result const& r) {
 
 static bool Superseded();
 
+// Most files show their type's icon, so one per extension is enough; programs, shortcuts, icons and folders have their own.
+static Bitmap FileIcon(std::wstring const& path, IWICImagingFactory* wic, int px) {
+  static std::map<std::wstring, Bitmap> byType;  // worker thread only; one small bitmap per extension seen
+  const size_t dot = path.rfind(L'.'), slash = path.find_last_of(L"\\/");
+  std::wstring type;
+  if (dot != path.npos && (slash == path.npos || dot > slash)) type = Lower(path.substr(dot));
+  const DWORD attr = GetFileAttributesW(path.c_str());
+  const bool shared = !type.empty() && attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY) &&
+                      !wcsstr(L" .exe .lnk .url .ico .cur .ani .scr .msc .appref-ms ", (L" " + type + L" ").c_str());
+  if (shared)
+    if (auto it = byType.find(type); it != byType.end()) return it->second;
+  winrt::com_ptr<IShellItem> item;
+  Bitmap icon;
+  if (SUCCEEDED(SHCreateItemFromParsingName(path.c_str(), nullptr, IID_PPV_ARGS(item.put())))) icon = IconOf(wic, item.get(), px);
+  if (shared && icon) byType[type] = icon;
+  return icon;
+}
+
 // Index-free search for PCs that turn the Windows Search service off to save memory.
 // Walks the user's folders breadth first on each query, so nothing stays in memory between searches.
 static std::vector<Result> Walk(std::wstring const& lq, IWICImagingFactory* wic, int px) {
@@ -476,12 +501,11 @@ static std::vector<Result> Walk(std::wstring const& lq, IWICImagingFactory* wic,
   }
   std::stable_sort(hits.begin(), hits.end(), [](auto& a, auto& b) { return a.cls < b.cls; });
   std::vector<Result> out;
-  for (size_t i = 0; i < hits.size() && i < 40; ++i) {
+  for (size_t i = 0; i < hits.size() && i < 40 && !Superseded(); ++i) {  // a newer query does not wait for old icons
     Result r{Kind::File, hits[i].name, L"", hits[i].dir + L"\\" + hits[i].name};
     r.sub = TypeOf(r.target);
     if (r.name.size() > 4 && !_wcsicmp(r.name.c_str() + r.name.size() - 4, L".lnk")) r.name.resize(r.name.size() - 4);  // Explorer hides it too
-    winrt::com_ptr<IShellItem> item;
-    if (SUCCEEDED(SHCreateItemFromParsingName(r.target.c_str(), nullptr, IID_PPV_ARGS(item.put())))) r.icon = IconOf(wic, item.get(), px);
+    r.icon = FileIcon(r.target, wic, px);
     out.push_back(std::move(r));
   }
   return out;
@@ -515,8 +539,7 @@ static std::vector<Result> QueryIndex(std::wstring const& q, IWICImagingFactory*
     auto text = [&](DBORDINAL col) { auto s = rows.GetString(col); return std::wstring(s ? s : L""); };
     Result r{Kind::File, text(1), L"", text(2)};
     r.sub = TypeOf(r.target);
-    winrt::com_ptr<IShellItem> item;
-    if (SUCCEEDED(SHCreateItemFromParsingName(r.target.c_str(), nullptr, IID_PPV_ARGS(item.put())))) r.icon = IconOf(wic, item.get(), px);
+    r.icon = FileIcon(r.target, wic, px);
     out.push_back(std::move(r));
   }
   return out;
@@ -614,6 +637,7 @@ int SelfCheck() {
   std::vector<Entry> many(20, Entry{L"Code"});
   check(Search(L"code", ChipAll, many, {}).size() == 21);  // every match, then web
   check(Search(L"code", ChipApps, std::vector<Entry>(99, Entry{L"Code"}), {}).size() == 60);
+  check(NameMatches(L"My Report.pdf", L" rep ") && !NameMatches(L"Prepare.txt", L"rep"));
   check(UrlEncode(L"a b&c") == L"a%20b%26c");
   check(TypeOf(L"x\\clip.MP4") == L"Video" && TypeOf(L"x\\a.png") == L"Image" && TypeOf(L"x\\noext") == L"File");
   check(TypeOf(L"x\\a.c") == L"Code" && TypeOf(L"x\\a.cs") == L"Code" && TypeOf(L"C:\\Windows") == L"Folder");

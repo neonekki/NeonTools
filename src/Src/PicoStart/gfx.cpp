@@ -56,13 +56,6 @@ wuc::SpriteVisual Paint(float w, float h, float scale, Draw const& draw) {
   return sprite;
 }
 
-void Resize(wuc::SpriteVisual const& sprite, float w, float h, float scale) {
-  auto surface = sprite.Brush().as<wuc::CompositionSurfaceBrush>().Surface().as<wuc::CompositionDrawingSurface>();
-  const winrt::Windows::Graphics::SizeInt32 px{int32_t(std::ceil(w * scale)), int32_t(std::ceil(h * scale))};
-  if (surface.SizeInt32() != px) surface.Resize(px);
-  sprite.Size({w, h});
-}
-
 void Repaint(wuc::SpriteVisual const& sprite, float scale, Draw const& draw) {
   auto surface = sprite.Brush().as<wuc::CompositionSurfaceBrush>().Surface().as<wuc::CompositionDrawingSurface>();
   auto interop = surface.as<abi::ICompositionDrawingSurfaceInterop>();
