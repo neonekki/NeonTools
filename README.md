@@ -20,6 +20,18 @@ A Start and search menu, a screenshot tool and a taskbar styler, all managed fro
 | **Pico Hub** | One WinUI 3 settings window. A page per app, generated from each app's `settings.schema.json`, plus on/off switches, status and update check |
 | **Picod** | The supervisor, a tiny resident process. Owns the tray icon, the autostart entry and the PicoShot hotkey, runs PicoStart as its child and re-applies PicoBar after Explorer restarts |
 
+## PicoStart layouts
+
+Three layouts, picked in the Hub (`layout=modern|classic|bar` in `settings.ini`).
+
+| Modern | Classic |
+|---|---|
+| <img src="docs/images/picostart-modern.png" alt="PicoStart Modern layout" width="420"> | <img src="docs/images/picostart-classic.png" alt="PicoStart Classic layout" width="330"> |
+
+**Bar**: a search bar in mid screen that grows to fit its results.
+
+<p align="center"><img src="docs/images/picostart-bar.png" alt="PicoStart Bar layout" width="520"></p>
+
 ## How it works
 
 ```
