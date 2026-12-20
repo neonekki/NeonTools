@@ -1,0 +1,43 @@
+name: Build
+
+on:
+  push:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build and package
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      # The installer needs Inno Setup 6.7+. Install the current one and put it on PATH:
+      # installer/build.ps1 takes ISCC.exe from PATH before any preinstalled copy.
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          $setup = "$env:RUNNER_TEMP\innosetup.exe"
+          $dir = "$env:RUNNER_TEMP\InnoSetup"
+          Invoke-WebRequest https://jrsoftware.org/download.php/is.exe -OutFile $setup
+          Start-Process $setup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR=`"$dir`"" -Wait
+          if (-not (Test-Path "$dir\ISCC.exe")) { throw "Inno Setup install failed" }
+          $dir | Out-File -FilePath $env:GITHUB_PATH -Append
+
+      # Runs every app's build, PicoShot's unit tests, and the installer (out\PicoSetup.exe).
+      - name: Build
+        shell: cmd
+        run: build.cmd
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: PicoSetup-${{ github.run_number }}
+          path: |
+            out/PicoSetup.exe
+            out/SHA256SUMS.txt
+          if-no-files-found: error
