@@ -45,6 +45,7 @@ AppName=Pico
 AppVersion={#AppVersion}
 AppVerName=Pico {#AppVersion}
 AppPublisher=Synergy-Tweaks
+AppCopyright=Copyright (c) 2026 neonekki
 VersionInfoVersion={#AppVersion}
 VersionInfoDescription=Pico Setup
 VersionInfoProductName=Pico

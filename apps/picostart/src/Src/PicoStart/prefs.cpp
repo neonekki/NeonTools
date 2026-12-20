@@ -15,14 +15,14 @@ constexpr int kLegacyVersion = 4;  // settings.json: 2 search bar on top by defa
 static const wchar_t* const kThemes[] = {L"black", L"gray", L"light", L"custom", L"windows"};
 static const wchar_t* const kBackdrops[] = {L"acrylic", L"mica", L"mica_alt", L"solid"};
 static const wchar_t* const kMotions[] = {L"instant", L"snappy", L"springy", L"cascade"};
-static const wchar_t* const kLayouts[] = {L"modern", L"classic"};
+static const wchar_t* const kLayouts[] = {L"modern", L"classic", L"bar"};
 
 static const wchar_t kTemplate[] =
     L"; PicoStart settings\r\n"
     L"; Every key is optional. A missing or invalid value falls back to the default.\r\n"
     L"; Pins and the most used list are in state.json beside this file.\r\n"
     L"; theme: black|gray|light|custom|windows. backdrop: acrylic|mica|mica_alt|solid.\r\n"
-    L"; motion: instant|snappy|springy|cascade. layout: modern|classic. menu_size: 80 to 125.\r\n"
+    L"; motion: instant|snappy|springy|cascade. layout: modern|classic|bar. menu_size: 80 to 125. bar_rows: 4 to 12.\r\n"
     L"; Colors are #RRGGBB. Power buttons: with none on, one button opens the power menu.\r\n"
     L"\r\n[meta]\r\nschema_version=1\r\n";
 
@@ -135,7 +135,8 @@ Settings LoadSettings() {
   Choice(&d, L"look", L"theme", kThemes, 5, s.theme);
   Choice(&d, L"look", L"backdrop", kBackdrops, 4, s.backdrop);
   Choice(&d, L"look", L"motion", kMotions, 4, s.anim);
-  Choice(&d, L"look", L"layout", kLayouts, 2, s.layout);
+  Choice(&d, L"look", L"layout", kLayouts, 3, s.layout);
+  IniGetInt(&d, L"look", L"bar_rows", 4, 12, &s.rows);
   IniGetInt(&d, L"look", L"menu_size", 80, 125, &s.zoom);
   IniGetColor(&d, L"look", L"accent", &s.accent);
   IniGetBool(&d, L"look", L"use_windows_accent", &s.winAccent);
@@ -179,7 +180,8 @@ static bool SaveIni(std::wstring const& file, Settings const& s) {
   ok = IniSet(&d, L"look", L"theme", kThemes[std::clamp(s.theme, 0, 4)]) && ok;
   ok = IniSet(&d, L"look", L"backdrop", kBackdrops[std::clamp(s.backdrop, 0, 3)]) && ok;
   ok = IniSet(&d, L"look", L"motion", kMotions[std::clamp(s.anim, 0, 3)]) && ok;
-  ok = IniSet(&d, L"look", L"layout", kLayouts[std::clamp(s.layout, 0, 1)]) && ok;
+  ok = IniSet(&d, L"look", L"layout", kLayouts[std::clamp(s.layout, 0, 2)]) && ok;
+  ok = IniSetInt(&d, L"look", L"bar_rows", s.rows) && ok;
   ok = IniSetInt(&d, L"look", L"menu_size", s.zoom) && ok;
   ok = IniSetColor(&d, L"look", L"accent", s.accent) && ok;
   ok = IniSetBool(&d, L"look", L"use_windows_accent", s.winAccent) && ok;

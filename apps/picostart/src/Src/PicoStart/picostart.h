@@ -114,7 +114,8 @@ struct Settings {
   int backdrop = 0;  // 0 acrylic, 1 Mica, 2 Mica Alt, 3 solid
   int anim = 1;      // animation style, Motion in main.cpp: 0 instant, 1 snappy, 2 springy, 3 cascade
   int zoom = 100;    // menu size in percent of the Windows scale, one of kZooms in main.cpp
-  int layout = 0;    // 0 Modern (pinned grid), 1 Classic (two-column list, like Windows 7)
+  int layout = 0;    // 0 Modern (pinned grid), 1 Classic (two-column list, like Windows 7), 2 Bar (search bar in mid screen)
+  int rows = 8;      // Bar: result rows shown before the list scrolls, 4 to 12
   uint32_t accent = 0x3dc4ff, custom = 0x808080;
   bool winAccent = false;  // the accent follows Windows' accent color
   bool compact = false;    // Compact view: less padding, like File Explorer's compact mode
