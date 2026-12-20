@@ -43,6 +43,7 @@ static float SBW;  // search bar width: Modern the content width; Classic what t
 constexpr float EDGE = 12;
 constexpr float ROOM = 32;  // free window space around the panel, so springy motion can overshoot without being cut off
 constexpr size_t MAX_PINS = 12;  // Modern: 2 rows of 6
+constexpr float POP_ROOM = 240;  // Bar: window space under the panel, where the power menu drops down
 
 struct Theme {
   uint32_t base, card, pop, text, sub, accent, onAccent;
@@ -179,6 +180,7 @@ static void Hide(bool back = false);  // back: return focus to the window that h
 static void ShowPage(Page p, bool animate = true);
 static void Need(Page p);
 static void Fit(HMONITOR mon, bool gap);
+static void SetRegion(bool open);
 static void OpenRow(size_t i);
 // Pixels per DIP: the monitor's Windows scale times the Menu size setting. Every size scales together, so the layout stays aligned.
 static float ScaleFor(HMONITOR mon) {
@@ -193,7 +195,11 @@ static void UpdateSearchBar();
 static void UpdatePill();
 static Page Visible() { return g.query.empty() ? g.page : Find; }
 static bool Classic() { return g.set.layout == 1; }
-static bool Top() { return g.set.top && !Classic(); }        // Classic keeps Windows 7's search box at the bottom
+static bool Bar() { return g.set.layout == 2; }
+static bool Top() { return Bar() || (g.set.top && !Classic()); }  // Classic keeps Windows 7's search box at the bottom
+static float BarCH() {  // Bar's content height: none on the first page, the result rows, or room for settings
+  return Visible() == Home ? 0.f : Visible() == Find ? 38 + g.set.rows * (CARD + 2) - 2 : g.set.compact ? 420.f : 480.f;
+}
 static void SetLayout() {  // Classic keeps Modern's padding, radii, footer and headers; it is narrower and taller, in two columns
   const bool c = Classic(), k = g.set.compact;
   PAD = k ? 12.f : 18.f, GAP = k ? 6.f : 10.f, BAR = k ? 38.f : 46.f, FOOT = k ? 40.f : 48.f;
@@ -202,11 +208,22 @@ static void SetLayout() {  // Classic keeps Modern's padding, radii, footer and 
   CW = W - 2 * PAD, CH = c ? H - 2 * PAD - FOOT - GAP : H - 2 * PAD - BAR - FOOT - 2 * GAP;  // Classic: the search bar sits in the footer row
   SBW = CW;  // BuildChrome narrows it in Classic
   LW = c ? (k ? 260.f : 274.f) : CW;
+  if (Bar()) {  // the search bar and footer only; the content area opens between them for results and settings
+    W = k ? 640.f : 680.f, CW = SBW = LW = W - 2 * PAD;
+    CH = BarCH();
+    H = 2 * PAD + BAR + GAP + FOOT + (CH > 0 ? CH + GAP : 0);
+  }
   LIST_Y = 38, LIST_H = CH - 38, TILE_W = (CW - 5 * 4) / 6, RES_H = CH - 38;  // search rows scroll below the chips
 }
 
 static float ContentY() { return Top() ? PAD + BAR + GAP : PAD; }  // content top
-static float FooterY() { return Classic() ? PAD + CH + GAP : PAD + CH + GAP + BAR + GAP; }
+static float FooterY() { return H - PAD - FOOT; }
+// Bar: rebuilds at the new height when the content area opens, closes or changes. Build() sizes every surface from H.
+static void Refit() {
+  if (!Bar() || CH == BarCH()) return;
+  Build();
+  if (g.shown) Fit(MonitorFromWindow(g.hwnd, MONITOR_DEFAULTTOPRIMARY), false);
+}
 static float SearchY() { return Top() ? PAD : Classic() ? FooterY() + (FOOT - BAR) / 2 : PAD + CH + GAP; }  // search bar top
 static float PrefTop() { return ContentY() + 38; }                   // settings list top
 static float HomeViewH() { return CH - LROW - 10; }                 // Classic's program list, above the All apps row
@@ -603,6 +620,7 @@ static void ClosePopup() {
   auto pop = g.popup;
   g.popup = nullptr;
   g.hots.resize(g.popFirst);
+  if (Bar() && g.shown && !g.closing) SetRegion(false);
   auto remove = [pop] {
     if (auto parent = pop.Parent()) parent.Children().Remove(pop);
   };
@@ -623,7 +641,8 @@ static void OpenPopup(std::vector<PopItem> items, bool keyboard, float above = -
   for (auto& it : items) text = std::max(text, TextWidth(it.label, 13, Font::Text));
   const float w = std::clamp(std::ceil(44 + text + 24), 140.f, 320.f), h = 12 + items.size() * (POPROW + 2) - 2;
   const float x = std::clamp(right ? g.anchor.x - w : g.anchor.x, PAD, W - PAD - w);
-  const float y = std::clamp(g.anchor.y + h > H - PAD ? (above >= 0 ? above : g.anchor.y) - h : g.anchor.y, PAD, H - PAD - h);
+  const float bottom = H - PAD + (Bar() ? POP_ROOM : 0);  // Bar's popups may hang below its short panel
+  const float y = std::clamp(g.anchor.y + h > bottom ? (above >= 0 ? above : g.anchor.y) - h : g.anchor.y, PAD, bottom - h);
   g.popup = Paint(w, h, g.scale, [&](DC* dc) {
     Fill(dc, {0, 0, w, h}, 22, Rgb(T().pop));
     Outline(dc, {0, 0, w, h}, 22, Stroke(), 1);
@@ -643,7 +662,8 @@ static void OpenPopup(std::vector<PopItem> items, bool keyboard, float above = -
   shadow.Color(WinColor(Rgb(0, .45f)));
   g.popup.Shadow(shadow);
   g.popup.Offset(Snap(x, y));
-  g.panel.Children().InsertBelow(g.popup, g.hover);
+  g.hover.Parent().Children().InsertBelow(g.popup, g.hover);
+  if (Bar()) SetRegion(true);  // the popup may be outside the panel's region
   g.popFirst = g.hots.size();
   for (size_t i = 0; i < items.size(); ++i) {
     const float top = y + 6 + i * (POPROW + 2);
@@ -1070,11 +1090,16 @@ static void PaintRow(DC* dc, size_t i) {  // one result, at 0
     auto [glyph, color] = kGlyphs[int(r.kind)];  // Calc, Run, App, Setting, File, Web, Power
     Text(dc, glyph, 20, Font::Icon, {18, top, 42, top + CARD}, GlyphColor(color), DWRITE_TEXT_ALIGNMENT_CENTER);
   }
+  const float right = Bar() ? CW - 200 : CW - 92;
   if (r.sub.empty()) {
-    TextHit(dc, r.name, 14, {58, top, CW - 92, top + CARD}, Ink(), r.hit, r.hitLen, Accent());
+    TextHit(dc, r.name, 14, {58, top, right, top + CARD}, Ink(), r.hit, r.hitLen, Accent());
   } else {
-    TextHit(dc, r.name, 14, {58, mid - 19, CW - 92, mid + 1}, Ink(), r.hit, r.hitLen, Accent());
-    Text(dc, r.sub, 12, Font::Text, {58, mid + 2, CW - 92, mid + 19}, Sub());
+    TextHit(dc, r.name, 14, {58, mid - 19, right, mid + 1}, Ink(), r.hit, r.hitLen, Accent());
+    Text(dc, r.sub, 12, Font::Text, {58, mid + 2, right, mid + 19}, Sub());
+  }
+  if (Bar()) {  // the kind of result on the right, left of where the selected row's buttons go
+    static constexpr wchar_t const* kKinds[] = {L"Calculator", L"Command", L"Application", L"Settings", L"File", L"Web", L"System"};
+    Text(dc, kKinds[int(r.kind)], 12, Font::Text, {CW - 196, top, CW - 96, top + CARD}, Sub(), DWRITE_TEXT_ALIGNMENT_TRAILING);
   }
 }
 
@@ -1165,6 +1190,7 @@ static void OnQuery() {  // EN_CHANGE from the edit control
   std::erase_if(g.files, [](Result const& f) { return g.query.empty() || !NameMatches(f.name, g.query); });
   ++g.gen;  // file results for older text are dropped
   if (!g.query.empty() && g.set.files) FileSearch(g.hwnd, WM_APP_FILES, g.query, g.gen, g.iconPx);
+  Refit();
   UpdateResults();
   UpdateSearchBar();
 }
@@ -1673,7 +1699,7 @@ static void BuildPrefs(wuc::ContainerVisual const& page) {
   };
   std::vector<Item> items{
       {Heading, nullptr, L"Layout"},
-      choice(L"\xECA5", L"Layout style", L"Pinned grid or Windows 7 list", {L"Modern", L"Classic"}, g.set.layout, [](int i) {
+      choice(L"\xECA5", L"Layout style", L"Pinned grid, Windows 7 list or search bar", {L"Modern", L"Classic", L"Bar"}, g.set.layout, [](int i) {
         g.set.layout = i;
         PostMessageW(g.hwnd, WM_APP_LOADED, 1, 0);  // loads what the new layout lists: Classic's programs tree, Modern's recent files
         Changed();
@@ -1691,6 +1717,12 @@ static void BuildPrefs(wuc::ContainerVisual const& page) {
   // Each layout lists only what it has.
   if (Classic())
     items.push_back(toggle(L"\xE823", L"Show recent apps", L"Most used, above the folders", &Settings::mostUsed));
+  else if (Bar())
+    items.push_back(choice(L"\xE8FD", L"Result rows", L"Shown before the list scrolls", {L"4", L"5", L"6", L"7", L"8", L"9", L"10", L"11", L"12"},
+                           g.set.rows - 4, [](int i) {
+                             g.set.rows = i + 4;
+                             Changed();
+                           }));
   else
     items.insert(items.end(), {choice(L"\xE721", L"Search bar position", L"Above or below the content", {L"Top", L"Bottom"}, g.set.top ? 0 : 1,
                                       [](int i) {
@@ -1986,7 +2018,7 @@ static void BuildChrome(wuc::ContainerVisual const& panel) {
     const D2D1_RECT_F r{PAD + p0 + i * 44, fy + m - 20, PAD + p0 + i * 44 + 40, fy + m + 20};
     if (menu)
       AddHot(r, 16, -1, [r] {
-        g.anchor = {r.right, r.top - 8};
+        g.anchor = {r.right, Bar() ? r.bottom + 8 : r.top - 8};  // Bar: drops below the footer
         PowerMenu();
       }).name = L"Power";
     else
@@ -2112,6 +2144,7 @@ static void Build() {
     content.Children().InsertAtTop(g.pages[p]);
   }
   if (Classic()) BuildClassicHome(g.pages[Home]);
+  else if (Bar()) g.tiles.clear(), g.slots.clear();  // no first page: the search bar and footer
   else BuildHome(g.pages[Home]);
   BuildChrome(panel);
 
@@ -2141,6 +2174,12 @@ static void Build() {
   root.Scale({g.scale, g.scale, 1});
   root.Offset({float(Room()), float(Room()), 0});
   root.Children().InsertAtTop(panel);
+  if (Bar())  // outside the panel's clip, so popups below the panel get hover and focus too
+    for (auto v : {g.hover, g.focusRing}) {
+      panel.Children().Remove(v);
+      v.Size({W, H + POP_ROOM});
+      root.Children().InsertAtTop(v);
+    }
   g.target.Root(root);
   UpdateResults();
   UpdateSearchBar();
@@ -2216,6 +2255,7 @@ static void ShowPage(Page p, bool animate) {
   ClosePopup();
   SetHover(-1, -1);
   g.page = p;
+  Refit();
   Need(Visible());
   if (p == Prefs) SetPrefScroll(0);
   g.cog.IsVisible(p == Prefs);  // the cog shows whether settings are open
@@ -2253,8 +2293,13 @@ static void Fit(HMONITOR mon, bool gap) {
   g.panelPx = {w, h};
   g.panelR = std::lround(2 * R * g.scale) - 6;
   SetRegion(gap);
-  const int x = left ? wa.left + edge : (wa.left + wa.right - w) / 2;
-  SetWindowPos(g.hwnd, HWND_TOPMOST, x - room, wa.bottom - h - edge - room, w + 2 * room, room + h + edge, SWP_SHOWWINDOW);
+  if (Bar()) {  // centered, 30% down the work area; grows downward, with room below for the rise and overshoot
+    const int x = (wa.left + wa.right - w) / 2, y = wa.top + (wa.bottom - wa.top) * 3 / 10;
+    SetWindowPos(g.hwnd, HWND_TOPMOST, x - room, y - room, w + 2 * room, h + 2 * room + std::lround(POP_ROOM * g.scale), SWP_SHOWWINDOW);
+  } else {
+    const int x = left ? wa.left + edge : (wa.left + wa.right - w) / 2;
+    SetWindowPos(g.hwnd, HWND_TOPMOST, x - room, wa.bottom - h - edge - room, w + 2 * room, room + h + edge, SWP_SHOWWINDOW);
+  }
   // The edit sits under the search text so the IME candidate window opens there. It draws nothing itself.
   MoveWindow(g.edit, room + std::lround((PAD + 45) * g.scale), room + std::lround((SearchY() + BAR / 2 - 10) * g.scale),
              std::lround((SBW - 63) * g.scale), std::lround(20 * g.scale), FALSE);
@@ -2370,7 +2415,7 @@ static void StartLoad() {
   if (g.loading) return;
   g.loading = true;
   std::thread([old = g.apps, tasks = g.tasks, oldTree = Classic() ? g.tree : std::vector<Node>{}, classic = Classic(), px = g.iconPx, hwnd = g.hwnd,
-               recent = g.set.recent, urgent = g.showOnLoad]() mutable {
+               recent = g.set.recent && g.set.layout == 0, urgent = g.showOnLoad]() mutable {
     if (!urgent) SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);  // a reload while closed never competes with apps
     winrt::init_apartment(winrt::apartment_type::single_threaded);
     std::unique_ptr<Loaded> loaded;
