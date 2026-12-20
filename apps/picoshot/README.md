@@ -17,4 +17,4 @@ See [docs/BUILD.md](docs/BUILD.md). Architecture: [docs/ARCHITECTURE.md](docs/AR
 
 ## License
 
-All rights reserved. See [LICENSE](LICENSE).
+MIT, credit to neonekki required. See [LICENSE](LICENSE).

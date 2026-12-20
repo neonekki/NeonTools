@@ -31,7 +31,7 @@ One suite of three apps, installed and managed only by the Pico Hub:
 | Versions | Per app (PicoStart, PicoShot, PicoBar) plus a Hub/suite version |
 | Repo | One private monorepo `C:\Projects\Pico`, importing the three repos with history |
 | Releases | Public `Pico-releases` repo: installer, SHA256 list, changelog. The Hub checks its latest release and asks before installing |
-| License | Closed, all rights reserved. Owner wrote every TaskbarLite commit, so relicensing the copy is allowed |
+| License | MIT with a credit line for neonekki. Open-Shell origin of PicoStart is credited in `THIRD_PARTY_NOTICES.md` |
 | Windows | Windows 11 x64 is the target. Windows 10 22H2 is experimental: built to work, untested, PicoStart and PicoBar marked unsupported there |
 | Testing | Owner's PC (Vain playbook, WSearch and StartMenuExperienceHost disabled) and his laptop (stock Windows 11) |
 

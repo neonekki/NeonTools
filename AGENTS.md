@@ -1,13 +1,13 @@
 # Pico
 
-Private monorepo for the Pico suite. Plan and owner decisions: `docs/PLAN.md`.
+Monorepo for the Pico suite (public, alpha). Plan and owner decisions: `docs/PLAN.md`.
 
 ## Layout
 
 | Folder | What |
 |---|---|
-| `apps/picostart` | Start and search menu (`PicoStart.exe`, `PicoHook.dll`). Imported from `C:\Projects\PicoStart` |
-| `apps/picoshot` | Screenshot tool. Imported from `C:\Projects\PicoShot`. Its `docs/INTEGRATION.md` numbers are a public contract: never renumber |
+| `apps/picostart` | Start and search menu (`PicoStart.exe`, `PicoHook.dll`). |
+| `apps/picoshot` | Screenshot tool.  Its `docs/INTEGRATION.md` numbers are a public contract: never renumber |
 | `apps/picobar` | Taskbar styling (`TaskbarLite.exe`, `TaskbarLiteTap.dll`). Imported from the TaskbarLite project. Apply-only: Picod runs it, the Hub edits its settings |
 | `picod` | `Picod.exe`, the supervisor: one tray icon (left click opens the Hub; right click: Hub, Take screenshot, Restart, Exit), one Run value (`Pico`), PicoShot's capture hotkey, PicoStart as a child, `TaskbarLite.exe --apply --picod` after Explorer restarts. Built by `apps/picoshot/CMakeLists.txt`; it replaced PicoShotd.exe |
 | `hub` | `PicoHub.exe`, WinUI 3 (C++/WinRT), built by MSBuild from the root build into `out\Pico\Hub\`. Home (on/off and status through Picod), one page per app built from `apps/*/settings.schema.json` (embedded at build time), About. PicoStart's page only turns it on or off and opens PicoStart's own settings |
@@ -45,8 +45,13 @@ Tests outside the root build: `apps/picobar/tests/settings_test.cpp` and `apps/p
 - Never send `WM_CLOSE` to explorer's "Critical Error" Shell_Dialog: it signs out or restarts the PC.
 - Never run two hotkey owners or two copies of an explorer hook at once.
 - PicoStart must not depend on WSearch or StartMenuExperienceHost.
-- A release: bump `installer/version.h`, run `build.cmd`, publish `out\PicoSetup.exe` and `out\SHA256SUMS.txt` as release `v<version>` of the private `neonekki/Pico` repo (nothing public until the owner says so). The Hub's update check reads `Pico-releases`, which does not exist yet, so it reports no update.
-- Source goes to `github.com/neonekki/Pico` only after the owner's own test pass.
+- A release (mark it as a pre-release while alpha): bump `installer/version.h`, run `build.cmd`, publish `out\PicoSetup.exe` and `out\SHA256SUMS.txt` as release `v<version>` of the `neonekki/Pico` repo. The Hub's update check reads `Pico-releases`, which does not exist yet, so it reports no update.
+- Source is public at `github.com/neonekki/Pico`.
 - A new setting needs a line in the app's `settings.schema.json`, or the Hub does not show it.
 - Each app's on/off switch is `[general] enabled` in its own settings.ini. Picod reads those; it keeps no list of its own.
 - PicoStart under Picod runs with `-child`: no tray icon, no Ctrl+Alt+Z, and turning it off exits it. PicoHook.dll asks Picod (`Pico.OpenStart`) to start a missing PicoStart, so it stays Picod's child.
+
+## Status and license
+
+- The project is public and alpha. "Pico" is a working name, not final branding; keep names in one place where possible so a rename stays cheap.
+- License: MIT plus a credit line for neonekki (`LICENSE`). Credit Open-Shell as PicoStart's origin in `THIRD_PARTY_NOTICES.md`.
