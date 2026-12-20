@@ -63,7 +63,7 @@ constexpr std::pair<wchar_t const*, uint32_t> kSurfaces[] = {{L"Black", 0x000000
 enum Motion { Instant, Snappy, Springy };
 constexpr wchar_t const* kMotions[] = {L"Instant", L"Snappy", L"Springy"};
 constexpr float RISE = EDGE;  // DIPs the panel rises as it opens: no more than the gap to the taskbar, so nothing is cut off
-constexpr UINT kTrimAfter = 3 * 60 * 1000;  // closed this long before Trim(), so quick reopens stay in RAM
+constexpr UINT kTrimAfter = 1000;  // ms closed before the memory goes back to Windows
 
 enum Page { Home, All, Find, Prefs };  // Find: search results, Prefs: the settings page
 constexpr int POP = 10;                // page id of popup menu items
@@ -285,13 +285,13 @@ static Theme MakeTheme(Settings const& s) {
 // ---- helpers
 
 static Theme const& T() { return g.t; }
-// Idle memory: the same floor once closed for kTrimAfter, and no cold start on the next open.
+// Idle memory: under 10 MB from a second after closing, and no cold start on the next open.
 // Task Manager's Memory column is the private working set. Trim() cuts it to kIdleFloor with a short hard maximum: Windows
 // drops the least recently used pages first, so what the last rebuild touched (surfaces, drawing code) stays and the next
 // open finds it in RAM. The cap counts shared system DLL pages too, so it is set from the private figure, not a fixed size.
 // The floor then becomes the soft minimum working set: Windows keeps it resident unless memory runs short.
-// A check every 5 minutes while closed trims again if a reload or a theme change grew it back (CPU: one call, no polling).
-constexpr SIZE_T kIdleFloor = 16 << 20;
+// A check every minute while closed trims again if something grew it back (CPU: one call).
+constexpr SIZE_T kIdleFloor = 8 << 20;
 static SIZE_T PrivateMemory(SIZE_T* total = nullptr) {
   PROCESS_MEMORY_COUNTERS_EX2 m{sizeof m};
   if (!GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&m), sizeof m)) return 0;
@@ -311,7 +311,7 @@ static void Trim() {
   }
   if (!SetProcessWorkingSetSizeEx(self, keep, 512 << 20, QUOTA_LIMITS_HARDWS_MAX_DISABLE | QUOTA_LIMITS_HARDWS_MIN_DISABLE))
     SetProcessWorkingSetSizeEx(self, 1 << 20, keep, QUOTA_LIMITS_HARDWS_MAX_DISABLE | QUOTA_LIMITS_HARDWS_MIN_DISABLE);  // no minimum allowed
-  SetTimer(g.hwnd, 12, 5 * 60 * 1000, nullptr);
+  SetTimer(g.hwnd, 12, 60 * 1000, nullptr);
 }
 static D2D1_COLOR_F Ink() { return Rgb(T().text); }
 static D2D1_COLOR_F Sub() { return Rgb(T().sub); }
@@ -2620,11 +2620,17 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   switch (msg) {
     case WM_TIMER:
       if (wp == 7) KillTimer(hwnd, 7), StartLoad();  // reloads apps and recent files, then rebuilds; no polling
-      if (wp == 8 && (KillTimer(hwnd, 8), !g.shown)) Trim();
-      if (wp == 14 && (KillTimer(hwnd, 14), !g.shown && !g.closing && g.dirty)) g.page = Home, Build();
+      if (wp == 8 && (KillTimer(hwnd, 8), !g.shown && !g.closing)) {
+        if (g.built[All] || g.built[Find] || g.built[Prefs]) g.page = Home, Build();  // only Home stays drawn while closed
+        GfxTrim();
+        HeapCompact(GetProcessHeap(), 0);
+        Trim();
+      }
+      if (wp == 14 && (KillTimer(hwnd, 14), !g.shown && !g.closing && g.dirty))
+        g.page = Home, Build(), SetTimer(hwnd, 8, kTrimAfter, nullptr);
       if (wp == 13) KillTimer(hwnd, 13), CheckFocus();
       if (wp == 12 && g.shown) KillTimer(hwnd, 12);
-      else if (wp == 12 && PrivateMemory() > kIdleFloor + (4 << 20)) Trim();  // grew back while closed
+      else if (wp == 12 && PrivateMemory() > kIdleFloor + (2 << 20)) Trim();  // grew back while closed
       return 0;
     case WM_HOTKEY:
       g.shown ? Hide(true) : Show();
@@ -2779,7 +2785,10 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       const bool sameUse = std::equal(g.usage.begin(), g.usage.end(), loaded->usage.begin(), loaded->usage.end(),
                                       [](Usage const& x, Usage const& y) { return x.id == y.id && x.count == y.count; });
       const bool changed = g.dirty || !same(g.apps, loaded->apps) || !same(g.recent, loaded->recent) || !sameTree(g.tree, loaded->tree) || !sameUse;
-      if (!changed && !g.showOnLoad) return 0;  // All apps rows point into the current lists
+      if (!changed && !g.showOnLoad) {  // All apps rows point into the current lists
+        if (!g.shown) SetTimer(hwnd, 8, kTrimAfter, nullptr);  // the reload touched pages all the same
+        return 0;
+      }
       g.apps = std::move(loaded->apps);
       g.recent = std::move(loaded->recent);
       g.tree = std::move(loaded->tree);
@@ -2793,7 +2802,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
       }
       if (changed) Build();  // while hidden, so the next open is warm; skipped when nothing changed
-      if (!g.shown && changed) SetTimer(hwnd, 8, kTrimAfter, nullptr);  // the rebuild touched new pages: trim again later
+      if (!g.shown) SetTimer(hwnd, 8, kTrimAfter, nullptr);  // the reload and rebuild touched new pages
       return 0;
     }
     case WM_APP_REBUILD:

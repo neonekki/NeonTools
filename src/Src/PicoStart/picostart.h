@@ -31,6 +31,7 @@ using Draw = std::function<void(DC*)>;
 void GfxInit(wuc::Compositor const& comp, std::function<void()> onDeviceReplaced);
 wuc::SpriteVisual Paint(float w, float h, float scale, Draw const& draw);  // new w × h sprite, rasterized at scale
 void Repaint(wuc::SpriteVisual const& sprite, float scale, Draw const& draw);
+void GfxTrim();  // frees what the drawing devices keep for the next paint
 D2D1_COLOR_F Rgb(uint32_t rgb, float alpha = 1);
 enum class Font { Text, Semibold, Icon };
 void Fill(DC* dc, D2D1_RECT_F r, float radius, D2D1_COLOR_F color);

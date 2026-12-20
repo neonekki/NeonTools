@@ -406,7 +406,7 @@ Speed pass (0.5.0, 2026-12-20):
 - All apps, search and Settings are painted on first visit. Opening Settings, and a Windows settings broadcast that changes no color, no longer rebuild the menu. A rebuild after a launch or a theme change runs while closed.
 - Search paints one surface per row, only down to the bottom of the view. File rows stay while the next search runs, old icon loading stops for a newer query, and file icons are cached by type. No file name index is kept.
 - Control Panel tasks are read once. A reload that finds nothing new keeps the old lists: All apps rows pointed into freed memory before.
-- The idle trim runs 3 minutes after closing.
+- 0.5.1 idle memory (user, 2026-12-20: under 10 MB when not in use, back there fast): the trim runs 1 s after closing and after each reload, to an 8 MB floor. It first drops the All apps, search and Settings pages and frees D2D and DXGI caches. A check every minute trims again. The 3 minute delay in 0.5.0 showed 66 MB in the background. Measured with the new build, not installed, Classic layout: 9.1 MB private working set idle, 8.0 to 9.6 MB after closing, commit 85 to 49 MB, opening 14 ms then 3 ms. Not measured after a search or after All programs.
 - Measured, 2 runs each against 0.4.4, not installed: private working set after loading 63 to 74 MB before, 39 to 40 MB after. After visiting every page 69 to 77 MB before, 63 to 64 MB after.
 - Decided by the user: no search-first home like Vain's.
 - Not checked: the animations by eye, Classic layout, the trimmed idle figure, the hook with this build.

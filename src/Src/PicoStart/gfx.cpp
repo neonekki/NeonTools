@@ -2,7 +2,7 @@
 #include "picostart.h"
 #include <d2d1helper.h>
 #include <d3d11.h>
-#include <dxgi.h>
+#include <dxgi1_3.h>
 #include <windows.ui.composition.interop.h>
 #include <cmath>
 #include <map>
@@ -16,6 +16,9 @@ static com_ptr<ID2D1Factory1> g_d2d;
 static com_ptr<IDWriteFactory> g_dw;
 static com_ptr<IWICImagingFactory> g_wic;
 
+static com_ptr<ID2D1Device> g_drawing;
+static com_ptr<IDXGIDevice3> g_dxgi;
+
 static com_ptr<ID2D1Device> MakeDevice() {
   com_ptr<ID3D11Device> d3d;
   // WARP draws the small 2D surfaces on the CPU; the GPU driver stays out of the process (measured: 99 to 62 MB private,
@@ -26,6 +29,8 @@ static com_ptr<ID2D1Device> MakeDevice() {
       break;
   com_ptr<ID2D1Device> dev;
   check_hresult(g_d2d->CreateDevice(d3d.as<IDXGIDevice>().get(), dev.put()));
+  g_drawing = dev;
+  g_dxgi = d3d.try_as<IDXGIDevice3>();
   return dev;
 }
 
@@ -37,6 +42,11 @@ void GfxInit(wuc::Compositor const& comp, std::function<void()> onDeviceReplaced
   check_hresult(comp.as<abi::ICompositorInterop>()->CreateGraphicsDevice(
       MakeDevice().get(), reinterpret_cast<abi::ICompositionGraphicsDevice**>(put_abi(g_device))));
   g_device.RenderingDeviceReplaced([cb = std::move(onDeviceReplaced)](auto&&, auto&&) { cb(); });
+}
+
+void GfxTrim() {
+  if (g_drawing) g_drawing->ClearResources(0);
+  if (g_dxgi) g_dxgi->Trim();
 }
 
 wuc::SpriteVisual Paint(float w, float h, float scale, Draw const& draw) {
