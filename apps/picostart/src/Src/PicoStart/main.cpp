@@ -38,6 +38,7 @@ static float W, H, PAD, R, CW, CH, LIST_Y, LIST_H, TILE_W, RES_H;
 // Spacing that Compact view tightens, like File Explorer's compact mode: gaps between the search bar, content and footer;
 // search bar and footer heights; pinned tile, card (search rows, Recent, settings rows), list row and popup row heights.
 static float GAP, BAR, FOOT, TILE_H, CARD, LROW, POPROW;
+static float RROW;  // search result row: CARD, or Bar's shorter one-line rows
 static float LW;   // Classic: the left column (All apps); Modern: the whole content width
 static float SBW;  // search bar width: Modern the content width; Classic what the footer's cog and power buttons leave
 constexpr float EDGE = 12;
@@ -149,6 +150,7 @@ static struct {
   std::vector<wuc::Visual> frame;  // the panel, its backdrop layers and border
   wuc::CompositionRoundedRectangleGeometry outline{nullptr}, edge{nullptr};
   float edgePx = 1;
+  int fitGen = 0;  // the latest resize animation; only it narrows the window region when done
   wuc::ContainerVisual content{nullptr}, resClip{nullptr};
   wuc::SpriteVisual divider{nullptr};  // hairline under the search row while results or settings show
   std::vector<wuc::SpriteVisual> resRows;  // one surface per result row, reused between searches
@@ -209,10 +211,10 @@ static float ChipsH() { return Bar() ? 0.f : 38.f; }  // Bar has no filter chips
 static float BarCH() {
   if (Visible() == Home) return 0;
   if (Visible() != Find) return 480;
-  return std::clamp<size_t>(g.results.size(), 1, g.set.rows) * (CARD + 2) - 2;
+  return std::clamp<size_t>(g.results.size(), 1, g.set.rows) * (RROW + 2) - 2;
 }
 static float BarH() { return CH > 0 ? PAD + BAR + GAP + CH + PAD : 2 * PAD + BAR; }
-static float BarMaxH() { return PAD + BAR + GAP + std::max(480.f, 12 * (CARD + 2)) + PAD; }  // settings or 12 rows
+static float BarMaxH() { return PAD + BAR + GAP + std::max(480.f, 12 * (RROW + 2)) + PAD; }  // settings or 12 rows
 static void SetLayout() {  // Classic keeps Modern's padding, radii, footer and headers; it is narrower and taller, in two columns
   const bool c = Classic(), k = g.set.compact;
   PAD = k ? 12.f : 18.f, GAP = k ? 6.f : 10.f, BAR = k ? 38.f : 46.f, FOOT = k ? 40.f : 48.f;
@@ -221,8 +223,9 @@ static void SetLayout() {  // Classic keeps Modern's padding, radii, footer and 
   CW = W - 2 * PAD, CH = c ? H - 2 * PAD - FOOT - GAP : H - 2 * PAD - BAR - FOOT - 2 * GAP;  // Classic: the search bar sits in the footer row
   SBW = CW;  // BuildChrome narrows it in Classic
   LW = c ? (k ? 260.f : 274.f) : CW;
-  if (Bar()) {  // one row: search, settings and power; results open below it. Its own tight spacing: Compact view does not apply
-    PAD = 8, GAP = 9, BAR = 48, FOOT = 48, CARD = 40, R = 18, W = 640;
+  RROW = CARD;
+  if (Bar()) {  // one row: search, settings and power; results open below it. Modern's padding and corners, shorter one-line rows
+    W = k ? 600.f : 660.f, RROW = k ? 38.f : 46.f;
     CW = SBW = LW = W - 2 * PAD;
     CH = BarCH();
     H = BarH();
@@ -232,20 +235,6 @@ static void SetLayout() {  // Classic keeps Modern's padding, radii, footer and 
 
 static float ContentY() { return Top() ? PAD + BAR + GAP : PAD; }  // content top
 static float FooterY() { return H - PAD - FOOT; }
-// Bar: fits the panel to its content: the row alone, the results, or settings. The window already has room for the tallest.
-static void Refit() {
-  if (!Bar() || !g.panel || CH == BarCH()) return;
-  CH = BarCH(), H = BarH(), RES_H = CH, LIST_H = CH - 38;
-  for (auto& v : g.frame) v.Size({W, H});
-  g.outline.Size({W, H});
-  g.edge.Size({W - g.edgePx, H - g.edgePx});
-  g.content.Size({CW, CH});
-  for (auto& p : g.pages) p.Size({CW, CH});
-  if (g.resClip) g.resClip.Size({CW, RES_H});
-  g.divider.IsVisible(CH > 0);
-  g.panelPx.cy = std::lround(H * g.scale);
-  if (g.shown && !g.closing && !g.popup) SetRegion(false);
-}
 static float SearchY() { return Top() ? PAD : Classic() ? FooterY() + (FOOT - BAR) / 2 : PAD + CH + GAP; }  // search bar top
 static float PrefTop() { return ContentY() + 38; }                   // settings list top
 static float HomeViewH() { return CH - LROW - 10; }                 // Classic's program list, above the All apps row
@@ -482,6 +471,39 @@ static void Animate(wuc::CompositionObject const& v, wchar_t const* prop, std::o
 // Springy overshoots and settles on open, hovers, pages and popups; Snappy glides.
 static bool Lively() { return g.set.anim == Springy; }
 static wuc::CompositionEasingFunction Settle() { return Lively() ? Ease(.2f, 1.3f, .35f, 1) : Ease(.1f, .9f, .2f, 1); }
+// Bar: fits the panel to its content: the row alone, the results, or settings. The window already has room for the tallest.
+static void Refit() {
+  if (!Bar() || !g.panel || CH == BarCH()) return;
+  CH = BarCH(), H = BarH(), RES_H = CH, LIST_H = CH - 38;
+  // Rows that left the results are gone already, so the content takes its new size at once; the panel glides to it.
+  g.content.Size({CW, CH});
+  for (auto& p : g.pages) p.Size({CW, CH});
+  if (g.resClip) g.resClip.Size({CW, RES_H});
+  g.panelPx.cy = std::lround(H * g.scale);
+  const float2 size{W, H}, edge{W - g.edgePx, H - g.edgePx};
+  const float line = CH > 0 ? 1.f : 0.f;
+  if (!g.motion || !g.shown || g.closing) {
+    for (auto& v : g.frame) v.StopAnimation(L"Size"), v.Size(size);
+    g.outline.StopAnimation(L"Size"), g.outline.Size(size);
+    g.edge.StopAnimation(L"Size"), g.edge.Size(edge);
+    g.divider.StopAnimation(L"Opacity"), g.divider.Opacity(line);
+    if (g.shown && !g.closing && !g.popup) SetRegion(false);
+    return;
+  }
+  // The compositor runs these at the display's refresh rate. A new keystroke picks up from wherever the panel is.
+  SetRegion(true);  // the whole window while the panel resizes
+  const ms dur = Lively() ? 260ms : 180ms;
+  const auto ease = Lively() ? Ease(.2f, 1.15f, .35f, 1) : Ease(.16f, 1, .3f, 1);
+  auto batch = g.comp.CreateScopedBatch(wuc::CompositionBatchTypes::Animation);
+  for (auto& v : g.frame) Animate(v, L"Size", std::nullopt, size, dur, ease);
+  Animate(g.outline, L"Size", std::nullopt, size, dur, ease);
+  Animate(g.edge, L"Size", std::nullopt, edge, dur, ease);
+  Animate(g.divider, L"Opacity", std::nullopt, line, 120ms, Ease(0, 0, .2f, 1));
+  batch.End();
+  batch.Completed([gen = ++g.fitGen](auto&&, auto&&) {
+    if (gen == g.fitGen && g.shown && !g.closing && !g.popup) SetRegion(false);
+  });
+}
 
 // ---- hover and input
 
@@ -605,15 +627,20 @@ static int ResultAt(float x, float y) {  // search row under a panel point, or -
   const float top = y - ContentY() - ChipsH();
   if (g.popup || Visible() != Find || x < PAD || x >= PAD + CW || top < 0 || top >= RES_H) return -1;
   const float t = top + g.resScroll;
-  const int i = int(t / (CARD + 2));
-  return i < int(g.results.size()) && t - i * (CARD + 2) < CARD ? i : -1;
+  const int i = int(t / (RROW + 2));
+  return i < int(g.results.size()) && t - i * (RROW + 2) < RROW ? i : -1;
 }
 
+static void PaintRow(DC* dc, size_t i);
 static void Select(int i) {  // moves the accent pill to search row i
   if (i == g.sel || i < 0 || i >= int(g.results.size())) return;
+  const int old = g.sel;
   g.sel = i;
   UpdatePill();
-  const float3 to = Snap(0, i * (CARD + 2));
+  if (Bar())  // the kind label makes room for the buttons on the new row and goes back on the old one
+    for (int k : {old, i})
+      if (size_t(k) < g.resPainted) Repaint(g.resRows[k], g.scale, [k](DC* dc) { PaintRow(dc, size_t(k)); });
+  const float3 to = Snap(0, i * (RROW + 2));
   if (g.motion)
     Animate(g.pill, L"Offset", std::nullopt, to, Lively() ? 160ms : 100ms, Settle());
   else
@@ -860,7 +887,7 @@ static void Context(bool keyboard) {  // right-click, the Menu key or Shift+F10
   float radius;
   if (keyboard) {
     if (Visible() == Find && !g.results.empty() && g.hot < 0) {
-      g.anchor = {PAD + 58, ContentY() + 38 + g.sel * (CARD + 2) + CARD - 4};
+      g.anchor = {PAD + 58, ContentY() + ChipsH() + g.sel * (RROW + 2) + RROW - 4};
       return ResultMenu(g.sel, true);
     }
     if (!FocusRect(r, radius)) return;
@@ -881,7 +908,7 @@ static void Click(float x, float y) {
   if (int i = ResultAt(x, y); i >= 0) {
     g.anchor = {x, y};
     const Kind kind = g.results[i].kind;  // only apps and files have "More"
-    if ((kind == Kind::App || kind == Kind::File) && !Bar() && x >= PAD + CW - 84 && x < PAD + CW - 50) return ResultMenu(i, false);
+    if ((kind == Kind::App || kind == Kind::File) && x >= PAD + CW - 84 && x < PAD + CW - 50) return ResultMenu(i, false);
     RunResult(i);
   }
 }
@@ -946,16 +973,16 @@ static void ListScroll(float to, bool glide = true) {
 }
 
 static void PaintRows();
-static void ResScroll(float to, bool glide = true) {  // rows are CARD high, 2 apart
-  g.resScroll = std::clamp(to, 0.f, std::max(0.f, g.results.size() * (CARD + 2) - 2 - RES_H));
+static void ResScroll(float to, bool glide = true) {  // rows are RROW high, 2 apart
+  g.resScroll = std::clamp(to, 0.f, std::max(0.f, g.results.size() * (RROW + 2) - 2 - RES_H));
   PaintRows();
   Glide(g.resList, Snap(0, -g.resScroll), glide);
 }
 
 static void ResIntoView(int i) {
-  const float top = i * (CARD + 2);
+  const float top = i * (RROW + 2);
   if (top < g.resScroll) ResScroll(top);
-  else if (top + CARD > g.resScroll + RES_H) ResScroll(top + CARD - RES_H);
+  else if (top + RROW > g.resScroll + RES_H) ResScroll(top + RROW - RES_H);
 }
 
 static void Scroll(float dy) {
@@ -1107,27 +1134,29 @@ static void PaintChips(DC* dc) {
 }
 
 static void PaintRow(DC* dc, size_t i) {  // one result, at 0
-  if (g.results.empty()) return Text(dc, L"No matches", 14, Font::Text, {18, 0, CW, CARD}, Sub());
+  if (g.results.empty()) return Text(dc, L"No matches", 14, Font::Text, {18, 0, CW, RROW}, Sub());
   Result const& r = g.results[i];
-  const float top = 0, mid = CARD / 2;
+  const float top = 0, mid = RROW / 2;
   if (r.icon) {
     Image(dc, r.icon.get(), {19, mid - 11, 41, mid + 11});
   } else {
     static constexpr std::pair<wchar_t const*, uint32_t> kGlyphs[] = {
         {L"\xE8EF", 0x4fd6c0}, {L"\xE756", 0xd6d9e6}, {L"\xE71D", 0xc9d4f5}, {L"\xE713", 0xc9d4f5}, {L"\xE8A5", 0x6fb1ff}, {L"\xE774", 0x5cb3ff}, {L"\xE7E8", 0xd6d9e6}};
     auto [glyph, color] = kGlyphs[int(r.kind)];  // Calc, Run, App, Setting, File, Web, Power
-    Text(dc, glyph, 20, Font::Icon, {18, top, 42, top + CARD}, GlyphColor(color), DWRITE_TEXT_ALIGNMENT_CENTER);
+    Text(dc, glyph, 20, Font::Icon, {18, top, 42, top + RROW}, GlyphColor(color), DWRITE_TEXT_ALIGNMENT_CENTER);
   }
   if (Bar()) {  // one line, as in Raycast: name, its detail in gray after it, the kind at the far right
     static constexpr wchar_t const* kKinds[] = {L"Calculator", L"Command", L"Application", L"Settings", L"File", L"Web", L"System"};
-    const float kindX = CW - 14 - TextWidth(kKinds[int(r.kind)], 12, Font::Text), nameR = std::min(58 + TextWidth(r.name, 14, Font::Text) + 2, kindX - 16);
-    TextHit(dc, r.name, 14, {58, top, nameR, top + CARD}, Ink(), r.hit, r.hitLen, Accent());
-    if (!r.sub.empty() && nameR + 10 < kindX - 16) Text(dc, r.sub, 13, Font::Text, {nameR + 10, top, kindX - 16, top + CARD}, Sub());
-    return Text(dc, kKinds[int(r.kind)], 12, Font::Text, {kindX, top, CW - 14, top + CARD}, Sub());
+    // The selected row's More and Enter buttons (PaintPill) sit at the right end: its kind moves left of them.
+    const float kindR = int(i) != g.sel ? CW - 14 : r.kind == Kind::App || r.kind == Kind::File ? CW - 94 : CW - 56;
+    const float kindX = kindR - TextWidth(kKinds[int(r.kind)], 12, Font::Text), nameR = std::min(58 + TextWidth(r.name, 14, Font::Text) + 2, kindX - 16);
+    TextHit(dc, r.name, 14, {58, top, nameR, top + RROW}, Ink(), r.hit, r.hitLen, Accent());
+    if (!r.sub.empty() && nameR + 10 < kindX - 16) Text(dc, r.sub, 13, Font::Text, {nameR + 10, top, kindX - 16, top + RROW}, Sub());
+    return Text(dc, kKinds[int(r.kind)], 12, Font::Text, {kindX, top, kindR, top + RROW}, Sub());
   }
   const float right = CW - 92;
   if (r.sub.empty()) {
-    TextHit(dc, r.name, 14, {58, top, right, top + CARD}, Ink(), r.hit, r.hitLen, Accent());
+    TextHit(dc, r.name, 14, {58, top, right, top + RROW}, Ink(), r.hit, r.hitLen, Accent());
   } else {
     TextHit(dc, r.name, 14, {58, mid - 19, right, mid + 1}, Ink(), r.hit, r.hitLen, Accent());
     Text(dc, r.sub, 12, Font::Text, {58, mid + 2, right, mid + 19}, Sub());
@@ -1136,13 +1165,13 @@ static void PaintRow(DC* dc, size_t i) {  // one result, at 0
 
 // A keystroke paints the rows in view, not all 60; scrolling paints the next ones as they come up.
 static void PaintRows() {
-  const size_t n = g.results.empty() ? 1 : std::min(g.results.size(), size_t((g.resScroll + RES_H) / (CARD + 2)) + 1);
+  const size_t n = g.results.empty() ? 1 : std::min(g.results.size(), size_t((g.resScroll + RES_H) / (RROW + 2)) + 1);
   for (; g.resPainted < n; ++g.resPainted) {
     const size_t i = g.resPainted;
     const Draw draw = [i](DC* dc) { PaintRow(dc, i); };
     if (i == g.resRows.size()) {
-      g.resRows.push_back(Paint(CW, CARD, g.scale, draw));
-      Place(g.resultsView, g.resRows[i], 0, i * (CARD + 2));
+      g.resRows.push_back(Paint(CW, RROW, g.scale, draw));
+      Place(g.resultsView, g.resRows[i], 0, i * (RROW + 2));
     } else {
       Repaint(g.resRows[i], g.scale, draw);
       g.resRows[i].IsVisible(true);
@@ -1151,10 +1180,9 @@ static void PaintRows() {
 }
 
 static void PaintPill(DC* dc) {
-  const float mid = CARD / 2;
-  Fill(dc, {0, 0, CW, CARD}, Bar() ? 12.f : 20.f, Layer());
+  const float mid = RROW / 2;
+  Fill(dc, {0, 0, CW, RROW}, Bar() ? 12.f : 20.f, Layer());
   Fill(dc, {0, mid - 9, 3, mid + 7}, 1.5f, Accent());
-  if (Bar()) return;  // the kind label keeps the right end; right-click still opens the menu
   const size_t i = std::min<size_t>(g.sel, g.results.size() - 1);
   if (!g.results.empty() && (g.results[i].kind == Kind::App || g.results[i].kind == Kind::File))
     Text(dc, L"\xE712", 16, Font::Icon, {CW - 84, mid - 17, CW - 50, mid + 17}, Ink(), DWRITE_TEXT_ALIGNMENT_CENTER);  // More
@@ -1192,7 +1220,7 @@ static void UpdateResults() {
   }
   g.resPainted = 0;
   if (g.query.empty()) {  // keeps one screen of row surfaces and frees the rest of a long list
-    while (g.resRows.size() > size_t(RES_H / (CARD + 2)) + 1) {
+    while (g.resRows.size() > size_t(RES_H / (RROW + 2)) + 1) {
       g.resultsView.Children().Remove(g.resRows.back());
       g.resRows.pop_back();
     }
@@ -1203,7 +1231,7 @@ static void UpdateResults() {
   else UpdateSearchBar();  // Bar: the filter tag in the search row
   UpdatePill();
   g.pill.StopAnimation(L"Offset");
-  g.pill.Offset(Snap(0, g.sel * (CARD + 2)));
+  g.pill.Offset(Snap(0, g.sel * (RROW + 2)));
   ResScroll(g.resScroll, false);  // fewer rows than before: back in range
 }
 
@@ -1785,6 +1813,8 @@ static void BuildPrefs(wuc::ContainerVisual const& page) {
       {Button, L"\xE713", L"Windows settings", L"Opens the Settings app", nullptr, L"Open", Opener(L"ms-settings:")},
       {Heading, nullptr, L"PicoStart by neonekki"},
   });
+  if (Bar())  // Bar's search text has no box to underline
+    std::erase_if(items, [](Item const& it) { return it.flag == &Settings::underline; });
   struct PowerToggle {
     wchar_t const *glyph, *name;
     bool Settings::*flag;
@@ -2025,7 +2055,7 @@ static void BuildChrome(wuc::ContainerVisual const& panel) {
   if (Bar()) {  // hairline between the search row and what opens below it
     g.divider = Paint(W, 1, s, [](DC* dc) { Fill(dc, {0, 0, W, 1}, 0, Stroke()); });
     Place(panel, g.divider, 0, PAD + BAR + GAP / 2);
-    g.divider.IsVisible(CH > 0);
+    g.divider.Opacity(CH > 0 ? 1.f : 0.f);
   }
 
   const float m = FOOT / 2;  // footer row middle: buttons are 40 high around it
@@ -2093,7 +2123,7 @@ static void BuildSearch(wuc::ContainerVisual const& page) {
   clip.Size({CW, RES_H});
   clip.Clip(g.comp.CreateInsetClip());
   g.resList = g.comp.CreateContainerVisual();
-  g.pill = Paint(CW, CARD, g.scale, PaintPill);
+  g.pill = Paint(CW, RROW, g.scale, PaintPill);
   g.pill.IsVisible(false);
   Place(g.resList, g.pill, 0, 0);
   g.resultsView = g.comp.CreateContainerVisual();
@@ -2554,7 +2584,7 @@ struct Access : IAccessible {
     }
     i -= g.rows.size();
     if (i < g.results.size()) {
-      out = {g.results[i].name, g.results[i].sub, ROLE_SYSTEM_LISTITEM, -1, {PAD, ContentY() + 38 + i * (CARD + 2) - g.resScroll, PAD + CW, ContentY() + 38 + CARD + i * (CARD + 2) - g.resScroll},
+      out = {g.results[i].name, g.results[i].sub, ROLE_SYSTEM_LISTITEM, -1, {PAD, ContentY() + ChipsH() + i * (RROW + 2) - g.resScroll, PAD + CW, ContentY() + ChipsH() + RROW + i * (RROW + 2) - g.resScroll},
              g.shown && !g.popup && Visible() == Find};
       return true;
     }
