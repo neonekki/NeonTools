@@ -60,8 +60,8 @@ constexpr int kZooms[] = {80, 90, 100, 110, 125};  // Menu size choices, percent
 constexpr wchar_t const* kBackdrops[] = {L"Acrylic", L"Mica", L"Mica Alt", L"Solid"};
 constexpr std::pair<wchar_t const*, uint32_t> kSurfaces[] = {{L"Black", 0x000000}, {L"Gray", 0x2a2a2a}, {L"Light", 0xf3f3f3}};
 // Animation style (Settings::anim): how the menu opens and closes, and how lively hovers, presses, pages and popups are.
-enum Motion { Instant, Snappy, Springy };
-constexpr wchar_t const* kMotions[] = {L"Instant", L"Snappy", L"Springy"};
+enum Motion { Instant, Snappy, Springy, Cascade };
+constexpr wchar_t const* kMotions[] = {L"Instant", L"Snappy", L"Springy", L"Cascade"};
 constexpr float RISE = EDGE;  // DIPs the panel rises as it opens: no more than the gap to the taskbar, so nothing is cut off
 constexpr UINT kTrimAfter = 1000;  // ms closed before the memory goes back to Windows
 
@@ -103,12 +103,13 @@ static struct {
   wuc::Compositor comp{nullptr};
   wuc::Desktop::DesktopWindowTarget target{nullptr};
   wuc::ContainerVisual panel{nullptr}, pages[4]{nullptr, nullptr, nullptr, nullptr};
-  wuc::SpriteVisual list{nullptr}, thumb{nullptr}, side{nullptr}, cog{nullptr};  // side: Classic's right column; cog: its highlight
+  wuc::SpriteVisual list{nullptr}, thumb{nullptr}, recentCards{nullptr}, side{nullptr}, cog{nullptr};  // side: Classic's right column; cog: its highlight
   bool built[4] = {};  // pages painted since the last Build()
   bool sideOn = true;
   wuc::ShapeVisual hover{nullptr};
   wuc::CompositionRoundedRectangleGeometry hoverShape{nullptr};
   std::vector<std::pair<wuc::Visual, float3>> tiles;  // visual and resting offset, for the open spring
+  float3 recentBase{};
   std::vector<Hot> hots;
   std::vector<Row> rows;
   std::vector<std::pair<float, wchar_t>> letters;
@@ -349,7 +350,7 @@ static int AppIndex(std::wstring const& target) {
 
 // Recent lists apps opened from PicoStart too: debloated PCs often turn Windows' recent files off. Kept local, 8 at most.
 void Used(std::wstring const& target) {
-  if (!g.set.recent || !target.starts_with(L"shell:AppsFolder\\")) return;
+  if (!(Classic() ? g.set.mostUsed : g.set.recent) || !target.starts_with(L"shell:AppsFolder\\")) return;
   FILETIME now;
   GetSystemTimeAsFileTime(&now);
   auto& used = g.set.used;
@@ -1340,7 +1341,7 @@ static void BuildHome(wuc::ContainerVisual const& page) {
     return D2D1_RECT_F{x, y, x + cw, y + CARD};
   };
   const auto recent = RecentItems();
-  auto cards = Paint(CW, 34 + 2 * CARD + 6, s, [&](DC* dc) {
+  g.recentCards = Paint(CW, 34 + 2 * CARD + 6, s, [&](DC* dc) {
     if (recent.empty() || !g.set.recent) return;  // nothing to show, or Recent is turned off
     Text(dc, L"Recent", 14, Font::Semibold, {8, 0, CW, 28}, Ink());
     for (size_t i = 0; i < recent.size(); ++i) {
@@ -1353,7 +1354,8 @@ static void BuildHome(wuc::ContainerVisual const& page) {
       Text(dc, e.when, 12, Font::Text, {r.left + 48, mid + 1, r.right - 14, mid + 18}, Sub());
     }
   });
-  Place(page, cards, 0, ry);
+  Place(page, g.recentCards, 0, ry);
+  g.recentBase = g.recentCards.Offset();
   if (g.set.recent)
     for (size_t i = 0; i < recent.size(); ++i)
       AddHot(Move(card(i), PAD, cy + ry), 20, Home, Opener(recent[i].target)).name = recent[i].name + L", " + recent[i].when;
@@ -1488,9 +1490,10 @@ static void BuildClassicHome(wuc::ContainerVisual const& page) {
   const float allY = CH - rowH;  // the All programs row
   const float view = HomeViewH();
   const size_t fit = size_t(view / pitch);
-  std::vector<int> shown = MostUsed();
+  std::vector<int> shown;
+  if (g.set.mostUsed) shown = MostUsed();
   for (auto name : kClassicTools)
-    for (size_t i = 0; i < g.apps.size() && shown.size() < fit; ++i)
+    for (size_t i = 0; g.set.mostUsed && i < g.apps.size() && shown.size() < fit; ++i)
       if (g.apps[i].name == name && std::find(shown.begin(), shown.end(), int(i)) == shown.end()) {
         shown.push_back(int(i));
         break;
@@ -1587,7 +1590,7 @@ static void BuildPrefs(wuc::ContainerVisual const& page) {
         0, 0);
   AddHot(Move(HeaderButton(nullptr, L"Back", L"", true), PAD, ContentY()), 14, Prefs, [] { ShowPage(Home); }).name = L"Back";
 
-  enum Kind { Heading, Toggle, Button, Accents, Surfaces };
+  enum Kind { Heading, Toggle, Button, Accents, Surfaces, Powers };
   struct Item {
     Kind kind;
     wchar_t const *glyph, *label, *hint = L"";
@@ -1617,55 +1620,66 @@ static void BuildPrefs(wuc::ContainerVisual const& page) {
                 }};
   };
   std::vector<Item> items{
-      {Heading, nullptr, L"Personalization"},
-      {Accents, L"\xE790", L"Accent color"},
-      {Surfaces, L"\xE771", L"Theme"},
-      choice(L"\xE727", L"Backdrop", L"Acrylic blurs windows behind, Mica the wallpaper", {std::begin(kBackdrops), std::end(kBackdrops)},
-             g.set.backdrop, [](int i) {
-               g.set.backdrop = i;
-               Changed();
-             }),
-      choice(L"\xE945", L"Animations", L"How the menu opens, and how hovers, clicks and pages move", {std::begin(kMotions), std::end(kMotions)},
-             g.set.anim, [](int i) {
-               g.set.anim = i;
-               Changed();
-             }),
       {Heading, nullptr, L"Layout"},
-      choice(L"\xE740", L"Menu size", L"Smaller or larger than the Windows scale", zooms, zoom < int(std::size(kZooms)) ? zoom : 2, [](int i) {
+      choice(L"\xECA5", L"Layout style", L"Pinned grid or Windows 7 list", {L"Modern", L"Classic"}, g.set.layout, [](int i) {
+        g.set.layout = i;
+        PostMessageW(g.hwnd, WM_APP_LOADED, 1, 0);  // loads what the new layout lists: Classic's programs tree, Modern's recent files
+        Changed();
+        Fit(MonitorFromWindow(g.hwnd, MONITOR_DEFAULTTOPRIMARY), false);
+      }),
+      choice(L"\xE740", L"Menu size", L"Percent of the Windows scale", zooms, zoom < int(std::size(kZooms)) ? zoom : 2, [](int i) {
         g.set.zoom = kZooms[i];
         const HMONITOR mon = MonitorFromWindow(g.hwnd, MONITOR_DEFAULTTOPRIMARY);
         g.scale = ScaleFor(mon);
         Changed();
         Fit(mon, false);
       }),
-      choice(L"\xECA5", L"Layout style", L"Modern pinned grid, or Classic list like Windows 7", {L"Modern", L"Classic"}, g.set.layout, [](int i) {
-        g.set.layout = i;
-        PostMessageW(g.hwnd, WM_APP_LOADED, 1, 0);  // loads what the new layout lists: Classic's programs tree, Modern's recent files
-        Changed();
-        Fit(MonitorFromWindow(g.hwnd, MONITOR_DEFAULTTOPRIMARY), false);
-      }),
-      toggle(L"\xE738", L"Search bar line", L"The accent line under the search box", &Settings::underline),
-      toggle(L"\xE14C", L"Compact view", L"Less padding and shorter rows, like File Explorer's", &Settings::compact),
-      toggle(L"\xE823", L"Show recent items", L"Files under pinned apps", &Settings::recent),
-      choice(L"\xE721", L"Search bar position", Classic() ? L"Modern layout; Classic keeps it in the footer" : L"Above or below the content",
-             {L"Top", L"Bottom"}, g.set.top ? 0 : 1, [](int i) {
-               g.set.top = i == 0;
+      toggle(L"\xE14C", L"Compact view", L"Less padding, shorter rows", &Settings::compact),
+  };
+  // Each layout lists only what it has.
+  if (Classic())
+    items.push_back(toggle(L"\xE823", L"Most used apps first", L"Off: every app from A to Z", &Settings::mostUsed));
+  else
+    items.insert(items.end(), {choice(L"\xE721", L"Search bar position", L"Above or below the content", {L"Top", L"Bottom"}, g.set.top ? 0 : 1,
+                                      [](int i) {
+                                        g.set.top = i == 0;
+                                        Changed();
+                                      }),
+                               toggle(L"\xE823", L"Show recent items", L"Apps and files under Pinned", &Settings::recent)});
+  items.insert(items.end(), {
+      {Heading, nullptr, L"Appearance"},
+      {Surfaces, L"\xE771", L"Theme"},
+      {Accents, L"\xE790", L"Accent color"},
+      choice(L"\xE727", L"Backdrop", L"What shows through the menu", {std::begin(kBackdrops), std::end(kBackdrops)}, g.set.backdrop,
+             [](int i) {
+               g.set.backdrop = i;
                Changed();
              }),
-      {Heading, nullptr, L"Power buttons (none on: one power menu button)"},
-      toggle(L"\xE72E", L"Lock", L"Locks the PC", &Settings::pLock),
-      toggle(L"\xF3B1", L"Sign out", L"Closes your apps and signs out", &Settings::pSignOut),
-      toggle(L"\xE708", L"Sleep", L"Low power, wakes in seconds", &Settings::pSleep),
-      toggle(L"\xE769", L"Hibernate", CanHibernate() ? L"Saves to disk and powers off" : L"Turned off in Windows (powercfg /hibernate on)", &Settings::pHibernate),
-      toggle(L"\xE777", L"Restart", L"Restarts the PC", &Settings::pRestart),
-      toggle(L"\xE7E8", L"Shut down", L"Turns the PC off", &Settings::pShutDown),
+      toggle(L"\xE738", L"Search bar line", L"Accent line under the box", &Settings::underline),
+      choice(L"\xE945", L"Animations", L"Opening, hovers and pages", {std::begin(kMotions), std::end(kMotions)}, g.set.anim, [](int i) {
+        g.set.anim = i;
+        Changed();
+      }),
       {Heading, nullptr, L"Search"},
-      toggle(L"\xE8B7", L"Search files", L"Your folders, or the Windows Search index when it runs", &Settings::files),
+      toggle(L"\xE8B7", L"Search files", L"In your user folders", &Settings::files),
       toggle(L"\xE713", L"Search settings", L"Windows settings pages", &Settings::settings),
-      {Heading, nullptr, L"More"},
+      {Heading, nullptr, L"Power"},
+      {Powers, L"\xE7E8", L"Power buttons", L"None: one power menu"},
       {Button, L"\xE713", L"Windows settings", L"Opens the Settings app", nullptr, L"Open", Opener(L"ms-settings:")},
+  });
+  struct PowerToggle {
+    wchar_t const *glyph, *name;
+    bool Settings::*flag;
   };
-  if (Classic()) std::erase_if(items, [](Item const& it) { return it.flag == &Settings::recent; });  // Classic has no Recent
+  std::vector<PowerToggle> powers{{L"\xE72E", L"Lock", &Settings::pLock},     {L"\xF3B1", L"Sign out", &Settings::pSignOut},
+                                  {L"\xE708", L"Sleep", &Settings::pSleep},   {L"\xE769", L"Hibernate", &Settings::pHibernate},
+                                  {L"\xE777", L"Restart", &Settings::pRestart}, {L"\xE7E8", L"Shut down", &Settings::pShutDown}};
+  if (!CanHibernate()) powers.erase(powers.begin() + 3);
+  // Power toggles: 30 px circles, 8 apart, right-aligned in one card.
+  auto powerRect = [mid = (CARD + 2) / 2, n = powers.size()](size_t i, float y) {
+    const float x = CW - 14 - 30 - float(n - 1 - i) * 38;
+    return D2D1_RECT_F{x, y + mid - 15, x + 30, y + mid + 15};
+  };
   const float RH = CARD + 2, mid = RH / 2;  // settings row height and its middle
   float y = 0;
   for (auto& it : items) {
@@ -1710,6 +1724,17 @@ static void BuildPrefs(wuc::ContainerVisual const& page) {
       const float m = y + mid;
       Fill(dc, {0, y, CW, y + RH}, 20, Layer());
       Text(dc, it.glyph, 18, Font::Icon, {14, y, 32, y + RH}, Ink(), DWRITE_TEXT_ALIGNMENT_CENTER);
+      if (it.kind == Powers) {
+        const float right = powerRect(0, y).left - 8;
+        Text(dc, it.label, 13, Font::Text, {46, m - 19, right, m}, Ink());
+        Text(dc, it.hint, 12, Font::Text, {46, m, right, m + 18}, Sub());
+        for (size_t i = 0; i < powers.size(); ++i) {
+          const bool on = g.set.*powers[i].flag;
+          Fill(dc, powerRect(i, y), 15, on ? Accent() : Layer());
+          Text(dc, powers[i].glyph, 14, Font::Icon, powerRect(i, y), on ? OnAccent() : Ink(), DWRITE_TEXT_ALIGNMENT_CENTER);
+        }
+        continue;
+      }
       if (*it.hint) {
         Text(dc, it.label, 13, Font::Text, {46, m - 19, CW - 160, m}, Ink());
         Text(dc, it.hint, 12, Font::Text, {46, m, CW - 160, m + 18}, Sub());
@@ -1761,6 +1786,17 @@ static void BuildPrefs(wuc::ContainerVisual const& page) {
       h.name = it.kind == Toggle ? it.label : it.label + std::wstring(L", ") + it.state;
       if (it.kind == Toggle) h.role = ROLE_SYSTEM_CHECKBUTTON, h.checked = g.set.*it.flag;
       if (!it.choices.empty()) h.role = ROLE_SYSTEM_COMBOBOX;
+    } else if (it.kind == Powers) {
+      for (size_t i = 0; i < powers.size(); ++i) {
+        Hot& h = AddHot(Move(powerRect(i, it.y), PAD, top), 15, Prefs, [flag = powers[i].flag] {
+          g.set.*flag = !(g.set.*flag);
+          Changed();
+        });
+        h.scrolls = true;
+        h.role = ROLE_SYSTEM_CHECKBUTTON;
+        h.checked = g.set.*powers[i].flag;
+        h.name = powers[i].name + std::wstring(L" button");
+      }
     } else if (it.kind == Accents || it.kind == Surfaces) {
       const auto sw = swatches(it.kind);
       for (size_t i = 0; i < sw.size(); ++i) {
@@ -1962,6 +1998,7 @@ static void Build() {
   g.chipRects.clear();
   g.resRows.clear();
   g.list = g.thumb = g.chips = g.pill = g.prefView = nullptr;
+  g.recentCards = nullptr;
   g.listClip = g.resList = g.resultsView = nullptr;
   auto panel = c.CreateContainerVisual();
   panel.Size({W, H});
@@ -2171,6 +2208,25 @@ static void Fit(HMONITOR mon, bool gap) {
              std::lround((SBW - 63) * g.scale), std::lround(20 * g.scale), FALSE);
 }
 
+// Cascade: the pinned tiles pop up one by one, then Recent; Classic's columns land one after the other.
+static void Ripple() {
+  ms at = 70ms;
+  auto pop = Ease(.2f, 1.5f, .4f, 1), fade = Ease(0, 0, .2f, 1);
+  auto land = [&](wuc::Visual const& v, float3 base, float scale) {
+    Animate(v, L"Offset", base + float3{0, 18, 0}, base, 440ms, pop, at);
+    if (scale < 1) Animate(v, L"Scale", float3{scale, scale, 1}, float3{1, 1, 1}, 440ms, pop, at);
+    Animate(v, L"Opacity", 0.f, 1.f, 200ms, fade, at);
+    at += 24ms;
+  };
+  for (auto& [tile, base] : g.tiles) land(tile, base, .55f);
+  if (Classic()) {
+    land(g.pages[Home], {0, 0, 0}, 1);
+    if (g.side) land(g.side, g.side.Offset(), 1);
+  } else if (g.recentCards) {
+    land(g.recentCards, g.recentBase, 1);
+  }
+}
+
 // Takes the foreground, also from a fullscreen app. A zero mouse move makes this the process that sent the last input, which
 // Windows lets take the foreground.
 static bool Focus() {
@@ -2244,14 +2300,17 @@ static void Show(HMONITOR mon = nullptr) {  // the Start button's monitor; the c
     g.panel.Opacity(1);
     return;
   }
-  // A short rise with a fade. A reopen mid close continues from where the panel is.
-  const std::optional<float3> from = reopening ? std::nullopt : std::optional<float3>{float3{0, RISE, 0}};
+  // A short rise with a fade; Cascade rises further, then its contents land (Ripple). A reopen mid close continues from
+  // where the panel is.
+  const bool cascade = g.set.anim == Cascade && !reopening;
+  const std::optional<float3> from = reopening ? std::nullopt : std::optional<float3>{float3{0, cascade ? 70 : RISE, 0}};
   const std::optional<float> faded = reopening ? std::nullopt : std::optional<float>{0.f};
   auto batch = g.comp.CreateScopedBatch(wuc::CompositionBatchTypes::Animation);
-  Animate(g.panel, L"Offset", from, float3{0, 0, 0}, Lively() ? 220ms : 140ms,
+  Animate(g.panel, L"Offset", from, float3{0, 0, 0}, cascade ? 280ms : Lively() ? 220ms : 140ms,
           Lively() ? Ease(.2f, 1.6f, .4f, 1) : Ease(.1f, .9f, .2f, 1));
-  Animate(g.panel, L"Opacity", faded, 1.f, 90ms, Ease(0, 0, .2f, 1));
+  Animate(g.panel, L"Opacity", faded, 1.f, cascade ? 160ms : 90ms, Ease(0, 0, .2f, 1));
   batch.End();
+  if (cascade) Ripple();  // outside the batch: the click-through gap returns when the panel lands
   batch.Completed([gen = ++g.closeGen](auto&&, auto&&) {
     if (g.shown && gen == g.closeGen) SetRegion(false);  // the gap under the panel is click-through again
   });

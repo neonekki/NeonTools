@@ -410,3 +410,9 @@ Speed pass (0.5.0, 2026-12-20):
 - Measured, 2 runs each against 0.4.4, not installed: private working set after loading 63 to 74 MB before, 39 to 40 MB after. After visiting every page 69 to 77 MB before, 63 to 64 MB after.
 - Decided by the user: no search-first home like Vain's.
 - Not checked: the animations by eye, Classic layout, the trimmed idle figure, the hook with this build.
+
+## Settings and Cascade (0.6.0, 2026-12-20)
+
+- Settings groups: Layout, Appearance, Search, Power. Each layout lists only its own rows: Classic has "Most used apps first", Modern has "Search bar position" and "Show recent items". The six power toggles are one row of round buttons.
+- "Most used apps first" off (`mostUsed`): Classic's first page lists every app A to Z. All programs still opens the folder tree.
+- Cascade is back as the fourth animation style. It was removed in 0.5.0 and the user asked for it again.

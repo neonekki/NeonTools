@@ -44,11 +44,12 @@ Settings LoadSettings() {
     // older settings: an Animations switch and Calm (0) or Bouncy (1)
     const int old = !j.value("animations", true) ? 0 : j.value("animationStyle", 0) + 1;
     s.anim = std::clamp(j.value("motion", old), 0, 5);
-    if (j.value("version", 1) < 3) {  // Calm and Cascade are now Snappy; Bouncy, Pop and Jelly are Springy
-      static constexpr int kNow[] = {0, 1, 2, 2, 1, 2};
+    if (j.value("version", 1) < 3) {  // Calm is now Snappy; Bouncy, Pop and Jelly are Springy
+      static constexpr int kNow[] = {0, 1, 2, 2, 3, 2};
       s.anim = kNow[s.anim];
     }
-    s.anim = std::min(s.anim, 2);
+    s.anim = std::min(s.anim, 3);
+    s.mostUsed = j.value("mostUsed", true);
     s.compact = j.value("compact", false);
     s.underline = j.value("searchLine", true);
     s.layout = std::clamp(j.value("layout", 0), 0, 1);
@@ -93,7 +94,7 @@ void SaveSettings(Settings const& s) {
                {"customColor", s.custom},      {"backdrop", s.backdrop},    {"motion", s.anim}, {"windowsAccent", s.winAccent}, {"compact", s.compact}, {"layout", s.layout}, {"menuSize", s.zoom},
                {"showRecent", s.recent},       {"searchOnTop", s.top},       {"powerButtons", {{"lock", s.pLock}, {"signOut", s.pSignOut}, {"sleep", s.pSleep}, {"hibernate", s.pHibernate}, {"restart", s.pRestart}, {"shutDown", s.pShutDown}}},
                {"searchFiles", s.files},       {"searchSettings", s.settings}, {"enabled", s.enabled},
-               {"searchLine", s.underline}};
+               {"searchLine", s.underline}, {"mostUsed", s.mostUsed}};
   if (s.hasPins) j["pins"] = pins;  // no "pins" key: the first start adds the first-run pins (the installer saves before that)
   json used = json::array();
   for (auto const& [app, at] : s.used) used.push_back({{"app", Utf8(app)}, {"at", at}});
