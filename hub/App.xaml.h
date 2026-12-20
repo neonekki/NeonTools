@@ -2,12 +2,11 @@
 
 #include "App.xaml.g.h"
 
-namespace winrt::TaskbarLiteSetup::implementation
+namespace winrt::PicoHub::implementation
 {
     struct App : AppT<App>
     {
         App();
-
         void OnLaunched(Microsoft::UI::Xaml::LaunchActivatedEventArgs const&);
 
     private:

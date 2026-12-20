@@ -22,6 +22,13 @@ enum PicoShotCommand {
     PICOSHOT_CMD_QUIT = 5,         // clean exit, returns 1 before the window closes
     PICOSHOT_CMD_CAPTURE = 6,      // reserved, not in v1. Returns 0
     PICOSHOT_CMD_GET_VERSION = 7,  // returns (major << 16) | (minor << 8) | patch
+    // Pico: the other apps Picod runs. The Hub sends these. Each returns 1.
+    PICOD_CMD_START_ON = 8,        // PicoStart -enable (it asks for admin), then it runs as Picod's child
+    PICOD_CMD_START_OFF = 9,       // PicoStart turns itself off and exits
+    PICOD_CMD_START_SETTINGS = 10, // PicoStart opens its own settings page (its settings live in the menu)
+    PICOD_CMD_TASKBAR_ON = 11,     // [general] enabled=true in PicoBar's settings.ini, then apply
+    PICOD_CMD_TASKBAR_OFF = 12,    // [general] enabled=false; the look stays until Explorer restarts
+    PICOD_CMD_TASKBAR_APPLY = 13,  // TaskbarLite.exe --apply, when PicoBar is on
     PICOSHOT_CMD_INTERNAL_ALREADY_RUNNING = 100,   // sent by a second Picod.exe; not for Toolkit
     PICOSHOT_CMD_INTERNAL_NOTIFY = 101,  // WM_COPYDATA only, from PicoShot.exe: lpData is a
                                         // PicoShotNotify. Shows a tray notification. Returns 1
@@ -45,6 +52,9 @@ enum PicoShotStatusFlags {
     PICOSHOT_STATUS_TAKEOVER_ACTIVE = 0x0008,   // the Win+Shift+S keyboard hook is installed
     PICOSHOT_STATUS_SETTINGS_WARNING = 0x0010,  // settings.ini had unreadable or invalid values
     PICOSHOT_STATUS_STARTUP_REGISTERED = 0x0020,// the HKCU Run entry exists
+    PICOD_STATUS_START_ENABLED = 0x0040,        // PicoStart's [general] enabled is true
+    PICOD_STATUS_START_RUNNING = 0x0080,        // Picod's PicoStart child is running
+    PICOD_STATUS_TASKBAR_ENABLED = 0x0100,      // PicoBar's [general] enabled is true
 };
 
 enum PicoShotError {

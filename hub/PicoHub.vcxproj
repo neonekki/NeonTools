@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup Label="ProjectConfigurations">
     <ProjectConfiguration Include="Debug|x64">
@@ -12,21 +12,24 @@
   </ItemGroup>
 
   <PropertyGroup Label="Globals">
-    <ProjectGuid>{4F1B2C7A-9A3E-42F5-9C61-6C1B8C2D5E10}</ProjectGuid>
-    <RootNamespace>TaskbarLiteSetup</RootNamespace>
-    <ProjectName>TaskbarLiteSetup</ProjectName>
+    <ProjectGuid>{8C3D61E2-5B7A-4F0E-9D2C-1A6B4E7F3C21}</ProjectGuid>
+    <RootNamespace>PicoHub</RootNamespace>
+    <ProjectName>PicoHub</ProjectName>
     <MinimalCoreWin>true</MinimalCoreWin>
     <CppWinRTUsePrefixes>true</CppWinRTUsePrefixes>
     <DefaultLanguage>en-US</DefaultLanguage>
     <AppContainerApplication>false</AppContainerApplication>
     <WindowsAppSDKPackageVersion>2.7.0</WindowsAppSDKPackageVersion>
+    <!-- The legacy NuGet asset resolver fails on this package set ("Sequence contains no elements");
+         PackageReference restore already supplies everything. -->
+    <ResolveNuGetPackages>false</ResolveNuGetPackages>
   </PropertyGroup>
 
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
 
   <PropertyGroup Label="Configuration">
     <ConfigurationType>Application</ConfigurationType>
-    <PlatformToolset>v145</PlatformToolset>
+    <PlatformToolset>$(DefaultPlatformToolset)</PlatformToolset>
     <UseDebugLibraries Condition="'$(Configuration)'=='Debug'">true</UseDebugLibraries>
     <UseDebugLibraries Condition="'$(Configuration)'=='Release'">false</UseDebugLibraries>
     <WholeProgramOptimization Condition="'$(Configuration)'=='Release'">true</WholeProgramOptimization>
@@ -34,7 +37,7 @@
     <UseWinUI>true</UseWinUI>
     <WindowsPackageType>None</WindowsPackageType>
     <AppxPackage>false</AppxPackage>
-    <!-- Self-contained: the WinUI/Windows App SDK files ship beside the exe, so the setup window
+    <!-- Self-contained: the WinUI/Windows App SDK files ship beside the exe, so the Hub
          starts on a machine that has no Windows App Runtime installed. -->
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
   </PropertyGroup>
@@ -50,7 +53,7 @@
 
   <ItemDefinitionGroup>
     <ClCompile>
-      <AdditionalIncludeDirectories>$(ProjectDir);$(IntDir)GeneratedXaml\;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir);$(ProjectDir)..\libs\picolib;$(IntDir)GeneratedXaml\;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <LanguageStandard>stdcpp20</LanguageStandard>
       <ConformanceMode>true</ConformanceMode>
       <PrecompiledHeader>Use</PrecompiledHeader>
@@ -60,6 +63,7 @@
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
+      <AdditionalDependencies>version.lib;shell32.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
     <Manifest>
       <EnableDpiAwareness>PerMonitorV2</EnableDpiAwareness>
@@ -82,6 +86,7 @@
     <ClInclude Include="pch.h" />
     <ClInclude Include="App.xaml.h" />
     <ClInclude Include="MainWindow.xaml.h" />
+    <ClInclude Include="resource.h" />
   </ItemGroup>
 
   <ItemGroup>
@@ -90,6 +95,9 @@
     </ClCompile>
     <ClCompile Include="App.xaml.cpp" />
     <ClCompile Include="MainWindow.xaml.cpp" />
+    <ClCompile Include="..\libs\picolib\ini.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="$(GeneratedFilesDir)module.g.cpp" />
   </ItemGroup>
 
@@ -124,6 +132,10 @@
   </Target>
 
   <ItemGroup>
+    <ResourceCompile Include="hub.rc" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Midl Include="MainWindow.idl" />
   </ItemGroup>
 
@@ -142,7 +154,7 @@
 
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 
-  <!-- App-local VC++ runtime. The setup exe links the dynamic CRT; shipping those DLLs beside it
+  <!-- App-local VC++ runtime. The Hub links the dynamic CRT; shipping those DLLs beside it
        is what lets the release folder start on a machine without the redistributable installed. -->
   <Target Name="_CopyVCRuntime" AfterTargets="Build" Condition="'$(VCToolsVersion)' != ''">
     <ItemGroup>

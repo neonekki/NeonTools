@@ -12,16 +12,16 @@
 using namespace winrt;
 using namespace Microsoft::UI::Xaml;
 
-namespace winrt::TaskbarLiteSetup::implementation
+std::wstring g_startPage = L"home";   // --page <app id>, from Picod's tray menu
+
+namespace winrt::PicoHub::implementation
 {
     App::App()
     {
-        RequestedTheme(ApplicationTheme::Dark);
         UnhandledException([](IInspectable const&, UnhandledExceptionEventArgs const& e)
         {
             wchar_t path[MAX_PATH] = {};
-            if (!GetTempPathW(MAX_PATH, path)) return;
-            if (wcscat_s(path, MAX_PATH, L"TaskbarLiteSetup.log") != 0) return;
+            if (!GetTempPathW(MAX_PATH, path) || wcscat_s(path, L"PicoHub.log") != 0) return;
             HANDLE f = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
                                    OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
             if (f == INVALID_HANDLE_VALUE) return;
@@ -36,6 +36,23 @@ namespace winrt::TaskbarLiteSetup::implementation
 
     void App::OnLaunched(LaunchActivatedEventArgs const&)
     {
+        // One Hub: a second start brings the first one forward.
+        // shortcut: the second start's --page is dropped; pass it over if the tray menu needs it
+        CreateMutexW(nullptr, FALSE, L"Local\\PicoHub");
+        if (GetLastError() == ERROR_ALREADY_EXISTS) {
+            if (HWND w = FindWindowW(L"WinUIDesktopWin32WindowClass", L"Pico Hub")) {
+                ShowWindow(w, SW_RESTORE);
+                SetForegroundWindow(w);
+            }
+            Exit();
+            return;
+        }
+        int argc = 0;
+        if (wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc)) {
+            for (int i = 1; i + 1 < argc; ++i)
+                if (_wcsicmp(argv[i], L"--page") == 0) g_startPage = argv[i + 1];
+            LocalFree(argv);
+        }
         window = make<MainWindow>();
         window.Activate();
     }

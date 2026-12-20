@@ -3042,6 +3042,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
     StartLoad();
     const UINT toggleMsg = RegisterWindowMessageW(L"PicoStart.Toggle");
     ChangeWindowMessageFilterEx(g.hwnd, toggleMsg, MSGFLT_ALLOW, nullptr);
+    ChangeWindowMessageFilterEx(g.hwnd, RegisterWindowMessageW(L"PicoStart.Command"), MSGFLT_ALLOW, nullptr);  // Picod runs unelevated
     Tray(NIM_ADD);
     LOG(L"menu ready; Enabled %d, stock blocked %d, %s", g.set.enabled, StockBlocked(), hooked ? L"hook already in explorer" : g.set.enabled ? L"hooking now" : L"not hooking");
     if (wcsstr(cmd, L"-enable") && !g.set.enabled) SetEnabled(true);

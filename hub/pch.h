@@ -1,15 +1,17 @@
-#pragma once
+﻿#pragma once
 
 #include <windows.h>
+#include <shellapi.h>
 #include <unknwn.h>
-#include <stdarg.h>
-#include <stdio.h>
+#undef GetCurrentTime  // windows.h macro; collides with a WinUI method
 #include <string>
+#include <vector>
+#include <functional>
+#include <memory>
 
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Foundation.Collections.h>
-#include <winrt/Windows.UI.h>
-#include <winrt/Windows.UI.Text.h>
+#include <winrt/Windows.Data.Json.h>
 #include <winrt/Microsoft.UI.h>
 #include <winrt/Microsoft.UI.Xaml.h>
 #include <winrt/Microsoft.UI.Xaml.Controls.h>

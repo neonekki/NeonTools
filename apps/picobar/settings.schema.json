@@ -1,0 +1,25 @@
+{
+  "id": "picobar",
+  "name": "PicoBar",
+  "description": "Taskbar color and opacity, the top separator line, hover previews and right-click menus. Turning it off restores Windows' look after Explorer restarts or you sign out.",
+  "file": "%APPDATA%\\PicoBar\\settings.ini",
+  "groups": [
+    { "title": "Taskbar", "items": [
+      { "section": "taskbar", "key": "color", "type": "color", "label": "Color", "default": "#000000" },
+      { "section": "taskbar", "key": "opacity", "type": "int", "label": "Opacity (%, 0 is fully clear)", "default": "0", "min": 0, "max": 100 },
+      { "section": "taskbar", "key": "remove_separator", "type": "bool", "label": "Remove the top separator line", "default": "true" }
+    ]},
+    { "title": "Hover preview", "items": [
+      { "section": "preview", "key": "mode", "type": "choice", "label": "Background", "default": "windows",
+        "choices": [["clear", "Clear"], ["windows", "Windows default"], ["color", "Color"]] },
+      { "section": "preview", "key": "color", "type": "color", "label": "Color", "default": "#000000" },
+      { "section": "preview", "key": "opacity", "type": "int", "label": "Opacity (%)", "default": "100", "min": 0, "max": 100 }
+    ]},
+    { "title": "Right-click menus", "items": [
+      { "section": "menus", "key": "mode", "type": "choice", "label": "Background", "default": "windows",
+        "choices": [["windows", "Windows default"], ["color", "Color"]] },
+      { "section": "menus", "key": "color", "type": "color", "label": "Color", "default": "#000000" },
+      { "section": "menus", "key": "opacity", "type": "int", "label": "Opacity (%)", "default": "100", "min": 0, "max": 100 }
+    ]}
+  ]
+}

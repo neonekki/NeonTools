@@ -1,52 +1,24 @@
-#include <windows.h>
-#include "resource.h"
+#include <winver.h>
 
-IDD_SETUP DIALOGEX 0, 0, 264, 356
-STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_CAPTION | WS_SYSMENU
-EXSTYLE WS_EX_DLGMODALFRAME
-CAPTION "TaskbarLite"
-FONT 9, "Segoe UI", 400, 0, 0x1
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION 1,4,0,0
+PRODUCTVERSION 1,4,0,0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
 BEGIN
-    LTEXT           "The taskbar and the window that pops up when you hover a taskbar button are styled separately.",
-                    IDC_NOTE, 12, 10, 240, 20
-
-    GROUPBOX        "Taskbar background", IDC_TASKBAR_GROUP, 12, 34, 240, 96
-    CONTROL         "Fully clear (see-through)", IDC_TASKBAR_CLEAR, "Button",
-                    BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP, 24, 48, 210, 11
-    CONTROL         "Colour:", IDC_TASKBAR_COLOR, "Button",
-                    BS_AUTORADIOBUTTON, 24, 64, 48, 11
-    EDITTEXT        IDC_TASKBAR_COLOR_EDIT, 74, 62, 54, 14, ES_AUTOHSCROLL | ES_UPPERCASE
-    PUSHBUTTON      "Pick...", IDC_TASKBAR_COLOR_PICK, 134, 61, 48, 16
-    LTEXT           "Opacity:", IDC_OPACITY_LABEL, 24, 84, 40, 11
-    EDITTEXT        IDC_OPACITY_EDIT, 66, 82, 34, 14, ES_NUMBER | ES_AUTOHSCROLL
-    LTEXT           "%  (0 hides the taskbar background entirely)", IDC_OPACITY_SUFFIX, 104, 84, 140, 11
-    CONTROL         "Remove the top separator line", IDC_SEPARATOR, "Button",
-                    BS_AUTOCHECKBOX | WS_GROUP | WS_TABSTOP, 24, 104, 210, 11
-
-    GROUPBOX        "Hover preview background", IDC_PREVIEW_GROUP, 12, 138, 240, 94
-    CONTROL         "Clear (see-through)", IDC_PREVIEW_CLEAR, "Button",
-                    BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP, 24, 152, 210, 11
-    CONTROL         "Windows default (grey)", IDC_PREVIEW_GRAY, "Button",
-                    BS_AUTORADIOBUTTON, 24, 166, 210, 11
-    CONTROL         "Colour:", IDC_PREVIEW_COLOR, "Button",
-                    BS_AUTORADIOBUTTON, 24, 180, 48, 11
-    EDITTEXT        IDC_PREVIEW_COLOR_EDIT, 74, 178, 54, 14, ES_AUTOHSCROLL | ES_UPPERCASE
-    PUSHBUTTON      "Pick...", IDC_PREVIEW_COLOR_PICK, 134, 177, 48, 16
-    LTEXT           "Opacity:", IDC_PREVIEW_OPACITY_LABEL, 24, 198, 40, 11
-    EDITTEXT        IDC_PREVIEW_OPACITY_EDIT, 66, 196, 34, 14, ES_NUMBER | ES_AUTOHSCROLL
-    LTEXT           "%  (000000 at 100% is solid black)", IDC_PREVIEW_OPACITY_SUFFIX, 104, 198, 140, 11
-
-    GROUPBOX        "Run mode", IDC_MODE_GROUP, 12, 240, 240, 46
-    CONTROL         "Lite - apply once and exit (no tray icon)", IDC_MODE_LITE, "Button",
-                    BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP, 24, 254, 216, 11
-    CONTROL         "Full - keep a tray app so Explorer restarts are handled", IDC_FULL_MODE, "Button",
-                    BS_AUTORADIOBUTTON, 24, 268, 216, 11
-
-    CONTROL         "Start TaskbarLite with Windows", IDC_STARTUP, "Button",
-                    BS_AUTOCHECKBOX | WS_GROUP | WS_TABSTOP, 12, 292, 240, 11
-    LTEXT           "Apply changes immediately. Lite mode leaves nothing running; full mode keeps one tray app.",
-                    -1, 12, 308, 240, 20
-
-    DEFPUSHBUTTON   "Apply", IDOK, 150, 332, 48, 16
-    PUSHBUTTON      "Cancel", IDCANCEL, 202, 332, 50, 16
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904b0"
+    BEGIN
+      VALUE "FileDescription", "PicoBar"
+      VALUE "FileVersion", "1.4.0"
+      VALUE "ProductName", "Pico"
+      VALUE "ProductVersion", "1.4.0"
+      VALUE "OriginalFilename", "TaskbarLite.exe"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
 END

@@ -1,0 +1,5 @@
+# build output
+x64/
+obj/
+PicoHub/
+XamlMetaDataProvider.*

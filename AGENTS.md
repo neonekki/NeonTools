@@ -8,8 +8,9 @@ Private monorepo for the Pico suite. Plan and owner decisions: `docs/PLAN.md`.
 |---|---|
 | `apps/picostart` | Start and search menu (`PicoStart.exe`, `PicoHook.dll`). Imported from `C:\Projects\PicoStart` |
 | `apps/picoshot` | Screenshot tool. Imported from `C:\Projects\PicoShot`. Its `docs/INTEGRATION.md` numbers are a public contract: never renumber |
-| `apps/picobar` | Taskbar styling (`TaskbarLite.exe`, `TaskbarLiteTap.dll`). Imported from `C:\Projects\ClearTaskbar`. `Setup/` (WinUI) is not built and will be deleted |
+| `apps/picobar` | Taskbar styling (`TaskbarLite.exe`, `TaskbarLiteTap.dll`). Imported from `C:\Projects\ClearTaskbar`. Apply-only: Picod runs it, the Hub edits its settings |
 | `picod` | `Picod.exe`, the supervisor: one tray icon, one Run value (`Pico`), PicoShot's capture hotkey, PicoStart as a child, `TaskbarLite.exe --apply --picod` after Explorer restarts. Built by `apps/picoshot/CMakeLists.txt`; it replaced PicoShotd.exe |
+| `hub` | `PicoHub.exe`, WinUI 3 (C++/WinRT), built by MSBuild from the root build into `out\Pico\Hub\`. Home (on/off and status through Picod), one page per app built from `apps/*/settings.schema.json` (embedded at build time), About. PicoStart's page only turns it on or off and opens PicoStart's own settings |
 | `libs/picolib` | Code shared by the apps: `ini.h` (keeps comments and unknown keys on write), `ini_values.h` (bool, int, #RRGGBB, named choices) |
 | `docs` | Suite plan |
 
@@ -33,5 +34,6 @@ Tests outside the root build: `apps/picobar/tests/settings_test.cpp` and `apps/p
 - Never send `WM_CLOSE` to explorer's "Critical Error" Shell_Dialog: it signs out or restarts the PC.
 - Never run two hotkey owners or two copies of an explorer hook at once.
 - PicoStart must not depend on WSearch or StartMenuExperienceHost.
+- A new setting needs a line in the app's `settings.schema.json`, or the Hub does not show it.
 - Each app's on/off switch is `[general] enabled` in its own settings.ini. Picod reads those; it keeps no list of its own.
 - PicoStart under Picod runs with `-child`: no tray icon, no Ctrl+Alt+Z, and turning it off exits it. PicoHook.dll asks Picod (`Pico.OpenStart`) to start a missing PicoStart, so it stays Picod's child.

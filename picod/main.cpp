@@ -241,6 +241,9 @@ static LRESULT Status()
     if (HotkeyIsHooked()) flags |= PICOSHOT_STATUS_TAKEOVER_ACTIVE;
     if (g.settingsWarning) flags |= PICOSHOT_STATUS_SETTINGS_WARNING;
     if (StartupIsRegistered()) flags |= PICOSHOT_STATUS_STARTUP_REGISTERED;
+    if (AppsStartEnabled()) flags |= PICOD_STATUS_START_ENABLED;
+    if (AppsStartProcess()) flags |= PICOD_STATUS_START_RUNNING;
+    if (AppsTaskbarEnabled()) flags |= PICOD_STATUS_TASKBAR_ENABLED;
     return flags | ((LRESULT)(g.lastError & 0xFFFF) << 16);
 }
 
@@ -427,15 +430,16 @@ static bool LoadDefaults(IniDoc* doc)
 static bool HubPresent()
 {
     wchar_t exe[MAX_PATH];
-    wsprintfW(exe, L"%s\\PicoHub.exe", PathExeDir());
+    wsprintfW(exe, L"%s\\Hub\\PicoHub.exe", PathExeDir());
     return GetFileAttributesW(exe) != INVALID_FILE_ATTRIBUTES;
 }
 
-static void OpenHub()
+// page: null for Home, or an app id (picostart, picoshot, picobar)
+static void OpenHub(const wchar_t* page = nullptr)
 {
-    wchar_t exe[MAX_PATH], cmd[MAX_PATH + 2];
-    wsprintfW(exe, L"%s\\PicoHub.exe", PathExeDir());
-    wsprintfW(cmd, L"\"%s\"", exe);
+    wchar_t exe[MAX_PATH], cmd[MAX_PATH + 40];
+    wsprintfW(exe, L"%s\\Hub\\PicoHub.exe", PathExeDir());
+    wsprintfW(cmd, page ? L"\"%s\" --page %s" : L"\"%s\"", exe, page);
     STARTUPINFOW si = { sizeof(si) };
     PROCESS_INFORMATION pi;
     if (!CreateProcessW(exe, cmd, nullptr, nullptr, FALSE, 0, nullptr, PathExeDir(), &si, &pi)) {
@@ -449,18 +453,17 @@ static void OpenHub()
 
 // PicoStart turns the stock Start menu off and on itself (it asks for admin), so Picod only
 // starts it with -enable, or tells it to turn off and exit.
-static void ToggleStart()
+static void SetStart(bool on)
 {
-    if (!AppsStartEnabled()) {
+    if (on) {
         if (!AppsStartLaunch(L"-enable")) Notify(NIIF_ERROR, L"Could not start PicoStart.exe.");
     } else if (!AppsStartCommand(1) && !AppsStartLaunch(L"-disable")) {
         Notify(NIIF_ERROR, L"Could not start PicoStart.exe to turn it off.");
     }
 }
 
-static void ToggleTaskbar()
+static void SetTaskbar(bool on)
 {
-    const bool on = !AppsTaskbarEnabled();
     if (!AppsSetTaskbarEnabled(on)) {
         Notify(NIIF_WARNING, L"Could not save the PicoBar setting.");
         return;
@@ -493,7 +496,7 @@ static void OnTrayMenu()
         if (shotSettings) AppendMenuW(m, MF_POPUP, (UINT_PTR)shotSettings, L"    PicoShot settings");
         else AppendMenuW(m, MF_STRING, IDM_OPEN_SETTINGS, L"    PicoShot settings.ini");
         AppendMenuW(m, MF_STRING | (taskbarOn ? MF_CHECKED : 0), IDM_TASKBAR_ENABLED, L"Syn&Taskbar");
-        AppendMenuW(m, MF_STRING, IDM_TASKBAR_SETTINGS, L"    PicoBar settings");
+        AppendMenuW(m, MF_STRING | (HubPresent() ? 0 : MF_GRAYED), IDM_TASKBAR_SETTINGS, L"    PicoBar settings");
         AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(m, MF_STRING | (g.settings.enabled ? 0 : MF_GRAYED), IDM_CAPTURE, L"Take s&creenshot");
         AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
@@ -506,13 +509,13 @@ static void OnTrayMenu()
     const wchar_t *section, *key, *value;
     switch (cmd) {
     case IDM_HUB: OpenHub(); break;
-    case IDM_START_ENABLED: ToggleStart(); break;
+    case IDM_START_ENABLED: SetStart(!AppsStartEnabled()); break;
     case IDM_START_SETTINGS: AppsStartCommand(2); break;
     case IDM_ENABLED: SetEnabled(!g.settings.enabled); break;
     case IDM_OPEN_SETTINGS: OpenSettings(); break;
     case IDM_CHOOSE_FOLDER: ChooseSaveFolder(); break;
-    case IDM_TASKBAR_ENABLED: ToggleTaskbar(); break;
-    case IDM_TASKBAR_SETTINGS: AppsTaskbarRun(L"--setup --builtin"); break;
+    case IDM_TASKBAR_ENABLED: SetTaskbar(!AppsTaskbarEnabled()); break;
+    case IDM_TASKBAR_SETTINGS: OpenHub(L"picobar"); break;
     case IDM_CAPTURE: Trigger(); break;
     case IDM_RESTART: Restart(); return;
     case IDM_QUIT: CloseStart(); DestroyWindow(g.hwnd); return;
@@ -546,6 +549,12 @@ static LRESULT HandleCommand(WPARAM cmd)
     case PICOSHOT_CMD_DISABLE: SetEnabled(false); return 1;
     case PICOSHOT_CMD_GET_STATUS: return Status();
     case PICOSHOT_CMD_QUIT: PostMessageW(g.hwnd, WM_CLOSE, 0, 0); return 1;
+    case PICOD_CMD_START_ON: if (!AppsStartEnabled()) SetStart(true); return 1;
+    case PICOD_CMD_START_OFF: if (AppsStartEnabled()) SetStart(false); return 1;
+    case PICOD_CMD_START_SETTINGS: return AppsStartCommand(2) ? 1 : 0;
+    case PICOD_CMD_TASKBAR_ON: SetTaskbar(true); return 1;
+    case PICOD_CMD_TASKBAR_OFF: SetTaskbar(false); return 1;
+    case PICOD_CMD_TASKBAR_APPLY: if (AppsTaskbarEnabled()) AppsTaskbarRun(L"--apply"); return 1;
     case PICOSHOT_CMD_GET_VERSION:
         return (PICOSHOT_VERSION_MAJOR << 16) | (PICOSHOT_VERSION_MINOR << 8) | PICOSHOT_VERSION_PATCH;
     case PICOSHOT_CMD_INTERNAL_ALREADY_RUNNING:
