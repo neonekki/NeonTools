@@ -45,6 +45,7 @@ Settings LoadSettings() {
     const int old = !j.value("animations", true) ? 0 : j.value("animationStyle", 0) + 1;
     s.anim = std::clamp(j.value("motion", old), 0, 5);
     s.compact = j.value("compact", false);
+    s.underline = j.value("searchLine", true);
     s.layout = std::clamp(j.value("layout", 0), 0, 1);
     s.zoom = std::clamp(j.value("menuSize", 100), 80, 125);
     s.recent = j.value("showRecent", true);
@@ -74,15 +75,6 @@ Settings LoadSettings() {
   return s;
 }
 
-// Only "enabled": the rest stays at its defaults, and with no pins saved the first start still adds the first-run pins.
-bool EnableFirstRun() {
-  const std::wstring dir = Folder(), file = dir + L"\\settings.json";
-  if (dir.empty() || GetFileAttributesW(file.c_str()) != INVALID_FILE_ATTRIBUTES) return false;
-  CreateDirectoryW(dir.c_str(), nullptr);
-  std::ofstream(file, std::ios::binary) << R"({"version": 2, "enabled": true})";
-  return true;
-}
-
 void SaveSettings(Settings const& s) {
   json pins = json::array();
   for (auto const& p : s.pins) {
@@ -96,7 +88,8 @@ void SaveSettings(Settings const& s) {
                {"customColor", s.custom},      {"backdrop", s.backdrop},    {"motion", s.anim}, {"windowsAccent", s.winAccent}, {"compact", s.compact}, {"layout", s.layout}, {"menuSize", s.zoom},
                {"showRecent", s.recent},       {"searchOnTop", s.top},       {"powerButtons", {{"lock", s.pLock}, {"signOut", s.pSignOut}, {"sleep", s.pSleep}, {"hibernate", s.pHibernate}, {"restart", s.pRestart}, {"shutDown", s.pShutDown}}},
                {"searchFiles", s.files},       {"searchSettings", s.settings}, {"enabled", s.enabled},
-               {"pins", pins}};
+               {"searchLine", s.underline}};
+  if (s.hasPins) j["pins"] = pins;  // no "pins" key: the first start adds the first-run pins (the installer saves before that)
   json used = json::array();
   for (auto const& [app, at] : s.used) used.push_back({{"app", Utf8(app)}, {"at", at}});
   j["used"] = used;

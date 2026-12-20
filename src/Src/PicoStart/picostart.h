@@ -117,6 +117,7 @@ struct Settings {
   uint32_t accent = 0x3dc4ff, custom = 0x808080;
   bool winAccent = false;  // the accent follows Windows' accent color
   bool compact = false;    // Compact view: less padding, like File Explorer's compact mode
+  bool underline = true;   // the accent line under the search box
   bool recent = true, top = true, files = true, settings = true;
   // Footer power buttons; with none on (the default, in both layouts), one button opens the power menu.
   bool pLock = false, pSignOut = false, pSleep = false, pHibernate = false, pRestart = false, pShutDown = false;
@@ -127,7 +128,6 @@ struct Settings {
 };
 Settings LoadSettings();  // defaults when missing; a damaged file is kept as settings.json.bak
 void SaveSettings(Settings const& s);
-bool EnableFirstRun();  // no settings yet: writes ones with Enabled on, keeping first-run pins; false if settings exist
 
 // install.cpp: per-user install to %LOCALAPPDATA%\Programs\PicoStart. Both return the process exit code.
 int Install();

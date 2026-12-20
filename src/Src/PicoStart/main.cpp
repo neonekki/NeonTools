@@ -146,8 +146,12 @@ static struct {
   // Settings page: one tall surface moved by scrolling.
   wuc::SpriteVisual prefView{nullptr};
   float prefH = 0, prefScroll = 0;
+  wuc::SpriteVisual homeList{nullptr}, homeThumb{nullptr};  // Classic's scrolling program list on the first page
+  float homeH = 0, homeScroll = 0;
   bool picking = false;  // a color dialog is open; losing focus to it keeps the menu open
   ULONGLONG openTime = 0;  // tick count when Show() was called; suppresses immediate deactivation
+  HWND prev{};             // the foreground window before the menu opened
+  bool focused = false;    // the menu got the foreground since it opened
   // Mouse: text selection in the search box, tile dragging.
   bool selecting = false, pressed = false, dragging = false, merge = false, squeezed = false;  // squeezed: press feedback shown
   bool showOnLoad = false, hc = false;  // hc: Windows high contrast is on
@@ -164,7 +168,7 @@ static struct {
   D2D1_POINT_2F press{};
 } g;
 
-static void Hide();
+static void Hide(bool back = false);  // back: return focus to the window that had it before the menu
 static void ShowPage(Page p);
 static void Fit(HMONITOR mon, bool gap);
 static void OpenRow(size_t i);
@@ -197,6 +201,7 @@ static float ContentY() { return Top() ? PAD + BAR + GAP : PAD; }  // content to
 static float FooterY() { return Classic() ? PAD + CH + GAP : PAD + CH + GAP + BAR + GAP; }
 static float SearchY() { return Top() ? PAD : Classic() ? FooterY() + (FOOT - BAR) / 2 : PAD + CH + GAP; }  // search bar top
 static float PrefTop() { return ContentY() + 38; }                   // settings list top
+static float HomeViewH() { return CH - LROW - 10; }                 // Classic's program list, above the All programs row
 
 // ---- colors
 
@@ -454,15 +459,21 @@ static wuc::CompositionEasingFunction Settle() { return Springy() ? Ease(.2f, 1.
 
 // ---- hover and input
 
-static D2D1_RECT_F HotRect(size_t i) { return g.hots[i].scrolls ? Move(g.hots[i].r, 0, -g.prefScroll) : g.hots[i].r; }
-// A hot is live on the visible page; while a popup is open only its items are. `inView`: settings rows must be on screen.
+static float ScrollOf(Hot const& h) { return !h.scrolls ? 0 : h.page == Prefs ? g.prefScroll : g.homeScroll; }
+static std::pair<float, float> Band(Hot const& h) {  // top and bottom of the list a scrolling hot shows in
+  if (h.page == Prefs) return {PrefTop(), ContentY() + CH};
+  return {ContentY(), ContentY() + HomeViewH()};
+}
+static D2D1_RECT_F HotRect(size_t i) { return Move(g.hots[i].r, 0, -ScrollOf(g.hots[i])); }
+// A hot is live on the visible page; while a popup is open only its items are. `inView`: scrolling rows must be on screen.
 static bool HotLive(size_t i, bool inView = true) {
   Hot const& h = g.hots[i];
   if (g.popup) return h.page == POP;
   if (h.page == SIDE ? Visible() != Home && Visible() != All : h.page != -1 && h.page != Visible()) return false;
   if (!h.scrolls || !inView) return true;
   const auto r = HotRect(i);
-  return r.bottom > PrefTop() && r.top < ContentY() + CH;
+  const auto [top, bottom] = Band(h);
+  return r.bottom > top && r.top < bottom;
 }
 
 // Rectangle of the hovered or focused element, in panel DIPs. Scrolled elements are clipped to their list.
@@ -470,7 +481,10 @@ static bool FocusRect(D2D1_RECT_F& r, float& radius) {
   if (g.hot >= 0) {
     r = HotRect(g.hot);
     radius = g.hots[g.hot].radius;
-    if (g.hots[g.hot].scrolls) r.top = std::max(r.top, PrefTop()), r.bottom = std::min(r.bottom, ContentY() + CH);
+    if (g.hots[g.hot].scrolls) {
+      const auto [top, bottom] = Band(g.hots[g.hot]);
+      r.top = std::max(r.top, top), r.bottom = std::min(r.bottom, bottom);
+    }
   } else if (g.row >= 0) {
     r = Move(g.rows[g.row].r, PAD, ContentY() + LIST_Y - g.scroll);
     r.top = std::max(r.top, ContentY() + LIST_Y);
@@ -582,8 +596,11 @@ static void Select(int i) {  // moves the accent pill to search row i
 
 static void OnMouse(float x, float y) {  // panel DIPs
   const Page page = Visible();
-  for (size_t i = g.hots.size(); i-- > 0;)  // last added is on top: popup items first
-    if (HotLive(i) && In(HotRect(i), x, y)) return SetHover(int(i), -1);
+  for (size_t i = g.hots.size(); i-- > 0;) {  // last added is on top: popup items first
+    if (!HotLive(i) || !In(HotRect(i), x, y)) continue;
+    if (g.hots[i].scrolls && (y < Band(g.hots[i]).first || y >= Band(g.hots[i]).second)) continue;  // the clipped part of a row
+    return SetHover(int(i), -1);
+  }
   if (!g.popup && page == All && In({PAD, ContentY() + LIST_Y, PAD + LW, ContentY() + LIST_Y + LIST_H}, x, y))
     for (size_t i = 0; i < g.rows.size(); ++i)
       if (In(g.rows[i].r, x - PAD, y - ContentY() - LIST_Y + g.scroll)) return SetHover(-1, int(i));
@@ -830,7 +847,8 @@ static void Click(float x, float y) {
   if (g.popup) return ClosePopup();  // click outside the popup closes it
   if (int i = ResultAt(x, y); i >= 0) {
     g.anchor = {x, y};
-    if (x >= PAD + CW - 84 && x < PAD + CW - 50) return ResultMenu(i, false);  // "More"
+    const Kind kind = g.results[i].kind;  // only apps and files have "More"
+    if ((kind == Kind::App || kind == Kind::File) && x >= PAD + CW - 84 && x < PAD + CW - 50) return ResultMenu(i, false);
     RunResult(i);
   }
 }
@@ -874,6 +892,16 @@ static void SetPrefScroll(float y, bool glide = false) {
   Glide(g.prefView, Snap(0, -g.prefScroll), glide);
 }
 
+static float HomeThumbH() { return std::max(24.f, HomeViewH() * HomeViewH() / g.homeH); }
+
+static void SetHomeScroll(float y, bool glide = false) {
+  if (!g.homeList) return;
+  const float view = HomeViewH(), most = std::max(0.f, g.homeH - view);
+  g.homeScroll = std::clamp(y, 0.f, most);
+  Glide(g.homeList, Snap(0, -g.homeScroll), glide);
+  if (g.homeThumb) Glide(g.homeThumb, Snap(LW - 4, g.homeScroll / most * (view - HomeThumbH())), glide);
+}
+
 static float ThumbH() { return std::max(24.f, LIST_H * LIST_H / g.listH); }
 
 static void ListScroll(float to, bool glide = true) {
@@ -896,11 +924,12 @@ static void ResIntoView(int i) {
 static void Scroll(float dy) {
   if (g.popup) return;
   const Page page = Visible();
-  auto at = [&] { return page == All ? g.scroll : page == Find ? g.resScroll : g.prefScroll; };
+  auto at = [&] { return page == All ? g.scroll : page == Find ? g.resScroll : page == Home ? g.homeScroll : g.prefScroll; };
   const float before = at();
   if (page == Prefs) SetPrefScroll(g.prefScroll + dy, true);
   else if (page == All) ListScroll(g.scroll + dy);
   else if (page == Find) ResScroll(g.resScroll + dy);
+  else if (page == Home) SetHomeScroll(g.homeScroll + dy, true);
   if (at() == before) return;
   SetHover(-1, -1);
   POINT p;
@@ -938,10 +967,14 @@ static void Navigate(float dx, float dy) {
     for (size_t i = 0; i < g.rows.size(); ++i) consider(Move(g.rows[i].r, PAD, ContentY() + LIST_Y - g.scroll), -1, int(i));
   if (bestHot < 0 && bestRow < 0) return;
   if (bestRow >= 0) ScrollIntoView(bestRow);
-  if (bestHot >= 0 && g.hots[bestHot].scrolls) {  // keep the settings row on screen
-    const auto r = g.hots[bestHot].r;
-    if (r.top - g.prefScroll < PrefTop()) SetPrefScroll(r.top - PrefTop() - 4, true);
-    if (r.bottom - g.prefScroll > ContentY() + CH) SetPrefScroll(r.bottom - ContentY() - CH + 4, true);
+  if (bestHot >= 0 && g.hots[bestHot].scrolls) {  // keep a scrolling row on screen
+    Hot const& h = g.hots[bestHot];
+    const auto [top, bottom] = Band(h);
+    const float now = ScrollOf(h);
+    float to = now;
+    if (h.r.top - to < top) to = h.r.top - top - 4;
+    if (h.r.bottom - to > bottom) to = h.r.bottom - bottom + 4;
+    if (to != now) h.page == Prefs ? SetPrefScroll(to, true) : SetHomeScroll(to, true);
   }
   SetHover(-1, -1);
   SetHover(bestHot, bestRow);
@@ -951,10 +984,6 @@ static void Navigate(float dx, float dy) {
 // ---- search box and results
 
 static std::wstring const& Field() { return g.renaming >= 0 ? g.rename : g.query; }  // text shown in the search box
-static bool BarOpen() { return Classic() && SBW >= 240; }  // Classic: an Open button in the search bar, when it is wide enough
-static bool OpenButton() { return BarOpen() && g.renaming < 0 && !g.query.empty(); }
-static float TextRight() { return OpenButton() ? SBW - 84 : SBW - 18; }  // right edge of the search text, bar coordinates
-static D2D1_RECT_F OpenRect() { return {SBW - 72, BAR / 2 - 16, SBW - 7, BAR / 2 + 16}; }
 
 static void PaintSearchBar(DC* dc) {
   Fill(dc, {0, 0, SBW, BAR}, 14, Layer());
@@ -969,7 +998,7 @@ static void PaintSearchBar(DC* dc) {
     DWORD a = 0, b = 0;
     SendMessageW(g.edit, EM_GETSEL, WPARAM(&a), LPARAM(&b));
     const float x = 45 + g.queryShift;
-    dc->PushAxisAlignedClip({45, 0, TextRight(), BAR}, D2D1_ANTIALIAS_MODE_ALIASED);
+    dc->PushAxisAlignedClip({45, 0, SBW - 18, BAR}, D2D1_ANTIALIAS_MODE_ALIASED);
     if (a != b) {
       auto sel = Accent();
       sel.a = .35f;
@@ -977,10 +1006,6 @@ static void PaintSearchBar(DC* dc) {
     }
     Text(dc, q, 14, Font::Text, {x, 0, x + 10000, BAR}, Ink());
     dc->PopAxisAlignedClip();
-  }
-  if (OpenButton()) {
-    Fill(dc, OpenRect(), 16, Accent());
-    Text(dc, L"Open", 13, Font::Semibold, OpenRect(), OnAccent(), DWRITE_TEXT_ALIGNMENT_CENTER);
   }
   Outline(dc, {0, 0, SBW, BAR}, 14, Stroke(), 1);
 }
@@ -1020,14 +1045,14 @@ static size_t Caret() {  // caret position: the end of the selection the user is
 
 static void UpdateSearchBar() {
   const size_t caret = std::min(Caret(), Field().size());
-  const float box = TextRight() - 45 - 2, caretX = TextWidth(std::wstring_view(Field()).substr(0, caret), 14, Font::Text);
+  const float box = SBW - 18 - 45 - 2, caretX = TextWidth(std::wstring_view(Field()).substr(0, caret), 14, Font::Text);
   g.queryShift = std::min(0.f, box - caretX);
   Repaint(g.searchBar, g.scale, PaintSearchBar);
   g.caret.Offset(Snap(PAD + 45 + g.queryShift + caretX, SearchY() + BAR / 2 - 10));
   Blink();
 }
 
-static D2D1_RECT_F TextBox() { return {PAD + 40, SearchY(), PAD + TextRight() + 6, SearchY() + BAR}; }  // mouse area of the search text
+static D2D1_RECT_F TextBox() { return {PAD + 40, SearchY(), PAD + SBW - 12, SearchY() + BAR}; }  // mouse area of the search text
 
 static size_t CharAt(float x) {  // nearest character boundary to a panel x
   std::wstring_view q = Field();
@@ -1064,10 +1089,10 @@ static void PaintResults(DC* dc) {  // every row, top row at 0
       Text(dc, glyph, 20, Font::Icon, {18, top, 42, top + CARD}, GlyphColor(color), DWRITE_TEXT_ALIGNMENT_CENTER);
     }
     if (r.sub.empty()) {
-      TextHit(dc, r.name, 14, {58, top, CW - 136, top + CARD}, Ink(), r.hit, r.hitLen, Accent());
+      TextHit(dc, r.name, 14, {58, top, CW - 92, top + CARD}, Ink(), r.hit, r.hitLen, Accent());
     } else {
-      TextHit(dc, r.name, 14, {58, mid - 19, CW - 136, mid + 1}, Ink(), r.hit, r.hitLen, Accent());
-      Text(dc, r.sub, 12, Font::Text, {58, mid + 2, CW - 136, mid + 19}, Sub());
+      TextHit(dc, r.name, 14, {58, mid - 19, CW - 92, mid + 1}, Ink(), r.hit, r.hitLen, Accent());
+      Text(dc, r.sub, 12, Font::Text, {58, mid + 2, CW - 92, mid + 19}, Sub());
     }
   }
 }
@@ -1079,9 +1104,7 @@ static void PaintPill(DC* dc) {
   const size_t i = std::min<size_t>(g.sel, g.results.size() - 1);
   if (!g.results.empty() && (g.results[i].kind == Kind::App || g.results[i].kind == Kind::File))
     Text(dc, L"\xE712", 16, Font::Icon, {CW - 84, mid - 17, CW - 50, mid + 17}, Ink(), DWRITE_TEXT_ALIGNMENT_CENTER);  // More
-  Text(dc, L"\xE8A7", 16, Font::Icon, {CW - 46, mid - 17, CW - 12, mid + 17}, Ink(), DWRITE_TEXT_ALIGNMENT_CENTER);   // Open
-  if (BarOpen()) return;  // the Open button in the search bar does the keycap's job
-  const D2D1_RECT_F key{CW - 128, mid - 12, CW - 94, mid + 12};  // an Enter keycap: Enter opens the selected row
+  const D2D1_RECT_F key{CW - 46, mid - 12, CW - 12, mid + 12};  // an Enter keycap: Enter or a click opens the row
   Fill(dc, key, 6, Layer());
   Outline(dc, key, 6, Stroke(), 1);
   Text(dc, L"\xE751", 13, Font::Icon, key, Ink(), DWRITE_TEXT_ALIGNMENT_CENTER);
@@ -1162,7 +1185,7 @@ static bool OnKey(UINT vk) {
       else if (g.renaming >= 0) EndRename(false);
       else if (searching) SetWindowTextW(g.edit, L"");
       else if (g.page != Home) ShowPage(Home);
-      else Hide();
+      else Hide(true);
       return true;
     case VK_RETURN:
       if (g.renaming >= 0 && !g.popup) EndRename(true);
@@ -1425,9 +1448,9 @@ static void OpenRow(size_t i) {  // launches the row's app, or opens or closes i
   if (ring) SetRing(true);
 }
 
-// Classic's first page, as in Windows 7 and StartAllBack: no pins and no recent files, only the most used programs, then
-// All programs. Most used: Windows' UserAssist run counts, plus apps opened from PicoStart (Windows does not count those on
-// every PC). A new PC with few counts fills up with a few standard tools, as StartAllBack does.
+// Classic's first page, as in Windows 7 and StartAllBack: no pins and no recent files. The most used programs, then every
+// other program A to Z, in one scrolling list above All programs. Most used: Windows' UserAssist run counts, plus apps opened
+// from PicoStart (Windows does not count those on every PC). A new PC with few counts starts with a few standard tools.
 // shortcut: the standard tools are matched by English name, like kDefaultPins.
 constexpr wchar_t const* kClassicTools[] = {L"Notepad",     L"Task Manager",   L"Paint",          L"Command Prompt", L"Character Map",
                                             L"Snipping Tool", L"Windows PowerShell", L"Registry Editor", L"Calculator", L"File Explorer"};
@@ -1461,7 +1484,8 @@ static std::vector<int> MostUsed() {
 static void BuildClassicHome(wuc::ContainerVisual const& page) {
   const float pitch = LROW + 2, rowH = LROW;
   const float allY = CH - rowH;  // the All programs row
-  const size_t fit = size_t((allY - 10) / pitch);
+  const float view = HomeViewH();
+  const size_t fit = size_t(view / pitch);
   std::vector<int> shown = MostUsed();
   for (auto name : kClassicTools)
     for (size_t i = 0; i < g.apps.size() && shown.size() < fit; ++i)
@@ -1470,27 +1494,53 @@ static void BuildClassicHome(wuc::ContainerVisual const& page) {
         break;
       }
   if (shown.size() > fit) shown.resize(fit);
-  auto top = [pitch](size_t k) { return k * pitch; };
-  Place(page, Paint(LW, CH, g.scale, [&](DC* dc) {
-          for (size_t k = 0; k < shown.size(); ++k) {
-            Entry const& e = g.apps[shown[k]];
-            const float y = top(k);
-            Image(dc, e.icon.get(), {10, y + rowH / 2 - 12, 34, y + rowH / 2 + 12});
-            Text(dc, e.name, 13, Font::Text, {46, y, LW - 8, y + rowH}, Ink());
-          }
-          Fill(dc, {10, allY - 6, LW - 10, allY - 5}, 0, Stroke());
-          Text(dc, L"\xE76C", 9, Font::Icon, {12, allY, 28, allY + rowH}, Ink(), DWRITE_TEXT_ALIGNMENT_CENTER);
-          Text(dc, L"All programs", 13, Font::Semibold, {36, allY, LW - 8, allY + rowH}, Ink());
+  const size_t used = shown.size();  // a line sets these apart from the rest
+  std::vector<bool> listed(g.apps.size());
+  for (int i : shown) listed[i] = true;
+  for (size_t i = 0; i < g.apps.size(); ++i)
+    if (!listed[i]) shown.push_back(int(i));
+  auto top = [pitch, used](size_t k) { return k * pitch + (used && k >= used ? 10 : 0); };
+  g.homeH = shown.empty() ? 0 : top(shown.size() - 1) + rowH;
+  auto clip = g.comp.CreateContainerVisual();
+  clip.Size({LW, view});
+  clip.Clip(g.comp.CreateInsetClip());
+  // shortcut: one surface holds the whole list, cut at 16000 px like All apps; virtualize if someone has more
+  g.homeList = Paint(LW, std::clamp(g.homeH, 1.f, 16000 / g.scale), g.scale, [&](DC* dc) {
+    for (size_t k = 0; k < shown.size(); ++k) {
+      Entry const& e = g.apps[shown[k]];
+      const float y = top(k);
+      Image(dc, e.icon.get(), {10, y + rowH / 2 - 12, 34, y + rowH / 2 + 12});
+      Text(dc, e.name, 13, Font::Text, {46, y, LW - 8, y + rowH}, Ink());
+    }
+    if (used && shown.size() > used) Fill(dc, {10, top(used) - 6, LW - 10, top(used) - 5}, 0, Stroke());
+  });
+  Place(clip, g.homeList, 0, 0);
+  if (g.homeH > view) {
+    g.homeThumb = Paint(3, HomeThumbH(), g.scale, [](DC* dc) {
+      auto c = Sub();
+      c.a = .45f;
+      Fill(dc, {0, 0, 3, HomeThumbH()}, 1.5f, c);
+    });
+    Place(clip, g.homeThumb, LW - 4, 0);
+  }
+  Place(page, clip, 0, 0);
+  Place(page, Paint(LW, CH - view, g.scale, [&](DC* dc) {
+          const float y = allY - view;
+          Fill(dc, {10, y - 6, LW - 10, y - 5}, 0, Stroke());
+          Text(dc, L"\xE76C", 9, Font::Icon, {12, y, 28, y + rowH}, Ink(), DWRITE_TEXT_ALIGNMENT_CENTER);
+          Text(dc, L"All programs", 13, Font::Semibold, {36, y, LW - 8, y + rowH}, Ink());
         }),
-        0, 0);
+        0, view);
   const float cy = ContentY();
   for (size_t k = 0; k < shown.size(); ++k) {
     Entry const& e = g.apps[shown[k]];
     Hot& h = AddHot({PAD, cy + top(k), PAD + LW, cy + top(k) + rowH}, 16, Home, Opener(e.target));
+    h.scrolls = true;
     h.name = e.name;
     h.menu = [t = e.target] { AppMenu(t, g.ring); };
   }
   AddHot({PAD, cy + allY, PAD + LW, cy + allY + rowH}, 16, Home, [] { ShowPage(All); }).name = L"All programs";
+  SetHomeScroll(g.homeScroll);
   g.tiles.clear();
   g.slots.clear();
 }
@@ -1592,6 +1642,7 @@ static void BuildPrefs(wuc::ContainerVisual const& page) {
         Changed();
         Fit(MonitorFromWindow(g.hwnd, MONITOR_DEFAULTTOPRIMARY), false);
       }),
+      toggle(L"\xE738", L"Search bar line", L"The accent line under the search box", &Settings::underline),
       toggle(L"\xE14C", L"Compact view", L"Less padding and shorter rows, like File Explorer's", &Settings::compact),
       toggle(L"\xE823", L"Show recent items", L"Files under pinned apps", &Settings::recent),
       choice(L"\xE721", L"Search bar position", Classic() ? L"Modern layout; Classic keeps it in the footer" : L"Above or below the content",
@@ -1757,9 +1808,10 @@ static void BuildSide(wuc::ContainerVisual const& panel) {
       {L"\xE91B", L"Pictures", L"shell:My Pictures"},     {L"\xEC4F", L"Music", L"shell:My Music"},
       {L"\xE714", L"Videos", L"shell:My Video"},          {L"\xE977", L"This PC", L"shell:MyComputerFolder"},
       {L"\xE713", L"Windows Settings", L"ms-settings:"}, {L"\xE756", L"Run...", L"shell:::{2559a1f3-21d7-11d4-bdaf-00c04f60b9f0}"}};
-  const float x0 = PAD + LW + 10, sw = CW - LW - 10, cy = ContentY(), top = 54, pitch = LROW;
+  const float x0 = PAD + LW + 10, sw = CW - LW - 10, cy = ContentY(), top = 54;
+  const float pitch = (CH - top - 8) / std::size(kPlaces);  // the card ends level with the All programs row, rows spread evenly
   const D2D1_RECT_F user{0, 0, sw, 46}, av{3, 3, 43, 43};
-  const float cardH = 8 + std::size(kPlaces) * pitch;
+  const float cardH = CH - top;
   g.side = Paint(sw, CH, g.scale, [&](DC* dc) {
     if (g.avatar) {
       CircleImage(dc, g.avatar.get(), av);
@@ -1802,7 +1854,7 @@ static void BuildChrome(wuc::ContainerVisual const& panel) {
   g.searchBar = Paint(SBW, BAR, s, PaintSearchBar);
   Place(panel, g.searchBar, PAD, sy);
   g.underline = nullptr;
-  if (!g.hc) {  // focused Windows 11 text box: a solid accent bottom edge that follows the rounded corners
+  if (!g.hc && g.set.underline) {  // focused Windows 11 text box: a solid accent bottom edge that follows the rounded corners
     g.underline = Paint(SBW, 2, s, [](DC* dc) { Fill(dc, {0, 2 - BAR, SBW, 2}, 14, Accent()); });
     g.underline.CenterPoint({SBW / 2, 1, 0});
     g.underline.Scale({g.focusLook ? 1.f : 0.f, 1, 1});
@@ -1813,10 +1865,6 @@ static void BuildChrome(wuc::ContainerVisual const& panel) {
   g.caret.Brush(g.comp.CreateColorBrush(WinColor(g.hc ? Ink() : Accent())));
   Place(panel, g.caret, PAD + 45, sy + BAR / 2 - 10);
   g.side = nullptr;
-  if (BarOpen())
-    AddHot(Move(OpenRect(), PAD, sy), 16, Find, [] {
-      if (!g.results.empty()) RunResult(g.sel);
-    }).name = L"Open";
   if (Classic()) BuildSide(panel);
 
   const float m = FOOT / 2;  // footer row middle: buttons are 40 high around it
@@ -1897,6 +1945,8 @@ static void Build() {
   g.hots.clear();
   g.hot = g.row = -1;
   g.popup = nullptr;
+  g.homeList = g.homeThumb = nullptr;
+  g.homeH = 0;
   auto panel = c.CreateContainerVisual();
   panel.Size({W, H});
   panel.CenterPoint({W / 2, H, 0});  // the open animation grows the panel up from its bottom edge, in DIPs
@@ -2130,7 +2180,31 @@ static void Ripple() {
   }
 }
 
+// Takes the foreground, also from a fullscreen app. A zero mouse move makes this the process that sent the last input, which
+// Windows lets take the foreground.
+static bool Focus() {
+  if (!SetForegroundWindow(g.hwnd) || GetForegroundWindow() != g.hwnd) {
+    INPUT none{INPUT_MOUSE};
+    SendInput(1, &none, sizeof none);
+    SetForegroundWindow(g.hwnd);
+  }
+  SetFocus(g.edit);
+  return GetForegroundWindow() == g.hwnd;
+}
+
+// 250 ms after opening: focus changes in the first 200 ms are ignored by WM_ACTIVATE, so look at the result once.
+static void CheckFocus() {
+  const HWND fg = GetForegroundWindow();
+  if (!g.shown || g.picking || fg == g.hwnd) return;
+  wchar_t cls[32]{};
+  if (fg) GetClassNameW(fg, cls, 32);
+  const bool taskbar = !fg || !wcscmp(cls, L"Shell_TrayWnd") || !wcscmp(cls, L"Shell_SecondaryTrayWnd");
+  if (g.focused && !taskbar) return Hide();  // the user went elsewhere
+  if (!Focus()) LOG(L"focus: still on another window (class %s)", cls);
+}
+
 static void Show(HMONITOR mon = nullptr) {  // the Start button's monitor; the cursor's for the test hotkey
+  if (const HWND fg = GetForegroundWindow(); fg && fg != g.hwnd) g.prev = fg;
   KillTimer(g.hwnd, 7), KillTimer(g.hwnd, 8), KillTimer(g.hwnd, 12);
   const bool reopening = g.closing;  // reopened mid close: animate back from where the panel is
   if (reopening) g.closing = false, Reset();
@@ -2163,10 +2237,12 @@ static void Show(HMONITOR mon = nullptr) {  // the Start button's monitor; the c
     if (g.page != Home) ShowPage(Home);
   }
 
+  SetHomeScroll(0);
   Fit(mon, g.motion);
-  SetForegroundWindow(g.hwnd);
-  SetFocus(g.edit);
+  g.focused = Focus();
   g.shown = true;
+  SetPropW(g.hwnd, L"PicoStart.Open", HANDLE(1));  // read by PicoHook
+  SetTimer(g.hwnd, 13, 250, nullptr);
   g.openTime = GetTickCount64();  // suppress WM_ACTIVATE WA_INACTIVE for a short window
   g.focusLook = false;
   if (g.underline) g.underline.StopAnimation(L"Scale"), g.underline.Scale({0, 1, 1});
@@ -2246,9 +2322,15 @@ static void StartLoad() {
   }).detach();
 }
 
-static void Hide() {
+static void Hide(bool back) {
   if (!g.shown) return;
   g.shown = false;
+  RemovePropW(g.hwnd, L"PicoStart.Open");
+  // Closed with a key or the Start button: hand focus back. Not after a launch, where the new app takes it.
+  if (back && GetForegroundWindow() == g.hwnd && IsWindowVisible(g.prev)) {
+    if (IsIconic(g.prev)) ShowWindow(g.prev, SW_RESTORE);  // an exclusive fullscreen app minimizes when it loses focus
+    SetForegroundWindow(g.prev);
+  }
   g.openTime = 0;
   if (GetCapture() == g.hwnd) ReleaseCapture();
   g.selecting = g.pressed = g.squeezed = false;
@@ -2463,7 +2545,7 @@ struct Access : IAccessible {
 // it, so the click must not open it again.
 static void Toggle(HMONITOR mon, WPARAM how) {
   LOG(L"toggle %llu from the hook, menu %s", static_cast<unsigned long long>(how), g.shown ? L"open" : L"closed");
-  if (g.shown || (how & 2)) return Hide();
+  if (g.shown || (how & 2)) return Hide(true);
   Show(mon);
 }
 
@@ -2582,7 +2664,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   if (msg == WM_APP_TRAY) {
     const UINT event = LOWORD(lp);
     if (event == WM_CONTEXTMENU) TrayMenu();
-    else if (event == NIN_SELECT || event == NIN_KEYSELECT) g.shown ? Hide() : Show();
+    else if (event == NIN_SELECT || event == NIN_KEYSELECT) g.shown ? Hide(true) : Show();
     return 0;
   }
   const float x = (GET_X_LPARAM(lp) - Room()) / g.scale, y = (GET_Y_LPARAM(lp) - Room()) / g.scale;  // panel DIPs
@@ -2590,15 +2672,17 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_TIMER:
       if (wp == 7) KillTimer(hwnd, 7), StartLoad();  // reloads apps and recent files, then rebuilds; no polling
       if (wp == 8 && (KillTimer(hwnd, 8), !g.shown)) Trim();
+      if (wp == 13) KillTimer(hwnd, 13), CheckFocus();
       if (wp == 12 && g.shown) KillTimer(hwnd, 12);
       else if (wp == 12 && PrivateMemory() > kIdleFloor + (4 << 20)) Trim();  // grew back while closed
       return 0;
     case WM_HOTKEY:
-      g.shown ? Hide() : Show();
+      g.shown ? Hide(true) : Show();
       return 0;
     case WM_ACTIVATE: {
       const bool inactive = LOWORD(wp) == WA_INACTIVE;
       const ULONGLONG elapsed = GetTickCount64() - g.openTime;
+      if (!inactive) g.focused = true;
       // Suppress deactivation within 200ms of Show() to avoid the click-open race:
       // the mouse-up on the Start button can trigger a focus change that arrives after Show() runs.
       if (inactive && !g.picking && g.shown && elapsed > 200) {
@@ -2606,6 +2690,10 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       }
       return 0;
     }
+    case WM_SYSCOMMAND:
+      if ((wp & 0xfff0) == SC_CLOSE) return Hide(true), 0;  // Alt+F4 closes the menu; without this PicoStart exits
+      if ((wp & 0xfff0) == SC_KEYMENU) return 0;            // Alt or F10 alone would swallow the next key
+      break;
     case WM_SETCURSOR:
       if (LOWORD(lp) == HTCLIENT) {
         POINT p;
@@ -2877,7 +2965,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
     Tray(NIM_ADD);
     LOG(L"menu ready; Enabled %d, stock blocked %d, %s", g.set.enabled, StockBlocked(), hooked ? L"hook already in explorer" : g.set.enabled ? L"hooking now" : L"not hooking");
     if (wcsstr(cmd, L"-enable") && !g.set.enabled) SetEnabled(true);
-    else if (g.set.enabled && !hooked) Hook();  // -hooked: the DLL is already in explorer
+    else if (g.set.enabled) {
+      if (!StockBlocked()) RunElevated(L"-stock off");  // the installer's admin prompt was refused, or the block was removed
+      if (!hooked) Hook();  // -hooked: the DLL is already in explorer
+    }
     if (!g.set.enabled) RegisterHotKey(g.hwnd, 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'Z');
 
     MSG msg;

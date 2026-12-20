@@ -2,11 +2,10 @@
 // WH_GETMESSAGE hook (HookInject). Inside explorer it:
 // - stops twinui.dll registering the Win and Ctrl+Esc shell hotkeys, so Windows sends Progman WM_SYSCOMMAND SC_TASKLIST instead;
 // - eats that message on Progman's thread and toggles PicoStart (the Win key);
-// - lets Start button clicks through, so Windows plays the button's own hover, press and release, then catches the stock menu
-//   being opened and toggles PicoStart instead. Builds differ in how the button opens it, so both ways are caught:
-//   a message the button posts to Progman (kStartClick, build 26300), and the immersive launcher's ShowStartView (older builds).
-// - on builds before 26300 (25H2 is 26200) eats left clicks on each taskbar's Start button instead, as 0.3.1 did, and toggles
-//   PicoStart on release: there neither route above is sure to fire, and the stock menu opened (issue #5).
+// - eats left clicks on each taskbar's Start button and toggles PicoStart on release. The button never sees the press, so it
+//   plays no click animation; its hover highlight stays. The stock menu never starts (issue #5).
+// - catches touch, pen and keyboard presses of the button where Windows opens the stock menu: a message the button posts to
+//   Progman (kStartClick, build 26300), and the immersive launcher's ShowStartView (older builds).
 // Explorer never waits on PicoStart: it posts one message, or starts PicoStart.exe when the menu window is missing.
 // Everything it does goes to %LOCALAPPDATA%\PicoStart\picostart.log (picolog.h).
 #define WIN32_LEAN_AND_MEAN
@@ -24,12 +23,14 @@ static HHOOK g_prog, g_mouse;
 static void** g_slot;  // twinui's import of ShellRegisterHotKey, while patched
 static FARPROC g_real;  // user32's ShellRegisterHotKey
 static HWND g_down;     // taskbar that got the last left button down
-static bool g_on, g_openAtDown, g_eatClicks;  // g_eatClicks: build before 26300, Start clicks are eaten in MouseHook
+static bool g_on, g_openAtDown;
+static ULONGLONG g_downAt;  // tick of the press g_down and g_openAtDown belong to
+static wchar_t const* g_lastVia;  // route of the last Start button toggle
 static HWND g_startDown;  // taskbar whose Start button got the eaten left button down
 static ULONGLONG g_lastStart;  // tick of the last Start button toggle
 static HANDLE g_patcher;       // the thread patching the launcher
 static int g_progmanLogged;
-// Posted to Progman by a Start button click, after the button's own press animation (wParam 1; build 26300).
+// Posted to Progman by the Start button, after its own press animation (wParam 1; build 26300).
 constexpr UINT kStartClick = WM_USER + 0x133;
 static UINT g_toggleMsg, g_unhookMsg;
 constexpr wchar_t kProp[] = L"PicoStart.Hooked";  // on Shell_TrayWnd: one copy of the hook per explorer
@@ -104,13 +105,21 @@ static void Toggle(HWND taskbar, WPARAM how) {
   }
 }
 
-// The Start button was clicked (or tapped, or pressed with the keyboard), by either route.
+// PicoStart sets this property while the menu is open. Its window stays visible through the close animation, so
+// IsWindowVisible would swallow a click made during it.
+static bool MenuOpen() {
+  HWND menu = FindWindowW(L"PicoStart.Menu", nullptr);
+  return menu && GetPropW(menu, L"PicoStart.Open");
+}
+
+// The Start button was clicked (or tapped, or pressed with the keyboard), by any route.
 static void StartPressed(wchar_t const* via) {
   const ULONGLONG now = GetTickCount64();
-  if (now - g_lastStart < 300) return LOG(L"Start button via %s: same press as the last one, ignored", via);
-  g_lastStart = now;
-  HWND menu = FindWindowW(L"PicoStart.Menu", nullptr);
-  const bool open = g_down ? g_openAtDown : menu && IsWindowVisible(menu);
+  // one press can arrive by two routes; two clicks by the same route are two presses
+  if (via != g_lastVia && now - g_lastStart < 300) return LOG(L"Start button via %s: same press as the last one, ignored", via);
+  g_lastStart = now, g_lastVia = via;
+  if (now - g_downAt > 1000) g_down = nullptr;  // an older taskbar press says nothing about this one
+  const bool open = g_down ? g_openAtDown : MenuOpen();
   LOG(L"Start button via %s, menu was %s", via, open ? L"open" : L"closed");
   Toggle(g_down ? g_down : FindWindowW(L"Shell_TrayWnd", nullptr), open ? 2 : 0);
   g_down = nullptr;
@@ -224,22 +233,21 @@ static HWND StartAt(HWND hwnd, POINT pt) {
   return pt.x >= r.left && pt.x < r.right ? bar : nullptr;
 }
 
-// Watches left presses on the taskbars without eating them (eating them on the Start button when g_eatClicks). The Start button's click arrives later, and by then the press
-// has taken focus from an open PicoStart, closing it: remembering that it was open keeps the click from reopening it.
+// Eats left clicks on the Start buttons. Other presses on a taskbar pass through and are noted: a tap or pen press on Start
+// arrives later by another route, after it has taken focus from an open PicoStart and closed it.
 static LRESULT CALLBACK MouseHook(int code, WPARAM wp, LPARAM lp) {
-  if (code == HC_ACTION && g_eatClicks) {
+  if (code == HC_ACTION) {
     auto* m = reinterpret_cast<MOUSEHOOKSTRUCT*>(lp);
     const bool down = wp == WM_LBUTTONDOWN || wp == WM_NCLBUTTONDOWN || wp == WM_LBUTTONDBLCLK || wp == WM_NCLBUTTONDBLCLK;
     if (down && (g_startDown = StartAt(m->hwnd, m->pt))) {
-      HWND menu = FindWindowW(L"PicoStart.Menu", nullptr);
-      g_openAtDown = menu && IsWindowVisible(menu);
+      g_openAtDown = MenuOpen();
       return 1;
     }
     if ((wp == WM_LBUTTONUP || wp == WM_NCLBUTTONUP) && g_startDown) {
       HWND bar = g_startDown;
       g_startDown = nullptr;
       if (StartAt(m->hwnd, m->pt) == bar) {  // released on the button: a click
-        g_down = bar;
+        g_down = bar, g_downAt = GetTickCount64();
         StartPressed(L"mouse");
       }
       return 1;
@@ -249,9 +257,8 @@ static LRESULT CALLBACK MouseHook(int code, WPARAM wp, LPARAM lp) {
     HWND bar = GetAncestor(reinterpret_cast<MOUSEHOOKSTRUCT*>(lp)->hwnd, GA_ROOT);
     wchar_t cls[32];
     if (bar && GetClassNameW(bar, cls, 32) && (!wcscmp(cls, L"Shell_TrayWnd") || !wcscmp(cls, L"Shell_SecondaryTrayWnd"))) {
-      HWND menu = FindWindowW(L"PicoStart.Menu", nullptr);
-      g_down = bar;
-      g_openAtDown = menu && IsWindowVisible(menu);
+      g_down = bar, g_downAt = GetTickCount64();
+      g_openAtDown = MenuOpen();
     }
   }
   return CallNextHookEx(nullptr, code, wp, lp);
@@ -269,11 +276,6 @@ static void Enter() {
                other == g_self ? L"" : L" (an older copy: restart the PC to drop it)");
   }
   if (!LoadLibraryW(path)) return LOG(L"%s: pinning failed, error %lu", path, GetLastError());  // PicoStart removes the injection hook
-  using VersionFn = LONG(WINAPI*)(OSVERSIONINFOW*);
-  OSVERSIONINFOW ver{sizeof ver};
-  auto rtlVersion = reinterpret_cast<VersionFn>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion"));
-  g_eatClicks = rtlVersion && !rtlVersion(&ver) && ver.dwBuildNumber < 26300;
-  LOG(L"build %lu: Start clicks %s", ver.dwBuildNumber, g_eatClicks ? L"eaten by the mouse hook" : L"let through");
   g_toggleMsg = RegisterWindowMessageW(L"PicoStart.Toggle");
   g_unhookMsg = RegisterWindowMessageW(L"PicoStart.Unhook");
   g_prog = SetWindowsHookExW(WH_GETMESSAGE, ProgmanHook, nullptr, GetWindowThreadProcessId(prog, nullptr));

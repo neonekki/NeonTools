@@ -386,3 +386,16 @@ Start button click on 25H2 (0.4.2, 2026-12-20):
 - Issue #5: on build 26200 (25H2) a Start button click opened the stock menu; the Win key worked. Neither kStartClick nor the launcher patch caught the click there.
 - PicoHook reads the build (RtlGetVersion). Before 26300 it eats left clicks on each taskbar's Start button again, as 0.3.1 did, and toggles PicoStart on release. 26300 keeps the native press animation path.
 - Not checked: any run of 0.4.2. Built only.
+
+Start clicks, focus and search rows (0.4.3, 2026-12-20):
+- PicoHook eats left clicks on the Start button on every build. Build 26300 no longer lets them through, so the button plays no click animation. Hover stays.
+- PicoStart marks an open menu with the window property `PicoStart.Open`. IsWindowVisible stayed true through the close animation and swallowed clicks.
+- Show() takes the foreground with a zero SendInput fallback and checks it after 250 ms. Closing by key or Start button returns focus to the previous window.
+- Alt+F4 closes the menu instead of exiting PicoStart.
+- Search rows: the Open icon and the Classic search bar Open button are gone. The Enter keycap sits at the far right.
+
+Full list, install default and search line (0.4.4, 2026-12-20):
+- Classic first page: most used apps, a line, then every other app A to Z, scrolling above All programs. It reuses the scrolling hots of the settings page.
+- Every install sets Enabled on. An old "off" setting survived the 0.4.2 install on 2026-12-20. PicoStart also blocks the stock hosts at start when Enabled and unblocked.
+- Settings toggle "Search bar line" (`searchLine`) hides the accent underline.
+- The right column card runs to the bottom of the content, level with All programs, with its 8 rows spread evenly.

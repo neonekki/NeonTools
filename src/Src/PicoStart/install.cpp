@@ -154,17 +154,18 @@ int Install() {
     RegSetValueExW(key, L"NoRepair", 0, REG_DWORD, reinterpret_cast<BYTE const*>(&one), sizeof one);
     RegCloseKey(key);
   }
-  // Enabled: on for a first install, as the user chose for an upgrade. The stock host is blocked now, but keeps running until
-  // the restart, so Windows' own menu still works until then.
-  const Settings s = LoadSettings();
-  const bool first = !s.hasPins;  // the app always saves pins: none saved means no settings yet
-  bool blocked = StockBlocked();
-  if ((first || s.enabled) && !blocked) blocked = RunElevated(L"-stock defer");
-  if (first && blocked) EnableFirstRun();
-  LOG(L"installed; first install %d, enabled %d, stock blocked %d", first, s.enabled || (first && blocked), blocked);
-  if (first && !blocked)
-    MessageBoxW(nullptr, L"PicoStart is off until you turn it on: right-click its icon in the notification area and choose Enabled.", L"PicoStart",
-                MB_ICONINFORMATION);
+  // Enabled: on after every install, also over settings that had it off. The stock hosts are blocked now, but keep running
+  // until the restart, so Windows' own menu still works until then.
+  Settings s = LoadSettings();
+  s.enabled = true;
+  SaveSettings(s);
+  const bool blocked = StockBlocked() || RunElevated(L"-stock defer");
+  LOG(L"installed; enabled 1, stock blocked %d", blocked);
+  if (!blocked)
+    MessageBoxW(nullptr,
+                L"PicoStart is on, but Windows' Start menu and search hosts are still running: turning them off needs administrator "
+                L"rights. PicoStart asks again when it starts.",
+                L"PicoStart", MB_ICONWARNING);
   if (MessageBoxW(nullptr,
                   L"PicoStart is installed. Restart your PC to finish: Windows keeps the old version loaded until it restarts, and PicoStart "
                   L"starts when you sign in.\n\nSave your work, then click OK to restart now. Until you restart, the Start menu may not work.",

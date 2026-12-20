@@ -7,7 +7,7 @@
 #include <stdio.h>
 #include <wchar.h>
 
-#define PICOSTART_VERSION L"0.4.2"
+#define PICOSTART_VERSION L"0.4.4"
 
 inline void PicoLog(wchar_t const* who, _Printf_format_string_ wchar_t const* fmt, ...) {
   const DWORD keep = GetLastError();  // callers log GetLastError() after this
