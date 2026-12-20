@@ -104,7 +104,7 @@ void FileSearch(HWND hwnd, UINT msg, std::wstring query, unsigned gen, int iconP
 void Run(Result const& r);
 int SelfCheck();  // failed checks; `PicoStart.exe -selftest` returns it
 
-// prefs.cpp: %LOCALAPPDATA%\PicoStart\settings.json, schema version 1.
+// prefs.cpp: %APPDATA%\PicoStart\settings.ini (schema version 1) and state.json (pins, most used).
 struct Pin {
   std::wstring folder;             // empty: a single app
   std::vector<std::wstring> apps;  // app targets, as in Entry
@@ -128,7 +128,7 @@ struct Settings {
   std::vector<Pin> pins;
   std::vector<std::pair<std::wstring, uint64_t>> used;  // apps opened from PicoStart, newest first: target, FILETIME
 };
-Settings LoadSettings();  // defaults when missing; a damaged file is kept as settings.json.bak
+Settings LoadSettings();  // defaults when missing; moves an older settings.json over once
 void SaveSettings(Settings const& s);
 
 // install.cpp: per-user install to %LOCALAPPDATA%\Programs\PicoStart. Both return the process exit code.

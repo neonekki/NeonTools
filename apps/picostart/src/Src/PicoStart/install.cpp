@@ -184,11 +184,13 @@ int Uninstall() {
   RunElevated(L"-stock on");  // unblock Windows' own Start and Search hosts; a refused prompt leaves them blocked
   RegDeleteKeyValueW(HKEY_CURRENT_USER, kRun, L"PicoStart");
   RegDeleteTreeW(HKEY_CURRENT_USER, kUninstall);
-  const std::wstring data = KnownFolder(FOLDERID_LocalAppData) + L"\\PicoStart";
+  const std::wstring data = KnownFolder(FOLDERID_RoamingAppData) + L"\\PicoStart", old = KnownFolder(FOLDERID_LocalAppData) + L"\\PicoStart";
   if (!Ask(L"Keep your PicoStart settings and pins, in case you install it again?")) {
-    DeleteFileW((data + L"\\settings.json").c_str());
-    DeleteFileW((data + L"\\settings.json.bak").c_str());
+    for (auto f : {L"settings.ini", L"settings.ini.bak", L"state.json", L"state.json.bak"}) DeleteFileW((data + L"\\" + f).c_str());
     RemoveDirectoryW(data.c_str());
+    DeleteFileW((old + L"\\settings.json").c_str());  // from 0.7 and older
+    DeleteFileW((old + L"\\settings.json.bak").c_str());
+    RemoveDirectoryW(old.c_str());
   }
   // This exe cannot delete itself: a hidden cmd removes the folder after this process exits.
   const std::wstring dir = InstallDir();
