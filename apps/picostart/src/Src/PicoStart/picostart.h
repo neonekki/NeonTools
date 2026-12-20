@@ -39,6 +39,7 @@ void Outline(DC* dc, D2D1_RECT_F r, float radius, D2D1_COLOR_F color, float widt
 void Text(DC* dc, std::wstring_view s, float size, Font font, D2D1_RECT_F r, D2D1_COLOR_F color,
           DWRITE_TEXT_ALIGNMENT align = DWRITE_TEXT_ALIGNMENT_LEADING);
 float TextWidth(std::wstring_view s, float size, Font font);
+size_t TextCharAt(std::wstring_view s, float size, Font font, float x);  // nearest character boundary to x
 // Text with characters [hit, hit + hitLen) in semibold and hitColor, for search matches.
 void TextHit(DC* dc, std::wstring_view s, float size, D2D1_RECT_F r, D2D1_COLOR_F color, size_t hit, size_t hitLen, D2D1_COLOR_F hitColor);
 void Image(DC* dc, IWICBitmapSource* bmp, D2D1_RECT_F r);

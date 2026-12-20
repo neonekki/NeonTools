@@ -3,6 +3,7 @@
 #include "common/log.h"
 #include "common/paths.h"
 #include "ini_values.h"
+#include <strsafe.h>
 
 static HANDLE g_start;   // PicoStart.exe, watched for its exit
 
@@ -21,7 +22,7 @@ static bool ReadEnabled(const wchar_t* file, bool fallback)
 bool AppsInstalled(const wchar_t* folder)
 {
     wchar_t exe[MAX_PATH];
-    wsprintfW(exe, L"%s\\%s\\Pico.exe", PathExeDir(), folder);
+    StringCchPrintfW(exe, _countof(exe), L"%s\\%s\\Pico.exe", PathExeDir(), folder);
     return GetFileAttributesW(exe) != INVALID_FILE_ATTRIBUTES;
 }
 
@@ -33,9 +34,9 @@ bool AppsTaskbarEnabled() { return AppsInstalled(L"PicoBar") && ReadEnabled(L"%A
 static bool WriteEnabled(const wchar_t* app, bool on, bool onlyIfUnset)
 {
     wchar_t dir[MAX_PATH], path[MAX_PATH], have[8];
-    wsprintfW(path, L"%%APPDATA%%\\%s", app);
+    StringCchPrintfW(path, _countof(path), L"%%APPDATA%%\\%s", app);
     if (!ExpandEnvironmentStringsW(path, dir, MAX_PATH)) return false;
-    wsprintfW(path, L"%s\\settings.ini", dir);
+    StringCchPrintfW(path, _countof(path), L"%s\\settings.ini", dir);
     IniDoc d;
     IniInit(&d);
     IniLoadResult r = IniLoadFile(&d, path);
@@ -51,7 +52,7 @@ bool AppsSetTaskbarEnabled(bool on) { return WriteEnabled(L"PicoBar", on, false)
 bool AppsDefault(const wchar_t* key, bool* on)
 {
     wchar_t path[MAX_PATH];
-    wsprintfW(path, L"%s\\defaults.ini", PathExeDir());
+    StringCchPrintfW(path, _countof(path), L"%s\\defaults.ini", PathExeDir());
     IniDoc d;
     IniInit(&d);
     const bool found = IniLoadFile(&d, path) == INI_OK && IniGetBool(&d, L"apps", key, on);
@@ -69,8 +70,8 @@ void AppsSeedDefaults()
 static bool Spawn(const wchar_t* exeName, const wchar_t* args, HANDLE* process, DWORD* pid)
 {
     wchar_t exe[MAX_PATH], cmd[MAX_PATH * 2];
-    wsprintfW(exe, L"%s\\%s", PathExeDir(), exeName);
-    wsprintfW(cmd, L"\"%s\" %s", exe, args);
+    StringCchPrintfW(exe, _countof(exe), L"%s\\%s", PathExeDir(), exeName);
+    StringCchPrintfW(cmd, _countof(cmd), L"\"%s\" %s", exe, args);
     STARTUPINFOW si = { sizeof(si) };
     PROCESS_INFORMATION pi;
     if (!CreateProcessW(exe, cmd, nullptr, nullptr, FALSE, 0, nullptr, PathExeDir(), &si, &pi)) {
@@ -97,7 +98,7 @@ bool AppsStartLaunch(const wchar_t* args)
         return g_start != nullptr;
     }
     wchar_t full[128];
-    wsprintfW(full, L"-child %s", args);
+    StringCchPrintfW(full, _countof(full), L"-child %s", args);
     DWORD pid = 0;
     if (!Spawn(L"PicoStart\\Pico.exe", full, &g_start, &pid)) return false;
     AllowSetForegroundWindow(pid);   // -show opens the menu, which needs the focus
@@ -126,6 +127,6 @@ bool AppsStartCommand(WPARAM cmd)
 bool AppsTaskbarRun(const wchar_t* args)
 {
     wchar_t full[128];
-    wsprintfW(full, L"%s --picod", args);
+    StringCchPrintfW(full, _countof(full), L"%s --picod", args);
     return Spawn(L"PicoBar\\Pico.exe", full, nullptr, nullptr);
 }

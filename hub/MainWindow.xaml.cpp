@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include "ExplorerService.h"
 #include "resource.h"
 #include "../installer/version.h"
@@ -75,9 +76,14 @@ static void LogHub(std::wstring const& text)
 
 static json::JsonObject Schema(HubApp const& app)
 {
+    // Parsed once per app: a Home render asks for each schema 10 to 15 times.
+    static std::map<int, json::JsonObject> cache;
+    if (auto it = cache.find(app.schema); it != cache.end()) return it->second;
     HRSRC r = FindResourceW(nullptr, MAKEINTRESOURCEW(app.schema), MAKEINTRESOURCEW(10) /* RT_RCDATA */);
     const char* data = static_cast<const char*>(LockResource(LoadResource(nullptr, r)));
-    return json::JsonObject::Parse(to_hstring(std::string_view(data, SizeofResource(nullptr, r))));
+    auto schema = json::JsonObject::Parse(to_hstring(std::string_view(data, SizeofResource(nullptr, r))));
+    cache.emplace(app.schema, schema);
+    return schema;
 }
 
 static std::wstring SettingsFile(HubApp const& app)
@@ -121,7 +127,7 @@ static bool ReadIni(HubApp const& app, IniDoc* doc)
 
 static std::wstring IniValue(IniDoc const& doc, std::wstring const& section, std::wstring const& key, std::wstring const& def)
 {
-    wchar_t buf[1024];
+    wchar_t buf[2048];  // PicoStart's [search] lists read up to 2047; a shorter buffer cut them and saved them cut
     return IniGet(&doc, section.c_str(), key.c_str(), buf, _countof(buf)) ? buf : def;
 }
 

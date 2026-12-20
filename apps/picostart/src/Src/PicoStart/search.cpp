@@ -630,7 +630,7 @@ static std::vector<Result> QueryIndex(std::wstring const& q, IWICImagingFactory*
   }
   helper->put_QueryWhereRestrictions((L"AND " + scope + L" AND NOT System.Shell.SFGAOFlagsStrings = SOME ARRAY['superhidden'] AND System.Shell.OmitFromView!='true'").c_str());
   helper->put_QuerySorting(L"System.Search.Rank DESC");
-  helper->put_QueryMaxResults(40);
+  helper->put_QueryMaxResults(6);  // the loop below keeps 6
   LPWSTR sql = nullptr;
   if (FAILED(helper->GenerateSQLFromUserQuery(q.c_str(), &sql))) return out;  // the helper escapes the user's text
   ATL::CCommand<ATL::CDynamicStringAccessorW, ATL::CRowset> rows;

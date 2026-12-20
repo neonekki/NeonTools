@@ -1114,15 +1114,7 @@ static void UpdateSearchBar() {
 static D2D1_RECT_F TextBox() { return {PAD + 40, SearchY(), PAD + SBW - 12, SearchY() + BAR}; }  // mouse area of the search text
 
 static size_t CharAt(float x) {  // nearest character boundary to a panel x
-  std::wstring_view q = Field();
-  const float rel = x - (PAD + 45 + g.queryShift);
-  size_t best = 0;
-  float bestD = FLT_MAX;
-  for (size_t i = 0; i <= q.size(); ++i) {
-    const float d = std::fabs(TextWidth(q.substr(0, i), QS(), Font::Text) - rel);
-    if (d < bestD) bestD = d, best = i;
-  }
-  return best;
+  return TextCharAt(Field(), QS(), Font::Text, x - (PAD + 45 + g.queryShift));
 }
 
 
@@ -1152,7 +1144,8 @@ static void PaintRow(DC* dc, size_t i) {  // one result, at 0
     const float kindR = int(i) != g.sel ? CW - 14 : r.kind == Kind::App || r.kind == Kind::File ? CW - 94 : CW - 56;
     const float kindX = kindR - TextWidth(kKinds[int(r.kind)], 12, Font::Text), nameR = std::min(58 + TextWidth(r.name, 14, Font::Text) + 2, kindX - 16);
     TextHit(dc, r.name, 14, {58, top, nameR, top + RROW}, Ink(), r.hit, r.hitLen, Accent());
-    if (!r.sub.empty() && nameR + 10 < kindX - 16) Text(dc, r.sub, 13, Font::Text, {nameR + 10, top, kindX - 16, top + RROW}, Sub());
+    // An app's or setting's detail repeats its kind ("Application"): the kind at the right says it once.
+    if (!r.sub.empty() && r.sub != kKinds[int(r.kind)] && nameR + 10 < kindX - 16) Text(dc, r.sub, 13, Font::Text, {nameR + 10, top, kindX - 16, top + RROW}, Sub());
     return Text(dc, kKinds[int(r.kind)], 12, Font::Text, {kindX, top, kindR, top + RROW}, Sub());
   }
   const float right = CW - 92;

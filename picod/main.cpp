@@ -26,6 +26,7 @@
 #include "tray.h"
 #include "resource_ids.h"
 #include "version.h"
+#include <strsafe.h>
 
 struct DaemonState {
     HINSTANCE inst;
@@ -54,10 +55,10 @@ static const UINT_PTR kStartRetryTimer = 1;
 
 static void Notify(DWORD flags, const wchar_t* fmt, ...)
 {
-    wchar_t text[1025];   // wvsprintfW writes at most 1024 characters
+    wchar_t text[1025];   // bounded by StringCchVPrintfW
     va_list a;
     va_start(a, fmt);
-    wvsprintfW(text, fmt, a);
+    StringCchVPrintfW(text, _countof(text), fmt, a);
     va_end(a);
     if (flags == NIIF_ERROR || flags == NIIF_WARNING) LogError(L"%s", text);
     TrayBalloon(g.hwnd, flags, kTitle, text);
@@ -69,10 +70,10 @@ static void UpdateTray()
     TrayState state;
     if (g.settings.enabled && !g.hotkeyActive) {
         state = TRAY_WARNING;
-        wsprintfW(tip, L"Pico: %s unavailable", g.settings.hotkeyText);
+        StringCchPrintfW(tip, _countof(tip), L"Pico: %s unavailable", g.settings.hotkeyText);
     } else {
         state = TRAY_OK;
-        lstrcpyW(tip, L"Pico");
+        StringCchCopyW(tip, _countof(tip), L"Pico");
     }
     TraySetState(g.hwnd, state, tip);
 }
@@ -241,12 +242,12 @@ static LRESULT Status()
 static HANDLE SpawnCapture(const wchar_t* args, DWORD* pid)
 {
     wchar_t exe[MAX_PATH], cmd[MAX_PATH * 3];
-    wsprintfW(exe, L"%s\\PicoShot\\Pico.exe", PathExeDir());
-    wsprintfW(cmd, L"\"%s\" %s", exe, args);
+    StringCchPrintfW(exe, _countof(exe), L"%s\\PicoShot\\Pico.exe", PathExeDir());
+    StringCchPrintfW(cmd, _countof(cmd), L"\"%s\" %s", exe, args);
     if (PathSettingsOverridden()) {
-        lstrcatW(cmd, L" --settings \"");
-        lstrcatW(cmd, PathSettingsFile());
-        lstrcatW(cmd, L"\"");
+        StringCchCatW(cmd, _countof(cmd), L" --settings \"");
+        StringCchCatW(cmd, _countof(cmd), PathSettingsFile());
+        StringCchCatW(cmd, _countof(cmd), L"\"");
     }
     STARTUPINFOW si = { sizeof(si) };
     PROCESS_INFORMATION pi;
@@ -273,11 +274,11 @@ static void EnsureStandby()
     if (!g.settings.enabled || g.standby) return;
     if (!g.goEvent) {
         wchar_t name[64];
-        wsprintfW(name, PICOSHOT_STANDBY_EVENT_FMT, GetCurrentProcessId());
+        StringCchPrintfW(name, _countof(name), PICOSHOT_STANDBY_EVENT_FMT, GetCurrentProcessId());
         if (!(g.goEvent = CreateEventW(nullptr, FALSE, FALSE, name))) return;
     }
     wchar_t args[32];
-    wsprintfW(args, L"--standby %lu", GetCurrentProcessId());
+    StringCchPrintfW(args, _countof(args), L"--standby %lu", GetCurrentProcessId());
     g.standby = SpawnCapture(args, &g.standbyPid);
 }
 
@@ -300,7 +301,7 @@ static void Trigger()
         LARGE_INTEGER t0;
         QueryPerformanceCounter(&t0);
         wchar_t args[64];
-        wsprintfW(args, L"--capture --t0 %I64d", t0.QuadPart);
+        StringCchPrintfW(args, _countof(args), L"--capture --t0 %I64d", t0.QuadPart);
         if (!(process = SpawnCapture(args, &pid))) return;
     }
     AllowSetForegroundWindow(pid);
@@ -332,12 +333,12 @@ static void CaptureExited()
 static bool StartSelf()
 {
     wchar_t exe[MAX_PATH], cmd[MAX_PATH * 3];
-    wsprintfW(exe, L"%s\\Pico.exe", PathExeDir());
-    wsprintfW(cmd, L"\"%s\"", exe);
+    StringCchPrintfW(exe, _countof(exe), L"%s\\Pico.exe", PathExeDir());
+    StringCchPrintfW(cmd, _countof(cmd), L"\"%s\"", exe);
     if (PathSettingsOverridden()) {
-        lstrcatW(cmd, L" --settings \"");
-        lstrcatW(cmd, PathSettingsFile());
-        lstrcatW(cmd, L"\"");
+        StringCchCatW(cmd, _countof(cmd), L" --settings \"");
+        StringCchCatW(cmd, _countof(cmd), PathSettingsFile());
+        StringCchCatW(cmd, _countof(cmd), L"\"");
     }
     STARTUPINFOW si = { sizeof(si) };
     PROCESS_INFORMATION pi;
@@ -381,7 +382,7 @@ static void Restart()
 static bool HubPresent()
 {
     wchar_t exe[MAX_PATH];
-    wsprintfW(exe, L"%s\\Hub\\Pico.exe", PathExeDir());
+    StringCchPrintfW(exe, _countof(exe), L"%s\\Hub\\Pico.exe", PathExeDir());
     return GetFileAttributesW(exe) != INVALID_FILE_ATTRIBUTES;
 }
 
@@ -389,8 +390,8 @@ static bool HubPresent()
 static void OpenHub(const wchar_t* page = nullptr)
 {
     wchar_t exe[MAX_PATH], cmd[MAX_PATH + 40];
-    wsprintfW(exe, L"%s\\Hub\\Pico.exe", PathExeDir());
-    wsprintfW(cmd, page ? L"\"%s\" --page %s" : L"\"%s\"", exe, page);
+    StringCchPrintfW(exe, _countof(exe), L"%s\\Hub\\Pico.exe", PathExeDir());
+    StringCchPrintfW(cmd, _countof(cmd), page ? L"\"%s\" --page %s" : L"\"%s\"", exe, page);
     STARTUPINFOW si = { sizeof(si) };
     PROCESS_INFORMATION pi;
     if (!CreateProcessW(exe, cmd, nullptr, nullptr, FALSE, 0, nullptr, PathExeDir(), &si, &pi)) {

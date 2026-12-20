@@ -159,6 +159,16 @@ float TextWidth(std::wstring_view s, float size, Font font) {
   return m.widthIncludingTrailingWhitespace;
 }
 
+size_t TextCharAt(std::wstring_view s, float size, Font font, float x) {
+  com_ptr<IDWriteTextLayout> layout;
+  check_hresult(g_dw->CreateTextLayout(s.data(), UINT32(s.size()), Format(size, font), 10000, 100, layout.put()));
+  layout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);  // Text() leaves the shared format at any alignment
+  BOOL trailing = FALSE, inside = FALSE;
+  DWRITE_HIT_TEST_METRICS m{};
+  layout->HitTestPoint(x, 0, &trailing, &inside, &m);
+  return std::min(s.size(), size_t(m.textPosition + (trailing ? m.length : 0)));
+}
+
 void Image(DC* dc, IWICBitmapSource* bmp, D2D1_RECT_F r) {
   com_ptr<ID2D1Bitmap1> b;
   if (bmp && SUCCEEDED(dc->CreateBitmapFromWicBitmap(bmp, nullptr, b.put())))
