@@ -420,3 +420,8 @@ Speed pass (0.5.0, 2026-12-20):
 ## Web search (0.6.1)
 
 - The web result uses the default browser's own engine: "? query" for Chromium browsers, -search for Firefox ones. No browser exe (Store browser): a Google address.
+
+## Classic lists swapped (0.6.2)
+
+- First page: the Start menu folder tree. "Show recent apps" adds the most used apps above it; off by default since settings version 4.
+- "All apps" (was "All programs") is the flat A to Z list.

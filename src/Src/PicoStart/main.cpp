@@ -82,8 +82,7 @@ struct Hot {
 };
 struct Row {
   D2D1_RECT_F r;    // All apps list coordinates, before scrolling
-  Entry const* e;   // in g.apps or g.tree; the rows are rebuilt whenever those are
-  Node* folder = nullptr;  // Classic: a Start menu folder, which opens in place
+  Entry const* e;   // in g.apps; the rows are rebuilt whenever that is
 };
 struct Loaded {
   std::vector<Entry> apps, recent;
@@ -208,7 +207,7 @@ static float ContentY() { return Top() ? PAD + BAR + GAP : PAD; }  // content to
 static float FooterY() { return Classic() ? PAD + CH + GAP : PAD + CH + GAP + BAR + GAP; }
 static float SearchY() { return Top() ? PAD : Classic() ? FooterY() + (FOOT - BAR) / 2 : PAD + CH + GAP; }  // search bar top
 static float PrefTop() { return ContentY() + 38; }                   // settings list top
-static float HomeViewH() { return CH - LROW - 10; }                 // Classic's program list, above the All programs row
+static float HomeViewH() { return CH - LROW - 10; }                 // Classic's program list, above the All apps row
 
 // ---- colors
 
@@ -823,7 +822,7 @@ static void Context(bool keyboard) {  // right-click, the Menu key or Shift+F10
   if (g.hot >= 0 && g.hots[g.hot].menu) {
     auto menu = g.hots[g.hot].menu;
     menu();
-  } else if (g.row >= 0 && !g.rows[g.row].folder) {
+  } else if (g.row >= 0) {
     AppMenu(g.rows[g.row].e->target, keyboard);
   }
 }
@@ -861,9 +860,7 @@ static void PaintList(DC* dc) {  // the whole list; scrolling moves the surface
     const auto r = row.r;
     const float mid = (r.top + r.bottom) / 2;
     Image(dc, row.e->icon.get(), {r.left + 11, mid - 10, r.left + 31, mid + 10});
-    Text(dc, row.e->name, 13, Font::Text, {r.left + 46, r.top, r.right - (row.folder ? 30 : 8), r.bottom}, Ink());
-    if (row.folder)  // open folders point down
-      Text(dc, row.folder->open ? L"\xE70D" : L"\xE76C", 9, Font::Icon, {r.right - 28, r.top, r.right - 12, r.bottom}, Sub(), DWRITE_TEXT_ALIGNMENT_CENTER);
+    Text(dc, row.e->name, 13, Font::Text, {r.left + 46, r.top, r.right - 8, r.bottom}, Ink());
   }
 }
 
@@ -1372,21 +1369,16 @@ static wchar_t Initial(std::wstring const& s) {
   return iswalpha(c) ? c : L'#';
 }
 
-static void TreeRows(std::vector<Node>& nodes, float indent, float& y) {  // Classic: open folders list their contents below
-  for (auto& n : nodes) {
-    g.rows.push_back({{indent, y + 2, LW - 8, y + LROW - 2}, &n.e, n.folder ? &n : nullptr});
-    y += LROW - 2;
-    if (n.folder && n.open) TreeRows(n.kids, indent + 18, y);
-  }
-}
-
-// Lays out the rows and paints them into the list container. Runs at Build() and when a Classic folder opens or closes.
+// Lays out the rows and paints them into the list container.
 static void FillList() {
   g.rows.clear();
   g.letters.clear();
   float y = 0;
-  if (Classic()) {
-    TreeRows(g.tree, 0, y);
+  if (Classic()) {  // one column, A to Z
+    for (auto& e : g.apps) {
+      g.rows.push_back({{0, y + 2, LW - 8, y + LROW - 2}, &e});
+      y += LROW - 2;
+    }
   } else {  // grouped by first letter: letter column 30 wide, then 2 columns of LROW high rows
     const float colW = (LW - 38 - 2) / 2;
     for (size_t i = 0, j; i < g.apps.size(); i = j) {
@@ -1419,7 +1411,7 @@ static void FillList() {
 
 static void BuildAll(wuc::ContainerVisual const& page) {
   Place(page, Paint(LW, 30, g.scale, [](DC* dc) {
-          Text(dc, Classic() ? L"All programs" : L"All apps", 14, Font::Semibold, {8, 0, LW / 2, 30}, Ink());
+          Text(dc, L"All apps", 14, Font::Semibold, {8, 0, LW / 2, 30}, Ink());
           HeaderButton(dc, L"Back", L"\xE76B", true, LW);
         }),
         0, 0);
@@ -1438,23 +1430,31 @@ static bool Collapse(std::vector<Node>& nodes) {  // closes every folder; true i
   return any;
 }
 
-static void OpenRow(size_t i) {  // launches the row's app, or opens or closes its Classic folder in place
-  Row const row = g.rows[i];
-  if (!row.folder) {
-    Launch(row.e->target);
-    return Hide();
+static void OpenRow(size_t i) {
+  Launch(g.rows[i].e->target);
+  Hide();
+}
+
+// The Start menu folders on Classic's first page: each with its indent; an open folder lists its contents below.
+static void TreeRows(std::vector<Node>& nodes, float indent, std::vector<std::pair<Node*, float>>& out) {
+  for (auto& n : nodes) {
+    out.push_back({&n, indent});
+    if (n.folder && n.open) TreeRows(n.kids, indent + 18, out);
   }
-  row.folder->open = !row.folder->open;
+}
+
+static void ToggleFolder(Node* n) {  // the rows above stay, so the highlight keeps its place
+  const int at = g.hot;
   const bool ring = g.ring;
-  FillList();  // the rows above stay, so row i is still this folder
-  g.row = -1;
-  SetHover(-1, int(i));
+  n->open = !n->open;
+  Build();
+  if (at >= 0 && at < int(g.hots.size())) SetHover(at, -1);
   if (ring) SetRing(true);
 }
 
-// Classic's first page, as in Windows 7 and StartAllBack: no pins and no recent files. The most used programs, then every
-// other program A to Z, in one scrolling list above All programs. Most used: Windows' UserAssist run counts, plus apps opened
-// from PicoStart (Windows does not count those on every PC). A new PC with few counts starts with a few standard tools.
+// Classic's first page: the most used programs, if wanted, then the Start menu's folders and programs, in one scrolling list
+// above All apps (every program A to Z). Most used: Windows' UserAssist run counts, plus apps opened from PicoStart (Windows
+// does not count those on every PC). A new PC with few counts starts with a few standard tools.
 // shortcut: the standard tools are matched by English name, like kDefaultPins.
 constexpr wchar_t const* kClassicTools[] = {L"Notepad",     L"Task Manager",   L"Paint",          L"Command Prompt", L"Character Map",
                                             L"Snipping Tool", L"Windows PowerShell", L"Registry Editor", L"Calculator", L"File Explorer"};
@@ -1487,7 +1487,7 @@ static std::vector<int> MostUsed() {
 
 static void BuildClassicHome(wuc::ContainerVisual const& page) {
   const float pitch = LROW + 2, rowH = LROW;
-  const float allY = CH - rowH;  // the All programs row
+  const float allY = CH - rowH;  // the All apps row
   const float view = HomeViewH();
   const size_t fit = size_t(view / pitch);
   std::vector<int> shown;
@@ -1499,25 +1499,27 @@ static void BuildClassicHome(wuc::ContainerVisual const& page) {
         break;
       }
   if (shown.size() > fit) shown.resize(fit);
-  const size_t used = shown.size();  // a line sets these apart from the rest
-  std::vector<bool> listed(g.apps.size());
-  for (int i : shown) listed[i] = true;
-  for (size_t i = 0; i < g.apps.size(); ++i)
-    if (!listed[i]) shown.push_back(int(i));
+  const size_t used = shown.size();  // a line sets these apart from the folders
+  std::vector<std::pair<Node*, float>> rows;
+  TreeRows(g.tree, 0, rows);
+  const size_t count = used + rows.size();
   auto top = [pitch, used](size_t k) { return k * pitch + (used && k >= used ? 10 : 0); };
-  g.homeH = shown.empty() ? 0 : top(shown.size() - 1) + rowH;
+  g.homeH = count ? top(count - 1) + rowH : 0;
   auto clip = g.comp.CreateContainerVisual();
   clip.Size({LW, view});
   clip.Clip(g.comp.CreateInsetClip());
   // shortcut: one surface holds the whole list, cut at 16000 px like All apps; virtualize if someone has more
   g.homeList = Paint(LW, std::clamp(g.homeH, 1.f, 16000 / g.scale), g.scale, [&](DC* dc) {
-    for (size_t k = 0; k < shown.size(); ++k) {
-      Entry const& e = g.apps[shown[k]];
-      const float y = top(k);
-      Image(dc, e.icon.get(), {10, y + rowH / 2 - 12, 34, y + rowH / 2 + 12});
-      Text(dc, e.name, 13, Font::Text, {46, y, LW - 8, y + rowH}, Ink());
+    for (size_t k = 0; k < count; ++k) {
+      Node const* n = k < used ? nullptr : rows[k - used].first;
+      Entry const& e = n ? n->e : g.apps[shown[k]];
+      const float y = top(k), x = n ? rows[k - used].second : 0;
+      Image(dc, e.icon.get(), {x + 10, y + rowH / 2 - 12, x + 34, y + rowH / 2 + 12});
+      Text(dc, e.name, 13, Font::Text, {x + 46, y, LW - (n && n->folder ? 30 : 8), y + rowH}, Ink());
+      if (n && n->folder)  // open folders point down
+        Text(dc, n->open ? L"\xE70D" : L"\xE76C", 9, Font::Icon, {LW - 28, y, LW - 12, y + rowH}, Sub(), DWRITE_TEXT_ALIGNMENT_CENTER);
     }
-    if (used && shown.size() > used) Fill(dc, {10, top(used) - 6, LW - 10, top(used) - 5}, 0, Stroke());
+    if (used && count > used) Fill(dc, {10, top(used) - 6, LW - 10, top(used) - 5}, 0, Stroke());
   });
   Place(clip, g.homeList, 0, 0);
   if (g.homeH > view) {
@@ -1533,18 +1535,21 @@ static void BuildClassicHome(wuc::ContainerVisual const& page) {
           const float y = allY - view;
           Fill(dc, {10, y - 6, LW - 10, y - 5}, 0, Stroke());
           Text(dc, L"\xE76C", 9, Font::Icon, {12, y, 28, y + rowH}, Ink(), DWRITE_TEXT_ALIGNMENT_CENTER);
-          Text(dc, L"All programs", 13, Font::Semibold, {36, y, LW - 8, y + rowH}, Ink());
+          Text(dc, L"All apps", 13, Font::Semibold, {36, y, LW - 8, y + rowH}, Ink());
         }),
         0, view);
   const float cy = ContentY();
-  for (size_t k = 0; k < shown.size(); ++k) {
-    Entry const& e = g.apps[shown[k]];
-    Hot& h = AddHot({PAD, cy + top(k), PAD + LW, cy + top(k) + rowH}, 16, Home, Opener(e.target));
+  for (size_t k = 0; k < count; ++k) {
+    Node* n = k < used ? nullptr : rows[k - used].first;
+    Entry const& e = n ? n->e : g.apps[shown[k]];
+    const bool folder = n && n->folder;
+    Hot& h = AddHot({PAD, cy + top(k), PAD + LW, cy + top(k) + rowH}, 16, Home,
+                    folder ? std::function<void()>([n] { ToggleFolder(n); }) : Opener(e.target));
     h.scrolls = true;
-    h.name = e.name;
-    h.menu = [t = e.target] { AppMenu(t, g.ring); };
+    h.name = folder ? e.name + L", folder" : e.name;
+    if (!folder) h.menu = [t = e.target] { AppMenu(t, g.ring); };
   }
-  AddHot({PAD, cy + allY, PAD + LW, cy + allY + rowH}, 16, Home, [] { ShowPage(All); }).name = L"All programs";
+  AddHot({PAD, cy + allY, PAD + LW, cy + allY + rowH}, 16, Home, [] { ShowPage(All); }).name = L"All apps";
   SetHomeScroll(g.homeScroll);
   g.tiles.clear();
   g.slots.clear();
@@ -1638,7 +1643,7 @@ static void BuildPrefs(wuc::ContainerVisual const& page) {
   };
   // Each layout lists only what it has.
   if (Classic())
-    items.push_back(toggle(L"\xE823", L"Most used apps first", L"Off: every app from A to Z", &Settings::mostUsed));
+    items.push_back(toggle(L"\xE823", L"Show recent apps", L"Most used, above the folders", &Settings::mostUsed));
   else
     items.insert(items.end(), {choice(L"\xE721", L"Search bar position", L"Above or below the content", {L"Top", L"Bottom"}, g.set.top ? 0 : 1,
                                       [](int i) {
@@ -1847,7 +1852,7 @@ static void BuildSide(wuc::ContainerVisual const& panel) {
       {L"\xE714", L"Videos", L"shell:My Video"},          {L"\xE977", L"This PC", L"shell:MyComputerFolder"},
       {L"\xE713", L"Windows Settings", L"ms-settings:"}, {L"\xE756", L"Run...", L"shell:::{2559a1f3-21d7-11d4-bdaf-00c04f60b9f0}"}};
   const float x0 = PAD + LW + 10, sw = CW - LW - 10, cy = ContentY(), top = 54;
-  const float pitch = (CH - top - 8) / std::size(kPlaces);  // the card ends level with the All programs row, rows spread evenly
+  const float pitch = (CH - top - 8) / std::size(kPlaces);  // the card ends level with the All apps row, rows spread evenly
   const D2D1_RECT_F user{0, 0, sw, 46}, av{3, 3, 43, 43};
   const float cardH = CH - top;
   g.side = Paint(sw, CH, g.scale, [&](DC* dc) {
@@ -2274,12 +2279,10 @@ static void Show(HMONITOR mon = nullptr) {  // the Start button's monitor; the c
     g.dirty = true;
   }
   g.scroll = 0;
-  const bool folded = Collapse(g.tree);  // Classic folders open again closed, as in Windows 7
-  if (g.dirty) {
+  if (Collapse(g.tree) || g.dirty) {  // Classic folders open again closed, as in Windows 7
     g.page = Home;
     Build();
   } else {
-    if (folded && g.built[All]) FillList();
     ListScroll(0, false);
     if (g.page != Home) ShowPage(Home, false);
   }
@@ -2405,7 +2408,7 @@ struct Access : IAccessible {
     }
     i -= g.hots.size();
     if (i < g.rows.size()) {
-      out = {g.rows[i].e->name + (g.rows[i].folder ? L", folder" : L""), L"", ROLE_SYSTEM_LISTITEM, -1, Move(g.rows[i].r, PAD, ContentY() + LIST_Y - g.scroll),
+      out = {g.rows[i].e->name, L"", ROLE_SYSTEM_LISTITEM, -1, Move(g.rows[i].r, PAD, ContentY() + LIST_Y - g.scroll),
              g.shown && !g.popup && Visible() == All};
       return true;
     }
@@ -2680,7 +2683,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_TIMER:
       if (wp == 7) KillTimer(hwnd, 7), StartLoad();  // reloads apps and recent files, then rebuilds; no polling
       if (wp == 8 && (KillTimer(hwnd, 8), !g.shown && !g.closing)) {
-        if (g.built[All] || g.built[Find] || g.built[Prefs]) g.page = Home, Build();  // only Home stays drawn while closed
+        if (Collapse(g.tree) | g.built[All] | g.built[Find] | g.built[Prefs]) g.page = Home, Build();  // only Home stays drawn while closed
         GfxTrim();
         HeapCompact(GetProcessHeap(), 0);
         Trim();

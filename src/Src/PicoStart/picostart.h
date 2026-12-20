@@ -54,7 +54,7 @@ struct Entry {
 };
 std::vector<Entry> LoadApps(std::vector<Entry> const& old, int iconPx);  // reuses old icons by target
 std::vector<Entry> LoadRecent(size_t count, int iconPx);
-// Classic's All programs, as in Windows 7: the Start menu's Programs folders (the user's and all users', merged), shortcuts
+// Classic's first page, as in Windows 7: the Start menu's Programs folders (the user's and all users', merged), shortcuts
 // before folders, each A to Z, with Store apps (packaged `apps`) among the top-level shortcuts. Reuses old icons by target.
 struct Node {
   Entry e;  // a folder's target is its path
@@ -120,7 +120,7 @@ struct Settings {
   bool compact = false;    // Compact view: less padding, like File Explorer's compact mode
   bool underline = true;   // the accent line under the search box
   bool recent = true, top = true, files = true, settings = true;
-  bool mostUsed = true;    // Classic: the most used apps lead the first page; off: every app A to Z
+  bool mostUsed = false;   // Classic: most used apps lead the first page, above the folders
   // Footer power buttons; with none on (the default, in both layouts), one button opens the power menu.
   bool pLock = false, pSignOut = false, pSleep = false, pHibernate = false, pRestart = false, pShutDown = false;
   bool enabled = false;  // PicoStart replaces the Windows Start menu; off until the user turns it on from the tray
