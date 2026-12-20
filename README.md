@@ -101,4 +101,4 @@ Created by **[neonekki](https://github.com/neonekki)**.
 
 ## License
 
-[MIT](LICENSE) with one extra line: **anyone may use, change and share Pico, but must credit neonekki as the original author** and keep the copyright notice. Third-party parts keep their own licenses, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+[PolyForm Noncommercial 1.0.0](LICENSE): **anyone may use, change and share Pico for free, but not for commercial purposes**, and must pass on the license and the `Required Notice` line that credits neonekki. For commercial use, ask neonekki. Third-party parts keep their own licenses, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

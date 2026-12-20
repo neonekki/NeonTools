@@ -40,4 +40,4 @@ THE SOFTWARE.
 
 ## TaskbarLite
 
-PicoBar descends from TaskbarLite, also written by neonekki. TaskbarLite's public repository stays GPLv3. This copy is relicensed to MIT by its author.
+PicoBar descends from TaskbarLite, also written by neonekki. TaskbarLite's public repository stays GPLv3. This copy is relicensed by its author under Pico's license, PolyForm Noncommercial 1.0.0.

@@ -17,4 +17,4 @@ See [docs/BUILD.md](docs/BUILD.md). Architecture: [docs/ARCHITECTURE.md](docs/AR
 
 ## License
 
-MIT, credit to neonekki required. See [LICENSE](LICENSE).
+PolyForm Noncommercial 1.0.0: free to use, change and share for noncommercial purposes. See [LICENSE](LICENSE).

@@ -54,4 +54,4 @@ Tests outside the root build: `apps/picobar/tests/settings_test.cpp` and `apps/p
 ## Status and license
 
 - The project is public and alpha. "Pico" is a working name, not final branding; keep names in one place where possible so a rename stays cheap.
-- License: MIT plus a credit line for neonekki (`LICENSE`). Credit Open-Shell as PicoStart's origin in `THIRD_PARTY_NOTICES.md`.
+- License: PolyForm Noncommercial 1.0.0 (`LICENSE`, its `Required Notice` line credits neonekki); no commercial use without the author's permission. Versions before this change were MIT. Credit Open-Shell as PicoStart's origin in `THIRD_PARTY_NOTICES.md`.

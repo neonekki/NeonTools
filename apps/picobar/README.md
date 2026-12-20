@@ -2,7 +2,8 @@
 
 The Pico taskbar app: taskbar color and opacity, the 1px separator line along its top edge,
 the hover-preview background and the right-click menus. It grew out of TaskbarLite, whose public
-GPLv3 repo stays as it was; this copy is part of Pico and is MIT licensed.
+GPLv3 repo stays as it was; this copy is part of Pico and is under
+Pico's license, PolyForm Noncommercial 1.0.0.
 
 Picod runs `TaskbarLite.exe --apply --picod` when PicoBar is turned on, at login and after
 Explorer restarts. It reads `%APPDATA%\PicoBar\settings.ini`, applies the look and exits.
