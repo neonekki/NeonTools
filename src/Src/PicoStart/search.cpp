@@ -5,6 +5,8 @@
 #include <atldbcli.h>
 #include <searchapi.h>
 #include <shlobj.h>
+#include <shlwapi.h>
+#pragma comment(lib, "shlwapi.lib")
 #include <algorithm>
 #include <cmath>
 #include <condition_variable>
@@ -370,7 +372,7 @@ std::vector<Result> Search(std::wstring_view query, Chip chip, std::vector<Entry
     for (size_t i = 0; i < found.size() && out.size() < cap; ++i)
       if (lead[i] == pass) out.push_back(std::move(found[i].r));
   if (chip == ChipAll)
-    out.push_back({Kind::Web, L"Search the web for \"" + q + L"\"", L"Opens your browser", L"https://www.bing.com/search?q=" + UrlEncode(q)});
+    out.push_back({Kind::Web, L"Search the web for \"" + q + L"\"", L"Opens your browser", q});
   return out;
 }
 
@@ -419,6 +421,33 @@ static void RunTask(std::wstring const& id) {
   });
 }
 
+// One command line argument: CommandLineToArgvW's rules for quotes and the backslashes before them.
+static std::wstring Quote(std::wstring_view s) {
+  std::wstring out = L"\"";
+  size_t slashes = 0;
+  for (wchar_t c : s) {
+    if (c == L'"') out.append(slashes + 1, L'\\');
+    slashes = c == L'\\' ? slashes + 1 : 0;
+    out += c;
+  }
+  return out.append(slashes, L'\\') + L'"';
+}
+
+// Searches with the default browser's own engine: "? query" in Chromium browsers, -search in Firefox ones. Windows has no
+// API for the engine itself. Without a browser exe (a Store browser), a Google address goes to whatever opens https.
+static void SearchWeb(std::wstring const& q) {
+  wchar_t exe[MAX_PATH];
+  DWORD n = MAX_PATH;
+  if (FAILED(AssocQueryStringW(ASSOCF_IS_PROTOCOL, ASSOCSTR_EXECUTABLE, L"https", L"open", exe, &n)))
+    return Launch(L"https://www.google.com/search?q=" + UrlEncode(q));
+  std::wstring name = Lower(exe);
+  name = name.substr(name.find_last_of(L'\\') + 1);
+  bool gecko = false;
+  for (auto g : {L"firefox.exe", L"librewolf.exe", L"waterfox.exe", L"floorp.exe", L"zen.exe"}) gecko |= name == g;
+  const std::wstring args = gecko ? L"-search " + Quote(q) : Quote(L"? " + q);
+  ShellExecuteW(nullptr, nullptr, exe, args.c_str(), nullptr, SW_SHOWNORMAL);
+}
+
 void Run(Result const& r) {
   if (r.kind == Kind::Calc) {  // Enter copies the result
     if (!OpenClipboard(nullptr)) return;
@@ -430,6 +459,8 @@ void Run(Result const& r) {
       if (!SetClipboardData(CF_UNICODETEXT, mem)) GlobalFree(mem);
     }
     CloseClipboard();
+  } else if (r.kind == Kind::Web) {
+    SearchWeb(r.target);
   } else if (r.kind == Kind::Power) {
     DoPower(Power(std::stoi(r.target)));
   } else if (r.kind == Kind::Run && !IsLocation(r.target)) {
@@ -639,6 +670,7 @@ int SelfCheck() {
   check(Search(L"code", ChipApps, std::vector<Entry>(99, Entry{L"Code"}), {}).size() == 60);
   check(NameMatches(L"My Report.pdf", L" rep ") && !NameMatches(L"Prepare.txt", L"rep"));
   check(UrlEncode(L"a b&c") == L"a%20b%26c");
+  check(Quote(L"a \"b\" c\\") == L"\"a \\\"b\\\" c\\\\\"");
   check(TypeOf(L"x\\clip.MP4") == L"Video" && TypeOf(L"x\\a.png") == L"Image" && TypeOf(L"x\\noext") == L"File");
   check(TypeOf(L"x\\a.c") == L"Code" && TypeOf(L"x\\a.cs") == L"Code" && TypeOf(L"C:\\Windows") == L"Folder");
   std::vector<Result> fs(3, Result{Kind::File, L"Shot.png", L"Image", L"x"});

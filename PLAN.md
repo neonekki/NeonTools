@@ -416,3 +416,7 @@ Speed pass (0.5.0, 2026-12-20):
 - Settings groups: Layout, Appearance, Search, Power. Each layout lists only its own rows: Classic has "Most used apps first", Modern has "Search bar position" and "Show recent items". The six power toggles are one row of round buttons.
 - "Most used apps first" off (`mostUsed`): Classic's first page lists every app A to Z. All programs still opens the folder tree.
 - Cascade is back as the fourth animation style. It was removed in 0.5.0 and the user asked for it again.
+
+## Web search (0.6.1)
+
+- The web result uses the default browser's own engine: "? query" for Chromium browsers, -search for Firefox ones. No browser exe (Store browser): a Google address.
