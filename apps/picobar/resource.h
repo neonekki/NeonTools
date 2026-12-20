@@ -1,0 +1,31 @@
+#ifndef TASKBARLITE_RESOURCE_H
+#define TASKBARLITE_RESOURCE_H
+
+#define IDD_SETUP               101
+
+#define IDC_NOTE                1001
+#define IDC_PREVIEW_GROUP       1002
+#define IDC_PREVIEW_CLEAR       1003
+#define IDC_STARTUP             1009
+
+#define IDC_TASKBAR_GROUP       1010
+#define IDC_TASKBAR_CLEAR       1011
+#define IDC_TASKBAR_COLOR       1012
+#define IDC_TASKBAR_COLOR_EDIT  1013
+#define IDC_TASKBAR_COLOR_PICK  1014
+#define IDC_SEPARATOR           1015
+#define IDC_OPACITY_LABEL       1016
+#define IDC_OPACITY_EDIT        1017
+#define IDC_OPACITY_SUFFIX      1018
+#define IDC_PREVIEW_GRAY        1019
+#define IDC_PREVIEW_COLOR       1020
+#define IDC_PREVIEW_COLOR_EDIT  1021
+#define IDC_PREVIEW_COLOR_PICK  1022
+#define IDC_PREVIEW_OPACITY_LABEL 1023
+#define IDC_PREVIEW_OPACITY_EDIT  1024
+#define IDC_PREVIEW_OPACITY_SUFFIX 1025
+#define IDC_MODE_GROUP          1026
+#define IDC_FULL_MODE           1027
+#define IDC_MODE_LITE           1028
+
+#endif

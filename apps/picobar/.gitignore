@@ -1,0 +1,23 @@
+# build output
+*.exe
+*.dll
+*.obj
+*.lib
+*.exp
+*.pdb
+*.ilk
+*.res
+vs_path.tmp
+
+# tooling
+.freebuff/
+
+# linker byproduct of the dialog manifest
+*.manifest
+Setup/x64/
+Setup/TaskbarLiteSetup/
+Setup/TaskbarLite.*/
+Setup/ClearTas.*/
+Setup/obj/
+
+dist/
