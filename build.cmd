@@ -20,6 +20,8 @@ for %%f in (
   "apps\picobar\TaskbarLite.exe" "apps\picobar\TaskbarLiteTap.dll"
 ) do copy /y "%~dp0%%~f" "%DIST%\" >nul || (echo could not copy %%~f & exit /b 1)
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0hub\stage.ps1" -Dest "%DIST%\Hub" || (echo could not copy the Hub & exit /b 1)
+call "%~dp0installer\build.cmd" "%DIST%" || (echo installer build failed & exit /b 1)
 echo.
 echo Pico: %DIST%
+echo Installer: %~dp0out\PicoSetup.exe
 echo ALL_BUILD_OK

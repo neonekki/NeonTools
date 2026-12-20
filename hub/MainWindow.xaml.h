@@ -15,6 +15,7 @@ namespace winrt::PicoHub::implementation
         void ShowHome();
         void ShowApp(HubApp const& app);
         void ShowAbout();
+        winrt::fire_and_forget CheckUpdates(winrt::Microsoft::UI::Xaml::Controls::TextBlock status);
         winrt::Microsoft::UI::Xaml::UIElement EnabledSwitch(HubApp const& app);
         winrt::Microsoft::UI::Xaml::UIElement Setting(HubApp const& app, winrt::Windows::Data::Json::JsonObject const& item,
                                                       std::wstring const& current);

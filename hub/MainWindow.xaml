@@ -12,7 +12,7 @@
             <NavigationViewItem Content="PicoStart" Tag="picostart" />
             <NavigationViewItem Content="PicoShot" Tag="picoshot" />
             <NavigationViewItem Content="PicoBar" Tag="picobar" />
-            <NavigationViewItem Content="About" Tag="about" />
+            <NavigationViewItem Content="About and updates" Tag="about" />
         </NavigationView.MenuItems>
         <ScrollViewer>
             <StackPanel x:Name="Body" Spacing="12" Padding="32,24,32,32" MaxWidth="760" HorizontalAlignment="Left" />

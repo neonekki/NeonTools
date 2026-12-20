@@ -10,8 +10,10 @@
 #include "MainWindow.xaml.g.hpp"
 #endif
 
+#include <algorithm>
 #include <cmath>
 #include "resource.h"
+#include "../installer/version.h"
 #include "ini.h"
 #include "../apps/picoshot/src/common/protocol.h"
 
@@ -134,6 +136,38 @@ static bool IsColor(std::wstring const& v)
     for (size_t i = 1; i < 7; ++i)
         if (!iswxdigit(v[i])) return false;
     return true;
+}
+
+// ---- updates ----
+// The latest release of the public releases repo: PicoSetup.exe and SHA256SUMS.txt, tagged v<version>.
+static const wchar_t kLatestRelease[] = L"https://api.github.com/repos/Synergy-Tweaks/Pico-releases/releases/latest";
+static const wchar_t kVersion[] = L"" PICO_VERSION_STR;
+
+static bool Newer(std::wstring const& tag, std::wstring const& have)
+{
+    unsigned a[3]{}, b[3]{};
+    swscanf_s(tag.c_str() + (tag.starts_with(L"v") ? 1 : 0), L"%u.%u.%u", &a[0], &a[1], &a[2]);
+    swscanf_s(have.c_str(), L"%u.%u.%u", &b[0], &b[1], &b[2]);
+    return std::lexicographical_compare(b, b + 3, a, a + 3);
+}
+
+// SHA256SUMS.txt lines are "<hex>  <file name>", as sha256sum writes them.
+static std::wstring ListedHash(std::wstring const& sums, std::wstring const& name)
+{
+    size_t at = 0;
+    while (at < sums.size()) {
+        size_t end = sums.find(L'\n', at);
+        if (end == std::wstring::npos) end = sums.size();
+        std::wstring line = sums.substr(at, end - at);
+        if (!line.empty() && line.back() == L'\r') line.pop_back();
+        const size_t space = line.find(L' '), name0 = line.find_first_not_of(L" *", space);
+        if (space == 64 && name0 != std::wstring::npos && line.substr(name0) == name) {
+            for (auto& c : line) c = towlower(c);
+            return line.substr(0, 64);
+        }
+        at = end + 1;
+    }
+    return L"";
 }
 
 static std::wstring FileVersion(std::wstring const& path)
@@ -381,6 +415,91 @@ namespace winrt::PicoHub::implementation
         body.Append(Text(L"Picod " + FileVersion(dir + L"\\Picod.exe")));
         for (auto const& app : kApps)
             body.Append(Text(std::wstring(app.name) + L" " + FileVersion(dir + L"\\" + app.exe)));
-        body.Append(Text(L"Update checks come with the installer."));
+
+        TextBlock status = Text(L"");
+        body.Append(LinkButton(L"Check for updates", [this, status] { CheckUpdates(status); }));
+        body.Append(status);
+    }
+
+    // Asks before installing. The installer is checked against SHA256SUMS.txt from the same release,
+    // which catches a damaged download; it proves nothing about who built it (the files are unsigned).
+    fire_and_forget MainWindow::CheckUpdates(TextBlock status)
+    {
+        auto lifetime = get_strong();
+        namespace http = Windows::Web::Http;
+        using Windows::Foundation::Uri;
+        status.Text(L"Checking...");
+        try {
+            http::HttpClient client;
+            client.DefaultRequestHeaders().UserAgent().ParseAdd(hstring(L"PicoHub/") + kVersion);
+            client.DefaultRequestHeaders().Accept().ParseAdd(L"application/vnd.github+json");
+            const auto release = json::JsonObject::Parse(co_await client.GetStringAsync(Uri{ kLatestRelease }));
+            const std::wstring tag = release.GetNamedString(L"tag_name").c_str();
+            if (!Newer(tag, kVersion)) {
+                status.Text(L"Pico " + std::wstring(kVersion) + L" is the latest version.");
+                co_return;
+            }
+            hstring exeUrl, sumsUrl;
+            for (auto const& a : release.GetNamedArray(L"assets")) {
+                const auto asset = a.GetObject();
+                if (asset.GetNamedString(L"name") == L"PicoSetup.exe") exeUrl = asset.GetNamedString(L"browser_download_url");
+                if (asset.GetNamedString(L"name") == L"SHA256SUMS.txt") sumsUrl = asset.GetNamedString(L"browser_download_url");
+            }
+            if (exeUrl.empty() || sumsUrl.empty()) {
+                status.Text(L"Release " + tag + L" has no PicoSetup.exe or SHA256SUMS.txt.");
+                co_return;
+            }
+
+            ContentDialog ask;
+            ask.XamlRoot(Content().XamlRoot());
+            ask.Title(box_value(L"Pico " + tag + L" is available"));
+            ScrollViewer notes;
+            notes.MaxHeight(320);
+            notes.Content(Text(release.GetNamedString(L"body", L"").c_str()));
+            ask.Content(notes);
+            ask.PrimaryButtonText(L"Install");
+            ask.CloseButtonText(L"Not now");
+            ask.DefaultButton(ContentDialogButton::Primary);
+            if (co_await ask.ShowAsync() != ContentDialogResult::Primary) {
+                status.Text(L"");
+                co_return;
+            }
+
+            status.Text(L"Downloading " + tag + L"...");
+            const std::wstring sums = (co_await client.GetStringAsync(Uri{ sumsUrl })).c_str();
+            const auto exe = co_await client.GetBufferAsync(Uri{ exeUrl });
+            namespace crypto = Windows::Security::Cryptography;
+            const auto sha = crypto::Core::HashAlgorithmProvider::OpenAlgorithm(crypto::Core::HashAlgorithmNames::Sha256());
+            const std::wstring got = crypto::CryptographicBuffer::EncodeToHexString(sha.HashData(exe)).c_str();
+            const std::wstring want = ListedHash(sums, L"PicoSetup.exe");
+            if (want.empty() || _wcsicmp(got.c_str(), want.c_str())) {
+                status.Text(L"The download does not match its SHA256 in SHA256SUMS.txt. Nothing was installed.");
+                co_return;
+            }
+
+            wchar_t temp[MAX_PATH];
+            GetTempPathW(MAX_PATH, temp);
+            const std::wstring dir = std::wstring(temp) + L"PicoUpdate", path = dir + L"\\PicoSetup.exe";
+            CreateDirectoryW(dir.c_str(), nullptr);
+            com_array<uint8_t> bytes;
+            crypto::CryptographicBuffer::CopyToByteArray(exe, bytes);
+            HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+            DWORD wrote = 0;
+            const bool saved = f != INVALID_HANDLE_VALUE && WriteFile(f, bytes.data(), bytes.size(), &wrote, nullptr) && wrote == bytes.size();
+            if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
+            if (!saved) {
+                status.Text(L"Could not save the installer to " + path + L".");
+                co_return;
+            }
+            SHELLEXECUTEINFOW sei{ sizeof sei };
+            sei.lpVerb = L"runas";
+            sei.lpFile = path.c_str();
+            sei.lpParameters = L"/update";
+            sei.nShow = SW_SHOWNORMAL;
+            status.Text(ShellExecuteExW(&sei) ? L"Installing. The Hub closes and opens again when it is done."
+                                              : L"The update needs admin rights and was not installed.");
+        } catch (hresult_error const& e) {
+            status.Text(L"Could not check for updates: " + std::wstring(e.message().c_str()));
+        }
     }
 }
