@@ -17,7 +17,9 @@ Private monorepo for the Pico suite. Plan and owner decisions: `docs/PLAN.md`.
 
 ## Build
 
-`build.cmd` at the root builds all three apps and runs PicoShot's unit tests. It needs Visual Studio 2022 with the C++ x64 tools, CMake and Ninja. It copies every binary into `out\Pico` (the install layout) and prints `ALL_BUILD_OK` on success. Run `out\Pico\Picod.exe` to try the suite; `Picod.exe --uninstall` quits it and removes its Run value.
+`build.cmd` at the root builds all three apps and runs PicoShot's unit tests. It needs Visual Studio 2022 with the C++ x64 tools, CMake and Ninja. It copies every binary into `out\Pico` (the install layout) and prints `ALL_BUILD_OK` on success. Run `out\Pico\Pico.exe` (Picod) to try the suite; `Pico.exe --uninstall` quits it and removes its Run value.
+
+Install layout: every process is named `Pico.exe`, in the root (Picod) or its app folder (`PicoStart\`, `PicoShot\`, `PicoBar\`, `Hub\`). Task Manager groups processes by exe name, so this gives one collapsible Pico group; each row shows the exe's FileDescription. The AppUserModelID alone did not group them. Keep new processes on this rule.
 
 ## Settings files
 

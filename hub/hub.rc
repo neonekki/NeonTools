@@ -22,7 +22,7 @@ BEGIN
       VALUE "FileVersion", PICO_VERSION_STR
       VALUE "ProductName", "Pico"
       VALUE "ProductVersion", PICO_VERSION_STR
-      VALUE "OriginalFilename", "PicoHub.exe"
+      VALUE "OriginalFilename", "Pico.exe"
       VALUE "LegalCopyright", "All rights reserved"
     END
   END

@@ -14,7 +14,7 @@ bool StartupApply(bool enable)
     bool ok;
     if (enable) {
         wchar_t want[MAX_PATH + 32];
-        wsprintfW(want, L"\"%s\\Picod.exe\"", PathExeDir());
+        wsprintfW(want, L"\"%s\\Pico.exe\"", PathExeDir());
         wchar_t have[MAX_PATH + 32];
         DWORD size = sizeof(have), type = 0;
         LSTATUS st = RegQueryValueExW(key, kValue, nullptr, &type, (BYTE*)have, &size);

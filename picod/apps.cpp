@@ -68,7 +68,7 @@ bool AppsStartLaunch(const wchar_t* args)
     wchar_t full[128];
     wsprintfW(full, L"-child %s", args);
     DWORD pid = 0;
-    if (!Spawn(L"PicoStart.exe", full, &g_start, &pid)) return false;
+    if (!Spawn(L"PicoStart\\Pico.exe", full, &g_start, &pid)) return false;
     AllowSetForegroundWindow(pid);   // -show opens the menu, which needs the focus
     return true;
 }
@@ -96,5 +96,5 @@ bool AppsTaskbarRun(const wchar_t* args)
 {
     wchar_t full[128];
     wsprintfW(full, L"%s --picod", args);
-    return Spawn(L"TaskbarLite.exe", full, nullptr, nullptr);
+    return Spawn(L"PicoBar\\Pico.exe", full, nullptr, nullptr);
 }

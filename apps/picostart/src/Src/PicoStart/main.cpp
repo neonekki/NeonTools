@@ -613,13 +613,16 @@ static void ClosePopup() {
   batch.Completed([remove](auto&&, auto&&) { remove(); });
 }
 
-// Opens at g.anchor; when there is no room below, it ends at `above` instead (default: the anchor).
-static void OpenPopup(std::vector<PopItem> items, bool keyboard, float above = -1) {
+// Opens at g.anchor (its left edge, or its right edge when `right`); when there is no room below, it ends at
+// `above` instead (default: the anchor). As wide as its longest label, so short menus have no empty right side.
+static void OpenPopup(std::vector<PopItem> items, bool keyboard, float above = -1, bool right = false) {
   ClosePopup();
   SetHover(-1, -1);
   if (items.empty()) return;
-  const float w = 230, h = 12 + items.size() * (POPROW + 2) - 2;
-  const float x = std::clamp(g.anchor.x, PAD, W - PAD - w);
+  float text = 0;
+  for (auto& it : items) text = std::max(text, TextWidth(it.label, 13, Font::Text));
+  const float w = std::clamp(std::ceil(44 + text + 24), 140.f, 320.f), h = 12 + items.size() * (POPROW + 2) - 2;
+  const float x = std::clamp(right ? g.anchor.x - w : g.anchor.x, PAD, W - PAD - w);
   const float y = std::clamp(g.anchor.y + h > H - PAD ? (above >= 0 ? above : g.anchor.y) - h : g.anchor.y, PAD, H - PAD - h);
   g.popup = Paint(w, h, g.scale, [&](DC* dc) {
     Fill(dc, {0, 0, w, h}, 22, Rgb(T().pop));
@@ -1624,8 +1627,8 @@ static void PickColor(uint32_t& value, int theme) {  // custom accent (theme < 0
 static void Dropdown(D2D1_RECT_F b, std::vector<std::wstring> const& choices, int pick, std::function<void(int)> const& choose) {
   std::vector<PopItem> items;
   for (size_t i = 0; i < choices.size(); ++i) items.push_back({int(i) == pick ? L"\xE73E" : L"", {}, choices[i], [choose, i] { choose(int(i)); }});
-  g.anchor = {b.right - 230, b.bottom + 4};
-  OpenPopup(std::move(items), false, b.top - 4);
+  g.anchor = {b.right, b.bottom + 4};
+  OpenPopup(std::move(items), false, b.top - 4, true);
   if (pick < 0 || g.popFirst + pick >= g.hots.size()) return;
   g.hots[g.popFirst + pick].checked = 1;
   if (g.ring) SetHover(int(g.popFirst + pick), -1), SetRing(true);  // the keyboard starts on the current choice
@@ -1885,7 +1888,7 @@ static void PowerMenu() {
   if (!PowerRestricted())
     items.insert(items.end(), {{L"\xE777", {}, L"Restart", [] { Hide(), DoPower(Power::Restart); }},
                                {L"\xE7E8", {}, L"Shut down", [] { Hide(), DoPower(Power::ShutDown); }}});
-  OpenPopup(std::move(items), g.ring);
+  OpenPopup(std::move(items), g.ring, -1, true);
 }
 
 // Classic's right column, as in Windows 7: the user's picture and name on top, then the main folders and tools on one card.
@@ -1983,7 +1986,7 @@ static void BuildChrome(wuc::ContainerVisual const& panel) {
     const D2D1_RECT_F r{PAD + p0 + i * 44, fy + m - 20, PAD + p0 + i * 44 + 40, fy + m + 20};
     if (menu)
       AddHot(r, 16, -1, [r] {
-        g.anchor = {r.right - 230, r.top - 4};
+        g.anchor = {r.right, r.top - 8};
         PowerMenu();
       }).name = L"Power";
     else
@@ -2711,7 +2714,8 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   static const UINT toggleMsg = RegisterWindowMessageW(L"PicoStart.Toggle"), taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated"),
                     commandMsg = RegisterWindowMessageW(L"PicoStart.Command");
   if (msg == toggleMsg) {
-    return Toggle(MonitorFromWindow(HWND(lp), MONITOR_DEFAULTTOPRIMARY), wp), 1;
+    // A click names its taskbar. The Win key always names the main one, so it opens on the cursor's monitor, like Windows.
+    return Toggle((wp & 1) ? nullptr : MonitorFromWindow(HWND(lp), MONITOR_DEFAULTTOPRIMARY), wp), 1;
   }
   if (msg == commandMsg) {  // from Picod: 1 turn off (and exit, under Picod), 2 open the settings page
     if (wp == 1 && g.set.enabled) SetEnabled(false);

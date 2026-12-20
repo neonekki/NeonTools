@@ -245,7 +245,7 @@ static void Trigger()
     LARGE_INTEGER t0;
     QueryPerformanceCounter(&t0);
     wchar_t exe[MAX_PATH], cmd[MAX_PATH * 3];
-    wsprintfW(exe, L"%s\\PicoShot.exe", PathExeDir());
+    wsprintfW(exe, L"%s\\PicoShot\\Pico.exe", PathExeDir());
     wsprintfW(cmd, L"\"%s\" --capture --t0 %I64d", exe, t0.QuadPart);
     if (PathSettingsOverridden()) {
         lstrcatW(cmd, L" --settings \"");
@@ -257,7 +257,7 @@ static void Trigger()
     if (!CreateProcessW(exe, cmd, nullptr, nullptr, FALSE, 0, nullptr, PathExeDir(), &si, &pi)) {
         DWORD err = GetLastError();
         g.lastError = PICOSHOT_ERR_SPAWN_FAILED;
-        Notify(NIIF_ERROR, L"Could not start PicoShot.exe (error %lu). Reinstall PicoShot.", err);
+        Notify(NIIF_ERROR, L"Could not start PicoShot (error %lu). Reinstall PicoShot.", err);
         return;
     }
     AllowSetForegroundWindow(pi.dwProcessId);
@@ -289,7 +289,7 @@ static void CaptureExited()
 static bool StartSelf()
 {
     wchar_t exe[MAX_PATH], cmd[MAX_PATH * 3];
-    wsprintfW(exe, L"%s\\Picod.exe", PathExeDir());
+    wsprintfW(exe, L"%s\\Pico.exe", PathExeDir());
     wsprintfW(cmd, L"\"%s\"", exe);
     if (PathSettingsOverridden()) {
         lstrcatW(cmd, L" --settings \"");
@@ -337,7 +337,7 @@ static void Restart()
 static bool HubPresent()
 {
     wchar_t exe[MAX_PATH];
-    wsprintfW(exe, L"%s\\Hub\\PicoHub.exe", PathExeDir());
+    wsprintfW(exe, L"%s\\Hub\\Pico.exe", PathExeDir());
     return GetFileAttributesW(exe) != INVALID_FILE_ATTRIBUTES;
 }
 
@@ -345,7 +345,7 @@ static bool HubPresent()
 static void OpenHub(const wchar_t* page = nullptr)
 {
     wchar_t exe[MAX_PATH], cmd[MAX_PATH + 40];
-    wsprintfW(exe, L"%s\\Hub\\PicoHub.exe", PathExeDir());
+    wsprintfW(exe, L"%s\\Hub\\Pico.exe", PathExeDir());
     wsprintfW(cmd, page ? L"\"%s\" --page %s" : L"\"%s\"", exe, page);
     STARTUPINFOW si = { sizeof(si) };
     PROCESS_INFORMATION pi;
@@ -363,9 +363,9 @@ static void OpenHub(const wchar_t* page = nullptr)
 static void SetStart(bool on)
 {
     if (on) {
-        if (!AppsStartLaunch(L"-enable")) Notify(NIIF_ERROR, L"Could not start PicoStart.exe.");
+        if (!AppsStartLaunch(L"-enable")) Notify(NIIF_ERROR, L"Could not start PicoStart.");
     } else if (!AppsStartCommand(1) && !AppsStartLaunch(L"-disable")) {
-        Notify(NIIF_ERROR, L"Could not start PicoStart.exe to turn it off.");
+        Notify(NIIF_ERROR, L"Could not start PicoStart to turn it off.");
     }
 }
 
@@ -570,7 +570,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
 
     TrayAdd(g.hwnd);
     LoadAndApply();
-    if (AppsStartEnabled() && !AppsStartLaunch(L"")) Notify(NIIF_ERROR, L"Could not start PicoStart.exe.");
+    if (AppsStartEnabled() && !AppsStartLaunch(L"")) Notify(NIIF_ERROR, L"Could not start PicoStart.");
     if (AppsTaskbarEnabled()) AppsTaskbarRun(L"--apply");
     TrimWorkingSet();
 

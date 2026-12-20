@@ -35,9 +35,9 @@ struct HubApp {
 };
 
 static const HubApp kApps[] = {
-    { L"picostart", L"PicoStart", IDR_SCHEMA_PICOSTART, L"PicoStart.exe", PICOD_CMD_START_ON, PICOD_CMD_START_OFF, 0, PICOD_CMD_START_SETTINGS },
-    { L"picoshot", L"PicoShot", IDR_SCHEMA_PICOSHOT, L"PicoShot.exe", PICOSHOT_CMD_ENABLE, PICOSHOT_CMD_DISABLE, PICOSHOT_CMD_RELOAD, 0 },
-    { L"picobar", L"PicoBar", IDR_SCHEMA_PICOBAR, L"TaskbarLite.exe", PICOD_CMD_TASKBAR_ON, PICOD_CMD_TASKBAR_OFF, PICOD_CMD_TASKBAR_APPLY, 0 },
+    { L"picostart", L"PicoStart", IDR_SCHEMA_PICOSTART, L"PicoStart\\Pico.exe", PICOD_CMD_START_ON, PICOD_CMD_START_OFF, 0, PICOD_CMD_START_SETTINGS },
+    { L"picoshot", L"PicoShot", IDR_SCHEMA_PICOSHOT, L"PicoShot\\Pico.exe", PICOSHOT_CMD_ENABLE, PICOSHOT_CMD_DISABLE, PICOSHOT_CMD_RELOAD, 0 },
+    { L"picobar", L"PicoBar", IDR_SCHEMA_PICOBAR, L"PicoBar\\Pico.exe", PICOD_CMD_TASKBAR_ON, PICOD_CMD_TASKBAR_OFF, PICOD_CMD_TASKBAR_APPLY, 0 },
 };
 
 // The Hub sits in <install>\Hub with its Windows App SDK files; the apps sit in <install>.
@@ -80,7 +80,7 @@ static LRESULT Picod(WPARAM cmd)
 static bool StartPicod()
 {
     if (PicodWindow()) return true;
-    const std::wstring dir = InstallDir(), exe = dir + L"\\Picod.exe";
+    const std::wstring dir = InstallDir(), exe = dir + L"\\Pico.exe";
     std::wstring cmd = L"\"" + exe + L"\"";
     STARTUPINFOW si{ sizeof(si) };
     PROCESS_INFORMATION pi;
@@ -245,7 +245,7 @@ namespace winrt::PicoHub::implementation
                 ContentDialog d;
                 d.XamlRoot(Content().XamlRoot());
                 d.Title(box_value(L"Pico is not running"));
-                d.Content(box_value(L"Picod.exe could not be started from " + InstallDir() + L"."));
+                d.Content(box_value(L"Picod could not be started from " + InstallDir() + L"."));
                 d.CloseButtonText(L"OK");
                 d.ShowAsync();
             }
@@ -412,7 +412,7 @@ namespace winrt::PicoHub::implementation
         wchar_t hub[MAX_PATH];
         GetModuleFileNameW(nullptr, hub, MAX_PATH);
         body.Append(Text(L"Pico Hub " + FileVersion(hub)));
-        body.Append(Text(L"Picod " + FileVersion(dir + L"\\Picod.exe")));
+        body.Append(Text(L"Picod " + FileVersion(dir + L"\\Pico.exe")));
         for (auto const& app : kApps)
             body.Append(Text(std::wstring(app.name) + L" " + FileVersion(dir + L"\\" + app.exe)));
 

@@ -15,6 +15,7 @@
     <ProjectGuid>{8C3D61E2-5B7A-4F0E-9D2C-1A6B4E7F3C21}</ProjectGuid>
     <RootNamespace>PicoHub</RootNamespace>
     <ProjectName>PicoHub</ProjectName>
+    <TargetName>Pico</TargetName>
     <MinimalCoreWin>true</MinimalCoreWin>
     <CppWinRTUsePrefixes>true</CppWinRTUsePrefixes>
     <DefaultLanguage>en-US</DefaultLanguage>

@@ -100,7 +100,7 @@ static void Toggle(HWND taskbar, WPARAM how) {
   wchar_t exe[MAX_PATH], cmd[MAX_PATH + 24] = L"\"";
   const DWORD n = GetModuleFileNameW(g_self, exe, MAX_PATH);
   wchar_t* slash = wcsrchr(exe, L'\\');
-  if (!n || n == MAX_PATH || !slash || wcscpy_s(slash + 1, MAX_PATH - (slash + 1 - exe), L"PicoStart.exe")) return LOG(L"toggle: no PicoStart.exe path");
+  if (!n || n == MAX_PATH || !slash || wcscpy_s(slash + 1, MAX_PATH - (slash + 1 - exe), L"Pico.exe")) return LOG(L"toggle: no Pico.exe path");
   wcscat_s(cmd, exe);
   wcscat_s(cmd, L"\" -hooked -show");  // opens once loaded
   STARTUPINFOW si{sizeof si};

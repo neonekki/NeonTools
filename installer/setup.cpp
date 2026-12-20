@@ -195,6 +195,19 @@ static void DeleteTree(const std::wstring& dir)
 }
 
 // The payload, decompressed. Empty when this exe has none (Uninstall.exe) or it is damaged.
+// 0.1.0 kept each app's exe in the install root under its own name; since 0.1.1 every process is
+// <app folder>\Pico.exe so Task Manager shows them as one Pico group.
+static void RemoveOldLayout(const std::wstring& dir)
+{
+    for (const wchar_t* f : { L"Picod.exe", L"PicoShot.exe", L"PicoStart.exe", L"PicoHook.dll", L"TaskbarLite.exe", L"TaskbarLiteTap.dll",
+                              L"Hub\\PicoHub.exe", L"Hub\\PicoHub.pri" }) {
+        const std::wstring path = dir + L"\\" + f;
+        if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES || DeleteFileW(path.c_str())) continue;
+        MoveFileExW(path.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);   // explorer still holds an old hook DLL
+        g_restartNeeded = true;
+    }
+}
+
 static std::vector<BYTE> Payload()
 {
     std::vector<BYTE> out;
@@ -263,7 +276,7 @@ static void Register(const std::wstring& dir)
     SetString(k, L"DisplayVersion", kVersion);
     SetString(k, L"Publisher", L"Pico");
     SetString(k, L"InstallLocation", dir);
-    SetString(k, L"DisplayIcon", dir + L"\\Picod.exe");
+    SetString(k, L"DisplayIcon", dir + L"\\Pico.exe");
     SetString(k, L"UninstallString", L"\"" + dir + L"\\Uninstall.exe\"");
     const DWORD one = 1, kb = 60 * 1024;   // shortcut: a fixed size estimate; count the files if it matters
     RegSetValueExW(k, L"NoModify", 0, REG_DWORD, (const BYTE*)&one, 4);
@@ -276,7 +289,7 @@ static void Shortcut(const std::wstring& dir)
 {
     ComPtr<IShellLinkW> link;
     ComPtr<IPersistFile> file;
-    const std::wstring hub = dir + L"\\Hub\\PicoHub.exe";
+    const std::wstring hub = dir + L"\\Hub\\Pico.exe";
     if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link)))) return;
     link->SetPath(hub.c_str());
     link->SetWorkingDirectory((dir + L"\\Hub").c_str());
@@ -361,14 +374,15 @@ static int Install(const std::vector<BYTE>& payload, bool update)
         if (Message(ask, MB_OKCANCEL | MB_ICONQUESTION) != IDOK) return 1;
     }
     const bool picodWasRunning = StopAll(dir);
+    RemoveOldLayout(dir);
     if (!Extract(payload, dir)) {
         Message(L"Pico could not be fully installed. Details: %TEMP%\\PicoSetup.log", MB_ICONERROR);
         return 2;
     }
     Register(dir);
     Shortcut(dir);
-    if (picodWasRunning) RunAsUser(dir + L"\\Picod.exe", L"");
-    const bool hub = RunAsUser(dir + L"\\Hub\\PicoHub.exe", L"");
+    if (picodWasRunning) RunAsUser(dir + L"\\Pico.exe", L"");
+    const bool hub = RunAsUser(dir + L"\\Hub\\Pico.exe", L"");
     Log(L"installed; restart needed %d", g_restartNeeded);
     if (!update || g_restartNeeded) {
         std::wstring done = L"Pico " + std::wstring(kVersion) + L" is installed.";
@@ -386,7 +400,7 @@ static int Uninstall()
     if (Message(L"Remove Pico from this PC?", MB_OKCANCEL | MB_ICONQUESTION) != IDOK) return 1;
     StopAll(dir);
     // PicoStart blocks the stock Start menu while it is on; this lifts the block for every user.
-    if (GetFileAttributesW((dir + L"\\PicoStart.exe").c_str()) != INVALID_FILE_ATTRIBUTES) RunAndWait(dir + L"\\PicoStart.exe", L"-stock on");
+    if (GetFileAttributesW((dir + L"\\PicoStart\\Pico.exe").c_str()) != INVALID_FILE_ATTRIBUTES) RunAndWait(dir + L"\\PicoStart\\Pico.exe", L"-stock on");
     RegDeleteKeyValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", L"Pico");
     if (Message(L"Keep your Pico settings, in case you install it again?", MB_YESNO | MB_ICONQUESTION) == IDNO) {
         const std::wstring appData = KnownFolder(FOLDERID_RoamingAppData);
