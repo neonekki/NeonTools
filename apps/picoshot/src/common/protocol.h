@@ -1,4 +1,4 @@
-// The PicoKit control contract. docs/INTEGRATION.md documents every value here.
+// The Toolkit control contract. docs/INTEGRATION.md documents every value here.
 // Numbers are part of the public contract: never renumber, only add.
 #pragma once
 
@@ -30,7 +30,7 @@ enum PicoShotCommand {
     PICOD_CMD_TASKBAR_ON = 11,     // [general] enabled=true in PicoBar's settings.ini, then apply
     PICOD_CMD_TASKBAR_OFF = 12,    // [general] enabled=false; the look stays until Explorer restarts
     PICOD_CMD_TASKBAR_APPLY = 13,  // TaskbarLite.exe --apply, when PicoBar is on
-    PICOSHOT_CMD_INTERNAL_ALREADY_RUNNING = 100,   // sent by a second Picod.exe; not for PicoKit
+    PICOSHOT_CMD_INTERNAL_ALREADY_RUNNING = 100,   // sent by a second Picod.exe; not for Toolkit
     PICOSHOT_CMD_INTERNAL_NOTIFY = 101,  // WM_COPYDATA only, from PicoShot.exe: lpData is a
                                         // PicoShotNotify. Shows a tray notification. Returns 1
 };

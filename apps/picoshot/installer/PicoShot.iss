@@ -65,7 +65,7 @@ Name: "{autoprograms}\PicoShot"; Filename: "{app}\PicoShotd.exe"; Comment: "Star
 Name: "{autoprograms}\PicoShot settings guide"; Filename: "https://github.com/neonekki/PicoShot/blob/main/docs/SETTINGS.md"
 
 [Registry]
-; Detection key for PicoKit (docs/INTEGRATION.md section 1). 64-bit view.
+; Detection key for Toolkit (docs/INTEGRATION.md section 1). 64-bit view.
 Root: HKLM64; Subkey: "Software\Pico\PicoShot"; Flags: uninsdeletekey
 Root: HKLM64; Subkey: "Software\Pico\PicoShot"; ValueType: string; ValueName: "InstallPath"; ValueData: "{app}"
 Root: HKLM64; Subkey: "Software\Pico\PicoShot"; ValueType: string; ValueName: "Version"; ValueData: "{#AppVersion}"

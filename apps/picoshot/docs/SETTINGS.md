@@ -10,7 +10,7 @@ PicoShot keeps all settings in one plain text file per Windows user:
 
 The source of truth for keys and defaults is `src/common/settings.cpp`. The shipped template is `res/settings.default.ini`. A unit test fails if the template and the code disagree, or if a key below is missing from the template.
 
-Other files in the same folder, not settings: `state.ini` (what PicoShot remembers between captures: the last mode, the custom color, the last Save As folder) and `picoshot.log`. PicoKit leaves both alone.
+Other files in the same folder, not settings: `state.ini` (what PicoShot remembers between captures: the last mode, the custom color, the last Save As folder) and `picoshot.log`. Toolkit leaves both alone.
 
 ## File rules
 
@@ -34,7 +34,7 @@ Booleans accept `true`, `false`, `1`, `0`, `yes`, `no`, `on` and `off`. Names in
 
 | Keys | Applies |
 |---|---|
-| `[general] enabled`, `start_with_windows`, `log_level`, all of `[hotkey]` | After the daemon reloads: PicoKit sends RELOAD, the user picks Restart in the tray menu, or the change is made from the tray menu's Settings submenu (it reloads at once) |
+| `[general] enabled`, `start_with_windows`, `log_level`, all of `[hotkey]` | After the daemon reloads: Toolkit sends RELOAD, the user picks Restart in the tray menu, or the change is made from the tray menu's Settings submenu (it reloads at once) |
 | Everything else | At the next capture. PicoShot.exe reads the file every time it starts |
 
 ## [meta]

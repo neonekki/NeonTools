@@ -2,7 +2,7 @@
 
 Status: Phase 0 (spikes) through Phase 4 (annotation) are done. Phase 5 (finishing) and Phase 6 (installer, docs) are built and await manual testing. See docs/PHASE0.md and docs/PERF.md. This file is the authoritative spec. If anything in the Opus prompt disagrees with this file, this file wins unless the prompt says otherwise.
 
-Author: neonekki. Repo: neonekki/PicoShot. Companion app: PicoKit (WinUI 3 / C#), integration comes later but must be possible without redesign.
+Author: neonekki. Repo: neonekki/PicoShot. Companion app: Toolkit (WinUI 3 / C#), integration comes later but must be possible without redesign.
 
 ---
 
@@ -21,7 +21,7 @@ The defining goal is the lowest possible idle RAM and CPU. The app only costs re
 5. Annotation: freehand pen, rectangle, arrow, text, blur/pixelate, with colors, plus select/move/delete, undo/redo, crop by adjusting the selection.
 6. Output: copy to clipboard, auto-save to Pictures\PicoShot, manual Save As.
 7. Deep, documented settings with reasonable defaults, in a plain settings.ini.
-8. Fully standalone, but controllable by PicoKit through a small documented contract.
+8. Fully standalone, but controllable by Toolkit through a small documented contract.
 
 ### Non-goals for v1 (deferred, keep the code open for them)
 
@@ -37,7 +37,7 @@ Screen recording or GIF, scrolling capture, OCR, delay timer, extra hotkeys (Prt
 | Background model | Tiny resident listener plus a separate capture process that exits after each capture |
 | RAM targets | Idle: lowest possible, measured every build. Active: 20 to 40 MB is acceptable, must be fully released right after |
 | Platforms | Windows 10 22H2 (build 19045) and Windows 11, x64, with an installer. Older Windows 10 builds are unsupported |
-| Installer | Setup only, no portable build (matches PicoKit). Installed to Program Files |
+| Installer | Setup only, no portable build (matches Toolkit). Installed to Program Files |
 | Hotkey takeover | Low-level keyboard hook (WH_KEYBOARD_LL) in the daemon swallows Win+Shift+S. Changed 2026-12-17: the registry route failed the Phase 0 spike. RegisterHotKey for any other hotkey |
 | Hotkeys | One main hotkey, default Win+Shift+S. No extras |
 | Capture modes | Drag region, window, fullscreen with dropdown (current monitor, each monitor, all monitors) |
@@ -45,9 +45,9 @@ Screen recording or GIF, scrolling capture, OCR, delay timer, extra hotkeys (Prt
 | Annotation | Pen (freehand), rectangle, arrow, text, blur/pixelate, color choice, select/move/delete, undo/redo, crop via selection handles |
 | Saving | Auto-save every shot to Pictures\PicoShot, plus manual Save As |
 | Settings depth | Deepest options for Saving and After-capture workflow. Everything else has fewer, sensible options |
-| Settings UI | No PicoShot settings window in v1. Tray menu toggles, hand-editable settings.ini, and a PicoKit tab. A frontend can be added later |
-| PicoKit control | Edit all settings, enable/disable/restart/quit PicoShot, install/update/uninstall. Triggering a capture from the toolkit is not required |
-| Updates | No network code in PicoShot. PicoKit or GitHub Releases deliver updates |
+| Settings UI | No PicoShot settings window in v1. Tray menu toggles, hand-editable settings.ini, and a Toolkit tab. A frontend can be added later |
+| Toolkit control | Edit all settings, enable/disable/restart/quit PicoShot, install/update/uninstall. Triggering a capture from the toolkit is not required |
+| Updates | No network code in PicoShot. Toolkit or GitHub Releases deliver updates |
 | License | All rights reserved (decided 2026-12-18). Dependencies stay permissive (MIT, BSD, zlib, Apache-2.0), no GPL code |
 | Releases | The owner owns the installer and the GitHub Releases. Details decided later |
 | Fullscreen flow | Fullscreen shows the annotation toolbar, same as the other modes |
@@ -65,14 +65,14 @@ Two executables, one settings file.
 ```
 PicoShotd.exe   resident listener (always running, tiny)
 PicoShot.exe    capture + overlay + annotation (starts on hotkey, exits when done)
-settings.ini   per-user, shared contract with PicoKit
+settings.ini   per-user, shared contract with Toolkit
 ```
 
 ### 3.1 PicoShotd.exe (resident)
 
 - Plain Win32, written in C-style C++: no STL containers in the hot path, no iostream, no exceptions, no RTTI, static CRT (/MT), size optimized.
 - One hidden top-level window (not message-only, because message-only windows do not receive the TaskbarCreated broadcast needed to re-add the tray icon after Explorer restarts). Class name: `PicoShotDaemonWindow`.
-- Responsibilities: Win+Shift+S keyboard hook or RegisterHotKey (section 8), tray icon with small menu (Enabled toggle, Open settings.ini, Open save folder, Restart, Quit), receive commands from PicoKit, apply start-with-Windows (HKCU Run key), spawn the capture process.
+- Responsibilities: Win+Shift+S keyboard hook or RegisterHotKey (section 8), tray icon with small menu (Enabled toggle, Open settings.ini, Open save folder, Restart, Quit), receive commands from Toolkit, apply start-with-Windows (HKCU Run key), spawn the capture process.
 - Blocks in GetMessage. No threads, no timers, no polling, no network. Idle CPU should read 0.00%.
 - Loads no Direct2D, no WIC, no DirectWrite, no GDI+. Tray menu is created on demand and destroyed after use.
 - After startup, trim the working set once (SetProcessWorkingSetSize with -1, -1).
@@ -106,7 +106,7 @@ docs/          PLAN.md, ARCHITECTURE.md, SETTINGS.md, INTEGRATION.md, BUILD.md, 
 
 Rules that keep it modular:
 
-- `core` has no UI code, so a future tool (or PicoKit) can reuse it.
+- `core` has no UI code, so a future tool (or Toolkit) can reuse it.
 - Every annotation tool implements one `ITool` interface (pointer down/move/up, draw, hit-test, serialize to an object). Adding ellipse or highlighter later means adding one file and one line in a registry. No other file changes.
 - Capture backends implement `ICaptureBackend`. v1 ships GDI. DXGI Desktop Duplication can be added without touching the overlay.
 - No runtime plugins, no build-time feature matrix in v1.
@@ -197,12 +197,12 @@ Shared: 6 color dots (palette from settings), thickness (3 sizes, mouse wheel ad
 
 ## 7. Settings contract (`settings.ini`)
 
-Location: `%APPDATA%\PicoShot\settings.ini` (per user). Do not put it in Program Files. Normal users cannot write there without admin, which would break the PicoKit tab. The installer ships a commented `settings.default.ini` next to the exe and creates the user file on first run.
+Location: `%APPDATA%\PicoShot\settings.ini` (per user). Do not put it in Program Files. Normal users cannot write there without admin, which would break the Toolkit tab. The installer ships a commented `settings.default.ini` next to the exe and creates the user file on first run.
 
 Rules:
 
 - UTF-8 (BOM tolerated). Own tiny parser, no dependencies.
-- Every key optional. A missing or invalid value falls back to the default. Unknown keys and comments are preserved when PicoKit writes the file.
+- Every key optional. A missing or invalid value falls back to the default. Unknown keys and comments are preserved when Toolkit writes the file.
 - `[meta] schema_version=1`. Bump only on breaking changes.
 - The capture process reads the file at every launch, so most changes apply on the next capture with no reload. Only hotkey and startup settings need the daemon to reload.
 - All keys, ranges and defaults are documented in `docs/SETTINGS.md`. This is a deliverable, not an afterthought.
@@ -292,7 +292,7 @@ Known limits:
 
 - Windows does not call a normal-user hook while an elevated window has focus. In that case Win+Shift+S goes to Windows' own snip. Document it, and test the "Foreground app elevated" row.
 - Some antivirus tools flag keyboard hooks. PowerToys uses the same technique. Document it, and revisit code signing.
-- If Windows removes the hook after timeouts, the hotkey stops working until the daemon restarts. The tray Restart item and PicoKit's restart fix it.
+- If Windows removes the hook after timeouts, the hotkey stops working until the daemon restarts. The tray Restart item and Toolkit's restart fix it.
 
 Fallback: a user-chosen alternative hotkey through `RegisterHotKey`, with Windows' own snip left alone.
 
@@ -315,7 +315,7 @@ Speed rules: static link, no GPU stack in the capture path, delay-load WIC, grab
 
 ---
 
-## 10. PicoKit integration contract
+## 10. Toolkit integration contract
 
 Build the contract now. The toolkit side (C#) is implemented later, in the toolkit repo.
 
@@ -384,7 +384,7 @@ Each phase ends with something runnable and a note in docs/PERF.md.
 
 **Phase 6: ship.** Inno installer, silent flags, uninstall revert, docs (SETTINGS.md, INTEGRATION.md, BUILD.md), release checklist.
 
-**Later:** PicoKit tab (in the toolkit repo), PicoShot settings window, DXGI backend, delay timer, more tools, WebP, recording.
+**Later:** Toolkit tab (in the toolkit repo), PicoShot settings window, DXGI backend, delay timer, more tools, WebP, recording.
 
 ---
 
@@ -427,7 +427,7 @@ Run the relevant rows after every phase.
 
 Answered on 2026-12-17:
 
-1. PicoKit has no always-on helper. PicoShotd stays the resident process.
+1. Toolkit has no always-on helper. PicoShotd stays the resident process.
 2. The owner owns the installer and releases. Details come later.
 3. License: undecided. Ask again before the first release.
 4. Minimum Windows 10 build: 22H2 (build 19045).

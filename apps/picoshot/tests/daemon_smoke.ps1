@@ -1,5 +1,5 @@
 <#
-Smoke test for PicoShotd.exe, driven the way PicoKit will drive it: FindWindow,
+Smoke test for PicoShotd.exe, driven the way Toolkit will drive it: FindWindow,
 RegisterWindowMessage("PicoShot.Command") and SendMessage, from C# through P/Invoke.
 
 Uses its own settings.ini in %TEMP%\picoshot_smoke (start_with_windows=false), so the
@@ -99,7 +99,7 @@ capture=Win+Shift+S
 takeover_windows_handler=true
 
 [toolkit_section]
-; a PicoKit comment
+; a Toolkit comment
 x=1
 "@
 function WriteIni([string]$text) { [IO.File]::WriteAllText($ini, $text, $utf8Bom) }
@@ -122,7 +122,7 @@ $s = Status
 Check 'disabled: no enabled, no hotkey' (-not (Has $s $F.ENABLED) -and -not (Has $s $F.HOTKEY)) ("status=0x{0:X}" -f $s)
 $text = [IO.File]::ReadAllText($ini)
 Check 'settings.ini has enabled=false' ($text -match '(?m)^enabled=false\r?$')
-Check 'unknown key, comment and section kept' ($text.Contains('toolkit_unknown=keep me') -and $text.Contains('; a PicoKit comment') -and $text.Contains('[toolkit_section]'))
+Check 'unknown key, comment and section kept' ($text.Contains('toolkit_unknown=keep me') -and $text.Contains('; a Toolkit comment') -and $text.Contains('[toolkit_section]'))
 $bytes = [IO.File]::ReadAllBytes($ini)
 Check 'BOM kept' ($bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
 [void][PicoShotCtl]::Press($VK_LWIN, $VK_LSHIFT, $VK_S)
