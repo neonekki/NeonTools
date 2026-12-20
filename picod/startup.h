@@ -1,4 +1,5 @@
-// Start with Windows: the "Pico" value (Picod.exe) under HKCU\Software\Microsoft\Windows\CurrentVersion\Run.
+// Start with Windows: the "Pico" value (Pico.exe) under HKCU\Software\Microsoft\Windows\CurrentVersion\Run,
+// or setup's HKLM value of the same name, which replaces it.
 #pragma once
 
 // Adds or removes the Run value. Writes only when the stored value differs. True on success.

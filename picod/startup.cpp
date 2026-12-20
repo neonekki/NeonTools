@@ -5,8 +5,16 @@
 static const wchar_t kRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 static const wchar_t kValue[] = L"Pico";
 
+// Setup's "Start Pico when anyone signs in" task writes the same value under HKLM. Then that one starts
+// Picod for every user, and a per-user value would only start a second copy that exits at once.
+static bool MachineRun()
+{
+    return RegGetValueW(HKEY_LOCAL_MACHINE, kRunKey, kValue, RRF_RT_REG_SZ, nullptr, nullptr, nullptr) == ERROR_SUCCESS;
+}
+
 bool StartupApply(bool enable)
 {
+    if (MachineRun()) enable = false;
     HKEY key;
     if (RegCreateKeyExW(HKEY_CURRENT_USER, kRunKey, 0, nullptr, 0, KEY_QUERY_VALUE | KEY_SET_VALUE,
                         nullptr, &key, nullptr) != ERROR_SUCCESS)
@@ -31,5 +39,5 @@ bool StartupApply(bool enable)
 
 bool StartupIsRegistered()
 {
-    return RegGetValueW(HKEY_CURRENT_USER, kRunKey, kValue, RRF_RT_REG_SZ, nullptr, nullptr, nullptr) == ERROR_SUCCESS;
+    return MachineRun() || RegGetValueW(HKEY_CURRENT_USER, kRunKey, kValue, RRF_RT_REG_SZ, nullptr, nullptr, nullptr) == ERROR_SUCCESS;
 }

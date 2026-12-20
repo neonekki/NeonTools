@@ -18,21 +18,52 @@ static bool ReadEnabled(const wchar_t* file, bool fallback)
     return on;
 }
 
-bool AppsStartEnabled() { return ReadEnabled(L"%APPDATA%\\PicoStart\\settings.ini", false); }
-bool AppsTaskbarEnabled() { return ReadEnabled(L"%APPDATA%\\PicoBar\\settings.ini", false); }
-
-bool AppsSetTaskbarEnabled(bool on)
+bool AppsInstalled(const wchar_t* folder)
 {
-    wchar_t dir[MAX_PATH], path[MAX_PATH];
-    if (!ExpandEnvironmentStringsW(L"%APPDATA%\\PicoBar", dir, MAX_PATH)) return false;
+    wchar_t exe[MAX_PATH];
+    wsprintfW(exe, L"%s\\%s\\Pico.exe", PathExeDir(), folder);
+    return GetFileAttributesW(exe) != INVALID_FILE_ATTRIBUTES;
+}
+
+// An app left out in setup is off, whatever its settings.ini says.
+bool AppsStartEnabled() { return AppsInstalled(L"PicoStart") && ReadEnabled(L"%APPDATA%\\PicoStart\\settings.ini", false); }
+bool AppsTaskbarEnabled() { return AppsInstalled(L"PicoBar") && ReadEnabled(L"%APPDATA%\\PicoBar\\settings.ini", false); }
+
+// Sets [general] enabled in %APPDATA%\<app>\settings.ini, keeping every other line. onlyIfUnset: leave a value already there.
+static bool WriteEnabled(const wchar_t* app, bool on, bool onlyIfUnset)
+{
+    wchar_t dir[MAX_PATH], path[MAX_PATH], have[8];
+    wsprintfW(path, L"%%APPDATA%%\\%s", app);
+    if (!ExpandEnvironmentStringsW(path, dir, MAX_PATH)) return false;
     wsprintfW(path, L"%s\\settings.ini", dir);
     IniDoc d;
     IniInit(&d);
     IniLoadResult r = IniLoadFile(&d, path);
-    bool ok = (r == INI_OK || r == INI_MISSING) && PathEnsureDir(dir) && IniSetBool(&d, L"general", L"enabled", on)
-           && IniSaveFile(&d, path);
+    bool ok = r == INI_OK || r == INI_MISSING;
+    if (ok && !(onlyIfUnset && IniGet(&d, L"general", L"enabled", have, 8)))
+        ok = PathEnsureDir(dir) && IniSetBool(&d, L"general", L"enabled", on) && IniSaveFile(&d, path);
     IniFree(&d);
     return ok;
+}
+
+bool AppsSetTaskbarEnabled(bool on) { return WriteEnabled(L"PicoBar", on, false); }
+
+bool AppsDefault(const wchar_t* key, bool* on)
+{
+    wchar_t path[MAX_PATH];
+    wsprintfW(path, L"%s\\defaults.ini", PathExeDir());
+    IniDoc d;
+    IniInit(&d);
+    const bool found = IniLoadFile(&d, path) == INI_OK && IniGetBool(&d, L"apps", key, on);
+    IniFree(&d);
+    return found;
+}
+
+void AppsSeedDefaults()
+{
+    bool on;
+    if (AppsDefault(L"picostart", &on)) WriteEnabled(L"PicoStart", on, true);
+    if (AppsDefault(L"picobar", &on)) WriteEnabled(L"PicoBar", on, true);
 }
 
 static bool Spawn(const wchar_t* exeName, const wchar_t* args, HANDLE* process, DWORD* pid)

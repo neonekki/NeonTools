@@ -238,6 +238,11 @@ namespace winrt::PicoHub::implementation
     UIElement MainWindow::EnabledSwitch(HubApp const& app)
     {
         ToggleSwitch ts;
+        if (GetFileAttributesW((InstallDir() + L"\\" + app.exe).c_str()) == INVALID_FILE_ATTRIBUTES) {
+            ts.OffContent(box_value(L"Not installed. Run PicoSetup.exe again to add it."));
+            ts.IsEnabled(false);
+            return ts;
+        }
         ts.IsOn(AppEnabled(app));
         ts.Toggled([this, &app](IInspectable const& s, RoutedEventArgs const&) {
             const bool on = s.as<ToggleSwitch>().IsOn();
@@ -494,7 +499,7 @@ namespace winrt::PicoHub::implementation
             SHELLEXECUTEINFOW sei{ sizeof sei };
             sei.lpVerb = L"runas";
             sei.lpFile = path.c_str();
-            sei.lpParameters = L"/update";
+            sei.lpParameters = L"/SILENT /SUPPRESSMSGBOXES /NORESTART /update";   // Inno Setup: progress only, no questions
             sei.nShow = SW_SHOWNORMAL;
             status.Text(ShellExecuteExW(&sei) ? L"Installing. The Hub closes and opens again when it is done."
                                               : L"The update needs admin rights and was not installed.");

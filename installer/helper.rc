@@ -1,12 +1,7 @@
 #include <winver.h>
-#include "resource.h"
 #include "version.h"
 
 1 ICON "..\\apps\\picoshot\\res\\PicoShot.ico"
-
-#ifdef WITH_PAYLOAD
-IDR_PAYLOAD RCDATA "build\\payload.bin"
-#endif
 
 VS_VERSION_INFO VERSIONINFO
 FILEVERSION PICO_VERSION_MAJOR, PICO_VERSION_MINOR, PICO_VERSION_PATCH, 0
@@ -18,13 +13,9 @@ BEGIN
   BEGIN
     BLOCK "040904b0"
     BEGIN
-#ifdef WITH_PAYLOAD
-      VALUE "FileDescription", "Pico Setup"
-      VALUE "OriginalFilename", "PicoSetup.exe"
-#else
-      VALUE "FileDescription", "Pico Uninstall"
-      VALUE "OriginalFilename", "Uninstall.exe"
-#endif
+      VALUE "CompanyName", "Synergy-Tweaks"
+      VALUE "FileDescription", "Pico Setup Helper"
+      VALUE "OriginalFilename", "PicoSetupHelper.exe"
       VALUE "FileVersion", PICO_VERSION_STR
       VALUE "ProductName", "Pico"
       VALUE "ProductVersion", PICO_VERSION_STR

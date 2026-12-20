@@ -8,6 +8,12 @@
 // menu. wParam: PicoHook's toggle bits. Picod then starts PicoStart as its child.
 #define PICOD_OPEN_START_MESSAGE L"Pico.OpenStart"
 
+// True when <install>\\<folder>\\Pico.exe exists: setup may leave an app out.
+bool AppsInstalled(const wchar_t* folder);
+// setup's choice for an app (key picostart, picoshot or picobar) from <install>\\defaults.ini. False: none there.
+bool AppsDefault(const wchar_t* key, bool* on);
+// Gives PicoStart and PicoBar setup's choice when this user's settings.ini has no enabled value yet.
+void AppsSeedDefaults();
 bool AppsStartEnabled();
 bool AppsTaskbarEnabled();
 bool AppsSetTaskbarEnabled(bool on);

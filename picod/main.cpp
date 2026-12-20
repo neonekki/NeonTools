@@ -180,6 +180,7 @@ static void LoadAndApply()
                lr == INI_BAD_ENCODING ? L" (not UTF-8)" : L"");
     }
     IniFree(&doc);
+    if (!AppsInstalled(L"PicoShot")) g.settings.enabled = false;   // left out in setup; settings.ini keeps its value
     LogSetLevel(g.settings.logLevel);
     LogDebug(L"settings loaded from %s", PathSettingsFile());
 
@@ -612,7 +613,12 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
     }
 
     TrayAdd(g.hwnd);
+    // First run for this user: the apps chosen in setup start out on (AppsSeedDefaults, defaults.ini).
+    const bool firstShot = GetFileAttributesW(PathSettingsFile()) == INVALID_FILE_ATTRIBUTES;
+    AppsSeedDefaults();
     LoadAndApply();
+    bool shotDefault;
+    if (firstShot && AppsDefault(L"picoshot", &shotDefault) && !shotDefault && g.settings.enabled) SetEnabled(false);
     if (AppsStartEnabled() && !AppsStartLaunch(L"")) Notify(NIIF_ERROR, L"Could not start PicoStart.");
     if (AppsTaskbarEnabled()) AppsTaskbarRun(L"--apply");
     TrimWorkingSet();

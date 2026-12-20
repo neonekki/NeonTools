@@ -11,7 +11,7 @@ Private monorepo for the Pico suite. Plan and owner decisions: `docs/PLAN.md`.
 | `apps/picobar` | Taskbar styling (`TaskbarLite.exe`, `TaskbarLiteTap.dll`). Imported from `C:\Projects\ClearTaskbar`. Apply-only: Picod runs it, the Hub edits its settings |
 | `picod` | `Picod.exe`, the supervisor: one tray icon (left click opens the Hub; right click: Hub, Take screenshot, Restart, Exit), one Run value (`Pico`), PicoShot's capture hotkey, PicoStart as a child, `TaskbarLite.exe --apply --picod` after Explorer restarts. Built by `apps/picoshot/CMakeLists.txt`; it replaced PicoShotd.exe |
 | `hub` | `PicoHub.exe`, WinUI 3 (C++/WinRT), built by MSBuild from the root build into `out\Pico\Hub\`. Home (on/off and status through Picod), one page per app built from `apps/*/settings.schema.json` (embedded at build time), About. PicoStart's page only turns it on or off and opens PicoStart's own settings |
-| `installer` | `PicoSetup.exe` (admin, installs into `C:\Program Files\Pico`, Apps entry, Start shortcut) and `Uninstall.exe` (the same program without a payload). `pack.cpp` packs `out\Pico` into one LZMS blob. Suite version: `installer/version.h`, shared with the Hub |
+| `installer` | `PicoSetup.exe`, built with Inno Setup 6.7+ from `Pico.iss` by `build.ps1` (admin, `C:\Program Files\Pico`, one Apps entry, `unins000.exe`, silent switches for playbooks; see `installer/README.md`). `helper.cpp` builds `PicoSetupHelper.exe` for what Inno cannot do: stop Pico and unhook PicoHook.dll, remove the 0.1.x layout, start programs unelevated through explorer, lift PicoStart's Start block. Never set `CloseApplications=yes`: Restart Manager would close explorer. Suite version: `installer/version.h`, shared with the Hub |
 | `libs/picolib` | Code shared by the apps: `ini.h` (keeps comments and unknown keys on write), `ini_values.h` (bool, int, #RRGGBB, named choices) |
 | `docs` | Suite plan |
 
@@ -27,7 +27,7 @@ The user requires every process of the suite, now and in future, to show under o
 2. Carry a VERSIONINFO FileDescription with its short name (PicoStart, PicoShot...). Task Manager shows that as the row name; without it the row reads "Pico.exe".
 3. Be started by Picod (or by a process Picod started), never by explorer, the Hub's shell calls or a scheduled task.
 4. Not be brand new while the user looks: Task Manager shows a process that is a few hundred ms old as a loose row outside the group. PicoShot's capture freezes the screen at that moment, so Picod keeps one capture process waiting (`--standby`, woken by an event). Do the same for any process that would show a window or freeze the screen right after it starts.
-5. Be added to the installer's old-file cleanup (`RemoveOldLayout` in `installer/setup.cpp`) when an exe is renamed or moved.
+5. Be added to the installer: a `[Files]` entry in `installer/Pico.iss` under its component, and the old name to `RemoveOldLayout` in `installer/helper.cpp` when an exe is renamed or moved. A new DLL that explorer loads also needs the `Changed`/`MoveAsideIfLocked` pair and a hash from `build.ps1`.
 
 ## Settings files
 
@@ -45,7 +45,7 @@ Tests outside the root build: `apps/picobar/tests/settings_test.cpp` and `apps/p
 - Never send `WM_CLOSE` to explorer's "Critical Error" Shell_Dialog: it signs out or restarts the PC.
 - Never run two hotkey owners or two copies of an explorer hook at once.
 - PicoStart must not depend on WSearch or StartMenuExperienceHost.
-- A release: bump `installer/version.h`, run `build.cmd`, publish `out\PicoSetup.exe` and `out\SHA256SUMS.txt` as release `v<version>` of the public `Synergy-Tweaks/Pico-releases` repo. The Hub's update check reads its latest release.
+- A release: bump `installer/version.h`, run `build.cmd`, publish `out\PicoSetup.exe` and `out\SHA256SUMS.txt` as release `v<version>` of the private `Synergy-Tweaks/Pico` repo (nothing public until the owner says so). The Hub's update check reads `Pico-releases`, which does not exist yet, so it reports no update.
 - Source goes to `github.com/Synergy-Tweaks/Pico` only after the owner's own test pass.
 - A new setting needs a line in the app's `settings.schema.json`, or the Hub does not show it.
 - Each app's on/off switch is `[general] enabled` in its own settings.ini. Picod reads those; it keeps no list of its own.
