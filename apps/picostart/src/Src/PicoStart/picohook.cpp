@@ -87,6 +87,15 @@ static void Toggle(HWND taskbar, WPARAM how) {
     LOG(L"toggle %llu posted to PicoStart (pid %lu): %d, error %lu", static_cast<unsigned long long>(how), pid, ok, ok ? 0 : GetLastError());
     return;
   }
+  // Under Pico, Picod starts it, so PicoStart stays Picod's child (one group in Task Manager).
+  if (HWND picod = FindWindowW(L"Pico.Picod", nullptr)) {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(picod, &pid);
+    AllowSetForegroundWindow(pid);  // Picod passes it on to PicoStart, which opens the menu
+    const BOOL ok = PostMessageW(picod, RegisterWindowMessageW(L"Pico.OpenStart"), how, 0);
+    LOG(L"toggle: PicoStart was not running, asked Picod (pid %lu): %d", pid, ok);
+    if (ok) return;
+  }
   // shortcut: a hung PicoStart gets the message late; the stock menu is no fallback since Enabled blocks its host
   wchar_t exe[MAX_PATH], cmd[MAX_PATH + 24] = L"\"";
   const DWORD n = GetModuleFileNameW(g_self, exe, MAX_PATH);

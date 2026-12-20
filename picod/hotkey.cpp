@@ -1,4 +1,4 @@
-#include "daemon/hotkey.h"
+#include "hotkey.h"
 
 // Marks key events PicoShot injects itself, so the hook lets them through untouched.
 static const ULONG_PTR kInjectTag = 0x53594E53;   // "SYNS"

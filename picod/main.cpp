@@ -1,16 +1,17 @@
-// PicoShotd.exe: the resident listener.
+// Picod.exe: the Pico supervisor. It grew out of PicoShotd.exe and still answers PicoShot's
+// control contract (docs/INTEGRATION.md in apps/picoshot).
 //
-// One thread, one hidden top-level window, blocked in GetMessage. No timers, no polling,
-// no network. It arms the hotkey, shows the tray icon, answers Toolkit commands,
-// keeps the start-with-Windows entry in step with settings.ini, and starts
-// PicoShot.exe --capture on each hotkey press.
+// One thread, one hidden top-level window, blocked in MsgWaitForMultipleObjects. No polling.
+// It owns the one tray icon and the one start-with-Windows entry ("Pico", present while any
+// app is on), arms PicoShot's capture hotkey, keeps PicoStart.exe running as its child (started
+// again after a crash), and runs TaskbarLite.exe --apply at start and after Explorer restarts.
+// Children (PicoStart, captures, TaskbarLite) group under "Pico" in Task Manager.
 //
 // Command line:
-//   PicoShotd.exe                     normal start
-//   PicoShotd.exe --quit              ask a running daemon to exit, wait up to 5 s
-//   PicoShotd.exe --startup on|off    write [general] start_with_windows and exit (installer)
-//   PicoShotd.exe --uninstall         quit a running daemon and remove the Run value (uninstaller)
-//   PicoShotd.exe --settings <path>   use another settings.ini (development and tests)
+//   Picod.exe                     normal start
+//   Picod.exe --quit              ask a running Picod to exit, wait up to 5 s
+//   Picod.exe --uninstall         quit a running Picod and remove the Run value
+//   Picod.exe --settings <path>   use another PicoShot settings.ini (development and tests)
 #include <windows.h>
 #include <shellapi.h>
 #include <shobjidl.h>
@@ -18,10 +19,11 @@
 #include "common/paths.h"
 #include "common/protocol.h"
 #include "common/settings.h"
-#include "daemon/hotkey.h"
-#include "daemon/settings_menu.h"
-#include "daemon/startup.h"
-#include "daemon/tray.h"
+#include "apps.h"
+#include "hotkey.h"
+#include "settings_menu.h"
+#include "startup.h"
+#include "tray.h"
 #include "resource_ids.h"
 #include "version.h"
 
@@ -36,10 +38,14 @@ struct DaemonState {
     bool hotkeyActive;
     int lastError;
     HANDLE capture;      // the newest PicoShot.exe, watched for a crash; null when none
+    UINT openStartMsg;   // PICOD_OPEN_START_MESSAGE from PicoHook.dll
+    int startCrashes;    // PicoStart crashes in the last minute
+    ULONGLONG firstCrash;
 };
 static DaemonState g;
 
-static const wchar_t kTitle[] = L"PicoShot";
+static const wchar_t kTitle[] = L"Pico";
+static const UINT_PTR kStartRetryTimer = 1;
 
 // ---- helpers ----
 
@@ -59,14 +65,14 @@ static void UpdateTray()
     wchar_t tip[128];
     TrayState state;
     if (!g.settings.enabled) {
-        state = TRAY_DISABLED;
-        lstrcpyW(tip, L"PicoShot: disabled");
+        state = TRAY_OK;
+        lstrcpyW(tip, L"Pico");
     } else if (!g.hotkeyActive) {
         state = TRAY_WARNING;
-        wsprintfW(tip, L"PicoShot: %s unavailable", g.settings.hotkeyText);
+        wsprintfW(tip, L"Pico: %s unavailable", g.settings.hotkeyText);
     } else {
         state = TRAY_OK;
-        wsprintfW(tip, L"PicoShot: %s", g.settings.hotkeyText);
+        wsprintfW(tip, L"Pico: %s takes a screenshot", g.settings.hotkeyText);
     }
     TraySetState(g.hwnd, state, tip);
 }
@@ -148,6 +154,8 @@ static void ArmHotkey()
     }
 }
 
+static void ApplyStartup();
+
 // Reads settings.ini and applies everything. lastError ends as the most recent problem.
 static void LoadAndApply()
 {
@@ -190,12 +198,18 @@ static void LoadAndApply()
     LogSetLevel(g.settings.logLevel);
     LogDebug(L"settings loaded from %s", PathSettingsFile());
 
-    if (!StartupApply(g.settings.startWithWindows)) {
+    ApplyStartup();
+    ArmHotkey();
+    UpdateTray();
+}
+
+// The one Run value exists while any app is on. PicoShot's start_with_windows is not used here.
+static void ApplyStartup()
+{
+    if (!StartupApply(g.settings.enabled || AppsStartEnabled() || AppsTaskbarEnabled())) {
         g.lastError = PICOSHOT_ERR_STARTUP_KEY;
         Notify(NIIF_WARNING, L"Could not update the start-with-Windows entry.");
     }
-    ArmHotkey();
-    UpdateTray();
 }
 
 // Writes [general] enabled to settings.ini, keeping every other line, then applies it.
@@ -214,6 +228,7 @@ static void SetEnabled(bool on)
         Notify(NIIF_WARNING, L"Could not save enabled=%s to settings.ini. The change lasts until PicoShot restarts.",
                on ? L"true" : L"false");
     }
+    ApplyStartup();
     ArmHotkey();
     UpdateTray();
 }
@@ -291,20 +306,10 @@ static void OpenSettings()
         Notify(NIIF_WARNING, L"Could not open %s.", PathSettingsFile());
 }
 
-static void OpenSaveFolder()
-{
-    wchar_t folder[MAX_PATH];
-    if (!PathExpandFolder(g.settings.folder, folder, MAX_PATH) || !PathEnsureDir(folder)) {
-        Notify(NIIF_WARNING, L"The save folder %s could not be created.", g.settings.folder);
-        return;
-    }
-    if (!LaunchExplorer(folder)) Notify(NIIF_WARNING, L"Could not open %s.", folder);
-}
-
 static bool StartSelf()
 {
     wchar_t exe[MAX_PATH], cmd[MAX_PATH * 3];
-    wsprintfW(exe, L"%s\\PicoShotd.exe", PathExeDir());
+    wsprintfW(exe, L"%s\\Picod.exe", PathExeDir());
     wsprintfW(cmd, L"\"%s\"", exe);
     if (PathSettingsOverridden()) {
         lstrcatW(cmd, L" --settings \"");
@@ -320,8 +325,18 @@ static bool StartSelf()
 }
 
 // Restart = release everything, start a fresh daemon, exit.
+// Closes PicoStart and waits for it, so the next Picod starts a fresh one as its own child.
+static void CloseStart()
+{
+    HANDLE p = AppsStartProcess();
+    HWND menu = FindWindowW(L"PicoStart.Menu", nullptr);
+    if (menu) PostMessageW(menu, WM_CLOSE, 0, 0);
+    if (p && menu) WaitForSingleObject(p, 3000);
+}
+
 static void Restart()
 {
+    CloseStart();
     HotkeyDisarm(g.hwnd);
     TrayRemove(g.hwnd);
     CloseHandle(g.instanceMutex);   // the new instance must be able to take it
@@ -335,7 +350,8 @@ static void Restart()
     TrayAdd(g.hwnd);
     ArmHotkey();
     UpdateTray();
-    Notify(NIIF_ERROR, L"Restart failed (error %lu). PicoShot keeps running.", err);
+    Notify(NIIF_ERROR, L"Restart failed (error %lu). Pico keeps running.", err);
+    if (AppsStartEnabled()) AppsStartLaunch(L"");
 }
 
 // Writes one key to settings.ini, keeping every other line, then reloads and applies it
@@ -408,33 +424,115 @@ static bool LoadDefaults(IniDoc* doc)
     return data && IniLoadUtf8(doc, data, (int)SizeofResource(g.inst, res));
 }
 
+static bool HubPresent()
+{
+    wchar_t exe[MAX_PATH];
+    wsprintfW(exe, L"%s\\PicoHub.exe", PathExeDir());
+    return GetFileAttributesW(exe) != INVALID_FILE_ATTRIBUTES;
+}
+
+static void OpenHub()
+{
+    wchar_t exe[MAX_PATH], cmd[MAX_PATH + 2];
+    wsprintfW(exe, L"%s\\PicoHub.exe", PathExeDir());
+    wsprintfW(cmd, L"\"%s\"", exe);
+    STARTUPINFOW si = { sizeof(si) };
+    PROCESS_INFORMATION pi;
+    if (!CreateProcessW(exe, cmd, nullptr, nullptr, FALSE, 0, nullptr, PathExeDir(), &si, &pi)) {
+        Notify(NIIF_WARNING, L"Could not start Pico Hub (error %lu).", GetLastError());
+        return;
+    }
+    AllowSetForegroundWindow(pi.dwProcessId);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+}
+
+// PicoStart turns the stock Start menu off and on itself (it asks for admin), so Picod only
+// starts it with -enable, or tells it to turn off and exit.
+static void ToggleStart()
+{
+    if (!AppsStartEnabled()) {
+        if (!AppsStartLaunch(L"-enable")) Notify(NIIF_ERROR, L"Could not start PicoStart.exe.");
+    } else if (!AppsStartCommand(1) && !AppsStartLaunch(L"-disable")) {
+        Notify(NIIF_ERROR, L"Could not start PicoStart.exe to turn it off.");
+    }
+}
+
+static void ToggleTaskbar()
+{
+    const bool on = !AppsTaskbarEnabled();
+    if (!AppsSetTaskbarEnabled(on)) {
+        Notify(NIIF_WARNING, L"Could not save the PicoBar setting.");
+        return;
+    }
+    if (on) AppsTaskbarRun(L"--apply");
+    else Notify(NIIF_INFO, L"PicoBar is off. The taskbar keeps its look until Explorer restarts or you sign out.");
+    ApplyStartup();
+}
+
 static void OnTrayMenu()
 {
-    wchar_t version[64];
-    wsprintfW(version, L"PicoShot %s", PICOSHOT_VERSION_W);
+    const bool startOn = AppsStartEnabled(), taskbarOn = AppsTaskbarEnabled();
     IniDoc user, defaults;
     IniInit(&user);
     IniInit(&defaults);
     bool haveUser = IniLoadFile(&user, PathSettingsFile()) == INI_OK;
-    HMENU settings = LoadDefaults(&defaults)
+    HMENU shotSettings = LoadDefaults(&defaults)
         ? SettingsMenuBuild(haveUser ? &user : nullptr, &defaults, IDM_OPEN_SETTINGS, IDM_CHOOSE_FOLDER)
         : nullptr;
     IniFree(&user);
     IniFree(&defaults);
-    int cmd = TrayShowMenu(g.hwnd, g.settings.enabled, version, settings, g.settings.theme);
+
+    HMENU m = CreatePopupMenu();
+    if (m) {
+        AppendMenuW(m, MF_STRING | (HubPresent() ? 0 : MF_GRAYED), IDM_HUB, L"Open Pico &Hub");
+        AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(m, MF_STRING | (startOn ? MF_CHECKED : 0), IDM_START_ENABLED, L"Syn&Start");
+        AppendMenuW(m, MF_STRING | (startOn ? 0 : MF_GRAYED), IDM_START_SETTINGS, L"    PicoStart settings");
+        AppendMenuW(m, MF_STRING | (g.settings.enabled ? MF_CHECKED : 0), IDM_ENABLED, L"Syn&Shot");
+        if (shotSettings) AppendMenuW(m, MF_POPUP, (UINT_PTR)shotSettings, L"    PicoShot settings");
+        else AppendMenuW(m, MF_STRING, IDM_OPEN_SETTINGS, L"    PicoShot settings.ini");
+        AppendMenuW(m, MF_STRING | (taskbarOn ? MF_CHECKED : 0), IDM_TASKBAR_ENABLED, L"Syn&Taskbar");
+        AppendMenuW(m, MF_STRING, IDM_TASKBAR_SETTINGS, L"    PicoBar settings");
+        AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(m, MF_STRING | (g.settings.enabled ? 0 : MF_GRAYED), IDM_CAPTURE, L"Take s&creenshot");
+        AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(m, MF_STRING, IDM_RESTART, L"&Restart");
+        AppendMenuW(m, MF_STRING, IDM_QUIT, L"E&xit");
+    } else if (shotSettings) {
+        DestroyMenu(shotSettings);
+    }
+    int cmd = TrayShowMenu(g.hwnd, m, g.settings.theme);   // destroys the submenu with it
     const wchar_t *section, *key, *value;
     switch (cmd) {
+    case IDM_HUB: OpenHub(); break;
+    case IDM_START_ENABLED: ToggleStart(); break;
+    case IDM_START_SETTINGS: AppsStartCommand(2); break;
     case IDM_ENABLED: SetEnabled(!g.settings.enabled); break;
     case IDM_OPEN_SETTINGS: OpenSettings(); break;
-    case IDM_OPEN_FOLDER: OpenSaveFolder(); break;
     case IDM_CHOOSE_FOLDER: ChooseSaveFolder(); break;
+    case IDM_TASKBAR_ENABLED: ToggleTaskbar(); break;
+    case IDM_TASKBAR_SETTINGS: AppsTaskbarRun(L"--setup --builtin"); break;
+    case IDM_CAPTURE: Trigger(); break;
     case IDM_RESTART: Restart(); return;
-    case IDM_QUIT: DestroyWindow(g.hwnd); return;
+    case IDM_QUIT: CloseStart(); DestroyWindow(g.hwnd); return;
     default:
         if (SettingsMenuChoice(cmd, &section, &key, &value)) WriteSetting(section, key, value);
         break;
     }
     TrimWorkingSet();   // the menu pulls in some pages; give them back
+}
+
+// PicoStart crashed: start it again after 1, 2, then 3 seconds; after 3 crashes in a minute, stop.
+static void StartCrashed()
+{
+    const ULONGLONG now = GetTickCount64();
+    if (now - g.firstCrash > 60000) g.startCrashes = 0, g.firstCrash = now;
+    if (++g.startCrashes > 3) {
+        Notify(NIIF_ERROR, L"PicoStart keeps closing unexpectedly, so it was not started again. Choose Restart to try again.");
+        return;
+    }
+    SetTimer(g.hwnd, kStartRetryTimer, 1000u * g.startCrashes, nullptr);
 }
 
 // ---- commands from Toolkit ----
@@ -451,7 +549,7 @@ static LRESULT HandleCommand(WPARAM cmd)
     case PICOSHOT_CMD_GET_VERSION:
         return (PICOSHOT_VERSION_MAJOR << 16) | (PICOSHOT_VERSION_MINOR << 8) | PICOSHOT_VERSION_PATCH;
     case PICOSHOT_CMD_INTERNAL_ALREADY_RUNNING:
-        Notify(NIIF_INFO, L"PicoShot is already running. Press %s to capture.", g.settings.hotkeyText);
+        Notify(NIIF_INFO, L"Pico is already running. Press %s to take a screenshot.", g.settings.hotkeyText);
         return 1;
     default: return 0;   // includes the reserved CAPTURE
     }
@@ -475,13 +573,24 @@ static LRESULT OnNotify(const COPYDATASTRUCT* cd)
 static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     if (msg == g.commandMsg && msg) return HandleCommand(wp);
-    if (msg == g.taskbarCreatedMsg && msg) {   // Explorer restarted: the icon is gone, add it again
+    if (msg == g.taskbarCreatedMsg && msg) {   // Explorer restarted: the icon and the taskbar's look are gone
         TrayAdd(hwnd);
         UpdateTray();
+        if (AppsTaskbarEnabled()) AppsTaskbarRun(L"--apply");   // PicoStart hooks the new explorer itself
         LogDebug(L"TaskbarCreated: tray icon added again");
         return 0;
     }
+    if (msg == g.openStartMsg && msg) {   // the Win key found no PicoStart menu
+        if (AppsStartEnabled()) AppsStartLaunch(L"-hooked -show");
+        return 0;
+    }
     switch (msg) {
+    case WM_TIMER:
+        if (wp == kStartRetryTimer) {
+            KillTimer(hwnd, kStartRetryTimer);
+            if (AppsStartEnabled()) AppsStartLaunch(L"");
+        }
+        return 0;
     case WM_HOTKEY:
         if (wp == PICOSHOT_HOTKEY_ID) Trigger();
         return 0;
@@ -508,20 +617,6 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
-// --startup: the installer's "Start with Windows" task. Writes the setting, keeping every
-// other line. The daemon start that follows adds or removes the Run value from it.
-static bool WriteStartupSetting(bool on)
-{
-    if (!EnsureSettingsFile()) return false;
-    IniDoc doc;
-    IniInit(&doc);
-    IniLoadResult lr = IniLoadFile(&doc, PathSettingsFile());
-    bool saved = lr == INI_OK && IniSet(&doc, L"general", L"start_with_windows", on ? L"true" : L"false")
-              && IniSaveFile(&doc, PathSettingsFile());
-    IniFree(&doc);
-    return saved;
-}
-
 // --quit: ask a running daemon to exit and wait for it.
 static int QuitRunning()
 {
@@ -545,16 +640,14 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
     wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     const wchar_t* settingsOverride = nullptr;
     bool quit = false, uninstall = false;
-    int startup = -1;   // -1 unchanged, 0 off, 1 on
     for (int i = 1; argv && i < argc; i++) {
         if (!lstrcmpiW(argv[i], L"--quit")) quit = true;
         else if (!lstrcmpiW(argv[i], L"--uninstall")) uninstall = true;
-        else if (!lstrcmpiW(argv[i], L"--startup") && i + 1 < argc) startup = lstrcmpiW(argv[++i], L"off") ? 1 : 0;
         else if (!lstrcmpiW(argv[i], L"--settings") && i + 1 < argc) settingsOverride = argv[++i];
     }
 
     if (!PathsInit(settingsOverride)) {
-        MessageBoxW(nullptr, L"PicoShot could not find its settings folder (%APPDATA%).", kTitle, MB_OK | MB_ICONERROR);
+        MessageBoxW(nullptr, L"Pico could not find its settings folder (%APPDATA%).", kTitle, MB_OK | MB_ICONERROR);
         return 1;
     }
     if (argv) LocalFree(argv);
@@ -564,12 +657,6 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
         int r = QuitRunning();
         return StartupApply(false) ? r : 1;
     }
-    if (startup >= 0) {
-        if (WriteStartupSetting(startup == 1)) return 0;
-        LogError(L"could not save start_with_windows to %s", PathSettingsFile());
-        return 1;   // setup shows the failure
-    }
-
     g.instanceMutex = CreateMutexW(nullptr, FALSE, PICOSHOT_DAEMON_MUTEX);
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
         HWND other = FindWindowW(PICOSHOT_DAEMON_WINDOW_CLASS, nullptr);
@@ -582,6 +669,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
 
     g.commandMsg = RegisterWindowMessageW(PICOSHOT_COMMAND_MESSAGE);
     g.taskbarCreatedMsg = RegisterWindowMessageW(L"TaskbarCreated");
+    g.openStartMsg = RegisterWindowMessageW(PICOD_OPEN_START_MESSAGE);
 
     WNDCLASSW wc = {};
     wc.lpfnWndProc = WndProc;
@@ -592,22 +680,32 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
     if (!RegisterClassW(&wc) ||
         !(g.hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, PICOSHOT_DAEMON_WINDOW_CLASS, kTitle, WS_POPUP,
                                    0, 0, 0, 0, nullptr, nullptr, inst, nullptr))) {
-        MessageBoxW(nullptr, L"PicoShot could not start (window creation failed).", kTitle, MB_OK | MB_ICONERROR);
+        MessageBoxW(nullptr, L"Pico could not start (window creation failed).", kTitle, MB_OK | MB_ICONERROR);
         return 1;
     }
 
     TrayAdd(g.hwnd);
     LoadAndApply();
+    if (AppsStartEnabled() && !AppsStartLaunch(L"")) Notify(NIIF_ERROR, L"Could not start PicoStart.exe.");
+    if (AppsTaskbarEnabled()) AppsTaskbarRun(L"--apply");
     TrimWorkingSet();
 
-    // Messages, plus the capture process handle while one runs. Idle, this blocks with no CPU.
+    // Messages, plus PicoStart and the capture process while they run. Idle, this blocks with no CPU.
     MSG m;
     bool done = false;
     while (!done) {
-        DWORD n = g.capture ? 1 : 0;
-        DWORD r = MsgWaitForMultipleObjectsEx(n, &g.capture, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
-        if (n && r == WAIT_OBJECT_0) {
-            CaptureExited();
+        HANDLE wait[2];
+        DWORD n = 0;
+        const HANDLE start = AppsStartProcess();
+        if (start) wait[n++] = start;
+        if (g.capture) wait[n++] = g.capture;
+        DWORD r = MsgWaitForMultipleObjectsEx(n, wait, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        if (r < WAIT_OBJECT_0 + n) {
+            if (wait[r - WAIT_OBJECT_0] == start) {
+                if (AppsStartExited() && AppsStartEnabled()) StartCrashed();
+            } else {
+                CaptureExited();
+            }
             continue;
         }
         while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {

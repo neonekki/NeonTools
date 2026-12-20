@@ -50,7 +50,7 @@ The daemon owns one hidden top-level window.
 
 | Item | Value |
 |---|---|
-| Window class | `PicoShotDaemonWindow` |
+| Window class | `Pico.Picod` |
 | Window title | `PicoShot` |
 | Message | `RegisterWindowMessage("PicoShot.Command")` |
 | How to send | `SendMessageTimeout(hwnd, msg, (IntPtr)command, IntPtr.Zero, SMTO_ABORTIFHUNG, 5000, out result)` |
@@ -136,7 +136,7 @@ static class PicoShot
     /// <summary>Returns the command result, or null when no daemon is running or it does not answer.</summary>
     public static long? Send(Command cmd)
     {
-        IntPtr hwnd = FindWindow("PicoShotDaemonWindow", null);
+        IntPtr hwnd = FindWindow("Pico.Picod", null);
         if (hwnd == IntPtr.Zero) return null;
         IntPtr result;
         if (SendMessageTimeout(hwnd, CommandMessage, (IntPtr)(int)cmd, IntPtr.Zero,
@@ -157,7 +157,7 @@ static class PicoShot
 
 | Task | How |
 |---|---|
-| Is it running? | `FindWindow("PicoShotDaemonWindow", null) != IntPtr.Zero` |
+| Is it running? | `FindWindow("Pico.Picod", null) != IntPtr.Zero` |
 | Start | Run `InstallPath\PicoShotd.exe` with no arguments, as the normal user (see below) |
 | Quit | Send QUIT. Or run `PicoShotd.exe --quit`: it asks the running daemon to exit and waits up to 5 s. Exit code 0 when no daemon is left, 1 when it is still running |
 | Restart | Quit, wait for the process to exit (up to 5 s), start |

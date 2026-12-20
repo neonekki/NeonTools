@@ -8,6 +8,6 @@ IDR_DEFAULT_SETTINGS RCDATA "settings.default.ini"
 
 IDI_APP ICON "PicoShot.ico"
 
-#define PICOSHOT_FILE_DESC "PicoShot"   // Task Manager name; PicoShot Capture runs as its child and is grouped under it
-#define PICOSHOT_ORIG_NAME "PicoShotd.exe"
+#define PICOSHOT_FILE_DESC "Pico"   // Task Manager name; PicoStart, captures and the Hub run as its children and are grouped under it
+#define PICOSHOT_ORIG_NAME "Picod.exe"
 #include "version_block.rc"

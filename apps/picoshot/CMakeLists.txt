@@ -33,7 +33,6 @@ set(CMAKE_STATIC_LINKER_FLAGS_RELEASE "/LTCG")
 set(GEN_DIR ${CMAKE_BINARY_DIR}/generated)
 set(PICOLIB_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../libs/picolib)   # shared Pico code
 configure_file(src/common/version.h.in ${GEN_DIR}/version.h @ONLY)
-configure_file(res/PicoShotd.manifest.in ${GEN_DIR}/PicoShotd.manifest @ONLY)
 configure_file(res/PicoShot.manifest.in ${GEN_DIR}/PicoShot.manifest @ONLY)
 
 # Shared code: settings parser, paths, hotkey strings, logging. No UI.
@@ -47,22 +46,27 @@ add_library(picoshot_common STATIC
 target_include_directories(picoshot_common PUBLIC src ${GEN_DIR} ${PICOLIB_DIR})
 target_link_libraries(picoshot_common PUBLIC shell32 ole32 advapi32)
 
-# Resident listener.
-add_executable(PicoShotd WIN32
-    src/daemon/main.cpp
-    src/daemon/hotkey.cpp
-    src/daemon/tray.cpp
-    src/daemon/startup.cpp
-    src/daemon/settings_menu.cpp
-    res/daemon.rc
-    ${GEN_DIR}/PicoShotd.manifest
+# Picod.exe, the Pico supervisor: one tray icon, the capture hotkey, PicoStart as a child,
+# PicoBar re-applied after Explorer restarts. It replaced PicoShotd.exe.
+# shortcut: Picod builds in PicoShot's project because it reuses picoshot_common; give it a root CMake when the Hub needs one.
+set(PICOD_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../picod)
+configure_file(${PICOD_DIR}/Picod.manifest.in ${GEN_DIR}/Picod.manifest @ONLY)
+add_executable(Picod WIN32
+    ${PICOD_DIR}/main.cpp
+    ${PICOD_DIR}/apps.cpp
+    ${PICOD_DIR}/hotkey.cpp
+    ${PICOD_DIR}/tray.cpp
+    ${PICOD_DIR}/startup.cpp
+    ${PICOD_DIR}/settings_menu.cpp
+    ${PICOD_DIR}/picod.rc
+    ${GEN_DIR}/Picod.manifest
 )
-target_include_directories(PicoShotd PRIVATE res)
+target_include_directories(Picod PRIVATE res ${PICOD_DIR})
 # The resource compiler's dependency scan misses ICON and RCDATA files: list them so a
 # changed icon or default settings file rebuilds the exe.
-set_source_files_properties(res/daemon.rc PROPERTIES OBJECT_DEPENDS
+set_source_files_properties(${PICOD_DIR}/picod.rc PROPERTIES OBJECT_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/res/PicoShot.ico;${CMAKE_CURRENT_SOURCE_DIR}/res/settings.default.ini")
-target_link_libraries(PicoShotd PRIVATE picoshot_common user32)
+target_link_libraries(Picod PRIVATE picoshot_common user32)
 
 # Capture core: grab, crop, encode, clipboard, file names. No UI, so other tools can reuse it.
 add_library(picoshot_core STATIC

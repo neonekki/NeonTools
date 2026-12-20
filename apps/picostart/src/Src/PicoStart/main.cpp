@@ -161,6 +161,7 @@ static struct {
   // Mouse: text selection in the search box, tile dragging.
   bool selecting = false, pressed = false, dragging = false, merge = false, squeezed = false;  // squeezed: press feedback shown
   bool showOnLoad = false, hc = false;  // hc: Windows high contrast is on
+  bool child = false;  // -child: run by Picod, which owns the tray icon, startup and on/off
   bool closing = false, hoverOn = false;  // close animation running; the window is still on screen
   int closeGen = 0;
   SIZE panelPx{};  // window region: the panel in pixels and its corner radius
@@ -2662,6 +2663,7 @@ static void SetEnabled(bool on) {
   }
   g.set.enabled = on;
   SaveSettings(g.set);
+  if (!on && g.child) return Unhook(), void(DestroyWindow(g.hwnd));  // off under Picod: nothing left to do here
   if (on) {
     UnregisterHotKey(g.hwnd, 1);
     Hook();
@@ -2675,6 +2677,7 @@ static void SetEnabled(bool on) {
 }
 
 static void Tray(DWORD op) {
+  if (g.child) return;  // Picod's tray icon stands in for this one
   NOTIFYICONDATAW n{sizeof n};
   n.hWnd = g.hwnd;
   n.uID = 1;
@@ -2704,9 +2707,15 @@ static void TrayMenu() {
 }
 
 static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
-  static const UINT toggleMsg = RegisterWindowMessageW(L"PicoStart.Toggle"), taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
+  static const UINT toggleMsg = RegisterWindowMessageW(L"PicoStart.Toggle"), taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated"),
+                    commandMsg = RegisterWindowMessageW(L"PicoStart.Command");
   if (msg == toggleMsg) {
     return Toggle(MonitorFromWindow(HWND(lp), MONITOR_DEFAULTTOPRIMARY), wp), 1;
+  }
+  if (msg == commandMsg) {  // from Picod: 1 turn off (and exit, under Picod), 2 open the settings page
+    if (wp == 1 && g.set.enabled) SetEnabled(false);
+    else if (wp == 2) Show(), ShowPage(Prefs);
+    return 1;
   }
   if (msg == taskbarCreated) {  // explorer restarted: the tray icon and explorer's copy of the DLL are gone
     LOG(L"explorer restarted");
@@ -2973,6 +2982,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
   SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &eco, sizeof eco);
   SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);
   const bool quit = wcsstr(cmd, L"-quit") != nullptr, hooked = wcsstr(cmd, L"-hooked") != nullptr;
+  g.child = wcsstr(cmd, L"-child") != nullptr;
   g.showOnLoad = wcsstr(cmd, L"-show") != nullptr;
   CreateMutexW(nullptr, FALSE, L"PicoStart.Instance");
   if (GetLastError() == ERROR_ALREADY_EXISTS) {
@@ -3035,10 +3045,14 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
     Tray(NIM_ADD);
     LOG(L"menu ready; Enabled %d, stock blocked %d, %s", g.set.enabled, StockBlocked(), hooked ? L"hook already in explorer" : g.set.enabled ? L"hooking now" : L"not hooking");
     if (wcsstr(cmd, L"-enable") && !g.set.enabled) SetEnabled(true);
-    else if (g.set.enabled) {
+    else if (wcsstr(cmd, L"-disable")) {  // from Picod while PicoStart was not running
+      if (g.set.enabled) SetEnabled(false);
+      if (g.child) ExitProcess(0);  // shortcut: standalone -disable keeps running with the tray icon, like the Enabled toggle
+    } else if (g.set.enabled) {
       if (!StockBlocked()) RunElevated(L"-stock off");  // the installer's admin prompt was refused, or the block was removed
       if (!hooked) Hook();  // -hooked: the DLL is already in explorer
     }
+    if (g.child && !g.set.enabled) ExitProcess(0);  // under Picod PicoStart runs only while on; the admin prompt was refused
     if (!g.set.enabled) RegisterHotKey(g.hwnd, 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'Z');
 
     MSG msg;

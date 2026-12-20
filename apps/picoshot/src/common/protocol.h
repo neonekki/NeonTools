@@ -3,7 +3,7 @@
 #pragma once
 
 // The daemon's hidden top-level window. Find it with FindWindowW(kDaemonWindowClass, nullptr).
-#define PICOSHOT_DAEMON_WINDOW_CLASS L"PicoShotDaemonWindow"
+#define PICOSHOT_DAEMON_WINDOW_CLASS L"Pico.Picod"   // Picod.exe hosts the PicoShot daemon since Pico 1
 
 // RegisterWindowMessageW(PICOSHOT_COMMAND_MESSAGE) gives the message id.
 // Send it with wParam = command, lParam = 0. The return value is the result.
@@ -11,7 +11,7 @@
 #define PICOSHOT_COMMAND_MESSAGE L"PicoShot.Command"
 
 // Named mutexes.
-#define PICOSHOT_DAEMON_MUTEX L"Local\\PicoShotDaemon"
+#define PICOSHOT_DAEMON_MUTEX L"Local\\PicoSupervisor"
 #define PICOSHOT_CAPTURE_MUTEX L"Local\\PicoShotCapture"
 
 enum PicoShotCommand {
@@ -22,7 +22,7 @@ enum PicoShotCommand {
     PICOSHOT_CMD_QUIT = 5,         // clean exit, returns 1 before the window closes
     PICOSHOT_CMD_CAPTURE = 6,      // reserved, not in v1. Returns 0
     PICOSHOT_CMD_GET_VERSION = 7,  // returns (major << 16) | (minor << 8) | patch
-    PICOSHOT_CMD_INTERNAL_ALREADY_RUNNING = 100,   // sent by a second PicoShotd.exe; not for Toolkit
+    PICOSHOT_CMD_INTERNAL_ALREADY_RUNNING = 100,   // sent by a second Picod.exe; not for Toolkit
     PICOSHOT_CMD_INTERNAL_NOTIFY = 101,  // WM_COPYDATA only, from PicoShot.exe: lpData is a
                                         // PicoShotNotify. Shows a tray notification. Returns 1
 };

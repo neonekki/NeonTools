@@ -41,6 +41,9 @@
 //   TaskbarLite.exe --install              apply and confirm (used by "Enable startup.bat")
 //   TaskbarLite.exe --uninstall            stop the tray app and remove the login entry
 //   TaskbarLite.exe --startup              what the login entry runs in lite mode
+//   ... --picod                             run by Picod (Pico): lite mode, and leave the login
+//                                          entry alone, since Picod owns startup and re-applies
+//                                          the look after Explorer restarts
 //
 // Writes a short log to %TEMP%\TaskbarLite.log so a failure can be diagnosed.
 
@@ -1305,6 +1308,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmdLine, int)
     const bool startupRun = HasArg(cmdLine, L"--startup");
     const bool background = HasArg(cmdLine, L"--background");
     const bool stopBackground = HasArg(cmdLine, L"--stop-background");
+    const bool picod = HasArg(cmdLine, L"--picod");
 
     if (uninstall || confirm || setupWanted || stopBackground) SetupFeedback();
 
@@ -1449,7 +1453,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmdLine, int)
 
     if (dirty) Log("settings %s", WriteConfig(cfg) ? "stored" : "NOT stored");
 
-    const bool startup = g_startup ? EnsureRunEntry(cfg.backgroundMode) : RemoveRunEntry();
+    if (picod) cfg.backgroundMode = kModeLite;   // in memory only: the saved run mode stays for standalone use
+    const bool startup = picod || (g_startup ? EnsureRunEntry(cfg.backgroundMode) : RemoveRunEntry());
     Log("login entry: %s", g_startup ? (startup ? "ok" : "could not write it")
                                      : (startup ? "removed" : "could not remove"));
 

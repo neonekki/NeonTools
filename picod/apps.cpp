@@ -1,0 +1,100 @@
+#include "apps.h"
+#include <shellapi.h>
+#include "common/log.h"
+#include "common/paths.h"
+#include "ini_values.h"
+
+static HANDLE g_start;   // PicoStart.exe, watched for its exit
+
+static bool ReadEnabled(const wchar_t* file, bool fallback)
+{
+    wchar_t path[MAX_PATH];
+    if (!ExpandEnvironmentStringsW(file, path, MAX_PATH)) return fallback;
+    IniDoc d;
+    IniInit(&d);
+    bool on = fallback;
+    if (IniLoadFile(&d, path) == INI_OK) IniGetBool(&d, L"general", L"enabled", &on);
+    IniFree(&d);
+    return on;
+}
+
+bool AppsStartEnabled() { return ReadEnabled(L"%APPDATA%\\PicoStart\\settings.ini", false); }
+bool AppsTaskbarEnabled() { return ReadEnabled(L"%APPDATA%\\PicoBar\\settings.ini", false); }
+
+bool AppsSetTaskbarEnabled(bool on)
+{
+    wchar_t dir[MAX_PATH], path[MAX_PATH];
+    if (!ExpandEnvironmentStringsW(L"%APPDATA%\\PicoBar", dir, MAX_PATH)) return false;
+    wsprintfW(path, L"%s\\settings.ini", dir);
+    IniDoc d;
+    IniInit(&d);
+    IniLoadResult r = IniLoadFile(&d, path);
+    bool ok = (r == INI_OK || r == INI_MISSING) && PathEnsureDir(dir) && IniSetBool(&d, L"general", L"enabled", on)
+           && IniSaveFile(&d, path);
+    IniFree(&d);
+    return ok;
+}
+
+static bool Spawn(const wchar_t* exeName, const wchar_t* args, HANDLE* process, DWORD* pid)
+{
+    wchar_t exe[MAX_PATH], cmd[MAX_PATH * 2];
+    wsprintfW(exe, L"%s\\%s", PathExeDir(), exeName);
+    wsprintfW(cmd, L"\"%s\" %s", exe, args);
+    STARTUPINFOW si = { sizeof(si) };
+    PROCESS_INFORMATION pi;
+    if (!CreateProcessW(exe, cmd, nullptr, nullptr, FALSE, 0, nullptr, PathExeDir(), &si, &pi)) {
+        LogError(L"could not start %s (error %lu)", cmd, GetLastError());
+        return false;
+    }
+    CloseHandle(pi.hThread);
+    if (pid) *pid = pi.dwProcessId;
+    if (process) *process = pi.hProcess;
+    else CloseHandle(pi.hProcess);
+    LogDebug(L"started %s, pid %lu", cmd, pi.dwProcessId);
+    return true;
+}
+
+bool AppsStartLaunch(const wchar_t* args)
+{
+    if (g_start && WaitForSingleObject(g_start, 0) == WAIT_TIMEOUT) return true;
+    if (g_start) CloseHandle(g_start), g_start = nullptr;
+    if (HWND menu = FindWindowW(L"PicoStart.Menu", nullptr)) {   // already running: watch that one
+        DWORD pid = 0;
+        GetWindowThreadProcessId(menu, &pid);
+        g_start = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+        LogDebug(L"PicoStart already running, pid %lu, adopted", pid);
+        return g_start != nullptr;
+    }
+    wchar_t full[128];
+    wsprintfW(full, L"-child %s", args);
+    DWORD pid = 0;
+    if (!Spawn(L"PicoStart.exe", full, &g_start, &pid)) return false;
+    AllowSetForegroundWindow(pid);   // -show opens the menu, which needs the focus
+    return true;
+}
+
+HANDLE AppsStartProcess() { return g_start; }
+
+bool AppsStartExited()
+{
+    DWORD code = 0;
+    GetExitCodeProcess(g_start, &code);
+    CloseHandle(g_start);
+    g_start = nullptr;
+    const bool crashed = code >= 0xC0000000u && code <= 0xCFFFFFFFu;   // NTSTATUS errors; a normal exit is 0
+    LogDebug(L"PicoStart exited, code 0x%08lX%s", (unsigned long)code, crashed ? L" (crash)" : L"");
+    return crashed;
+}
+
+bool AppsStartCommand(WPARAM cmd)
+{
+    HWND menu = FindWindowW(L"PicoStart.Menu", nullptr);
+    return menu && PostMessageW(menu, RegisterWindowMessageW(L"PicoStart.Command"), cmd, 0);
+}
+
+bool AppsTaskbarRun(const wchar_t* args)
+{
+    wchar_t full[128];
+    wsprintfW(full, L"%s --picod", args);
+    return Spawn(L"TaskbarLite.exe", full, nullptr, nullptr);
+}

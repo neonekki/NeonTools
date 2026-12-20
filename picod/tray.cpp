@@ -1,4 +1,4 @@
-#include "daemon/tray.h"
+#include "tray.h"
 #include <shellapi.h>
 #include "resource_ids.h"
 #include "common/settings.h"
@@ -6,9 +6,9 @@
 static const UINT kTrayId = 1;
 static bool g_added;
 static TrayState g_state = TRAY_OK;
-static wchar_t g_tip[128] = L"PicoShot";
+static wchar_t g_tip[128] = L"Pico";
 
-// The PicoShot icon, or the system warning icon while something needs the user's attention.
+// The app icon, or the system warning icon while something needs the user's attention.
 // LR_SHARED icons are owned by the system and never destroyed here.
 static HICON IconFor(TrayState state)
 {
@@ -106,23 +106,9 @@ static void ApplyMenuTheme(HWND hwnd, bool dark)
     flush();
 }
 
-int TrayShowMenu(HWND hwnd, bool enabled, const wchar_t* versionText, HMENU settings, int theme)
+int TrayShowMenu(HWND hwnd, HMENU menu, int theme)
 {
-    HMENU menu = CreatePopupMenu();
-    if (!menu) {
-        if (settings) DestroyMenu(settings);
-        return 0;
-    }
-    AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, versionText);
-    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING | (enabled ? MF_CHECKED : MF_UNCHECKED), IDM_ENABLED, L"&Enabled");
-    if (settings) AppendMenuW(menu, MF_POPUP, (UINT_PTR)settings, L"&Settings");
-    else AppendMenuW(menu, MF_STRING, IDM_OPEN_SETTINGS, L"Open &settings.ini");
-    AppendMenuW(menu, MF_STRING, IDM_OPEN_FOLDER, L"Open save &folder");
-    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, IDM_RESTART, L"&Restart");
-    AppendMenuW(menu, MF_STRING, IDM_QUIT, L"&Quit");
-
+    if (!menu) return 0;
     // [ui] theme: Windows' dark menu. A custom background brush is not used: Windows still
     // draws the menu border and gutter in its own grey, which gave a two-tone menu.
     bool dark = theme == THEME_DARK || (theme == THEME_SYSTEM && SystemUsesDark());

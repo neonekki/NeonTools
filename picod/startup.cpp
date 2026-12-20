@@ -1,9 +1,9 @@
-#include "daemon/startup.h"
+#include "startup.h"
 #include "common/paths.h"
 #include <windows.h>
 
 static const wchar_t kRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-static const wchar_t kValue[] = L"PicoShot";
+static const wchar_t kValue[] = L"Pico";
 
 bool StartupApply(bool enable)
 {
@@ -14,7 +14,7 @@ bool StartupApply(bool enable)
     bool ok;
     if (enable) {
         wchar_t want[MAX_PATH + 32];
-        wsprintfW(want, L"\"%s\\PicoShotd.exe\"", PathExeDir());
+        wsprintfW(want, L"\"%s\\Picod.exe\"", PathExeDir());
         wchar_t have[MAX_PATH + 32];
         DWORD size = sizeof(have), type = 0;
         LSTATUS st = RegQueryValueExW(key, kValue, nullptr, &type, (BYTE*)have, &size);

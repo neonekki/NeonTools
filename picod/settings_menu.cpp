@@ -1,4 +1,4 @@
-#include "daemon/settings_menu.h"
+#include "settings_menu.h"
 
 enum Kind { K_GROUP, K_BOOL, K_CHOICE };
 
