@@ -38,6 +38,9 @@ struct DaemonState {
     bool hotkeyActive;
     int lastError;
     HANDLE capture;      // the newest PicoShot.exe, watched for a crash; null when none
+    HANDLE standby;      // a capture process waiting for goEvent; null when none
+    DWORD standbyPid;
+    HANDLE goEvent;      // PICOSHOT_STANDBY_EVENT_FMT with this pid
     UINT openStartMsg;   // PICOD_OPEN_START_MESSAGE from PicoHook.dll
     int startCrashes;    // PicoStart crashes in the last minute
     ULONGLONG firstCrash;
@@ -64,15 +67,12 @@ static void UpdateTray()
 {
     wchar_t tip[128];
     TrayState state;
-    if (!g.settings.enabled) {
-        state = TRAY_OK;
-        lstrcpyW(tip, L"Pico");
-    } else if (!g.hotkeyActive) {
+    if (g.settings.enabled && !g.hotkeyActive) {
         state = TRAY_WARNING;
         wsprintfW(tip, L"Pico: %s unavailable", g.settings.hotkeyText);
     } else {
         state = TRAY_OK;
-        wsprintfW(tip, L"Pico: %s takes a screenshot", g.settings.hotkeyText);
+        lstrcpyW(tip, L"Pico");
     }
     TraySetState(g.hwnd, state, tip);
 }
@@ -108,6 +108,8 @@ static bool EnsureSettingsFile()
     LogDebug(L"created %s from defaults", path);
     return ok != FALSE;
 }
+
+static void EnsureStandby();
 
 static void ArmHotkey()
 {
@@ -183,6 +185,7 @@ static void LoadAndApply()
 
     ApplyStartup();
     ArmHotkey();
+    EnsureStandby();
     UpdateTray();
 }
 
@@ -213,6 +216,7 @@ static void SetEnabled(bool on)
     }
     ApplyStartup();
     ArmHotkey();
+    EnsureStandby();
     UpdateTray();
 }
 
@@ -232,21 +236,12 @@ static LRESULT Status()
 
 // ---- capture spawn ----
 
-static void Trigger()
+// Starts PicoShot\Pico.exe with args (plus --settings when overridden). Null on failure.
+static HANDLE SpawnCapture(const wchar_t* args, DWORD* pid)
 {
-    if (!g.settings.enabled) return;
-    // A capture is already open: ignore the press (the capture process also checks).
-    HANDLE m = OpenMutexW(SYNCHRONIZE, FALSE, PICOSHOT_CAPTURE_MUTEX);
-    if (m) {
-        CloseHandle(m);
-        LogDebug(L"hotkey pressed while a capture is open, ignored");
-        return;
-    }
-    LARGE_INTEGER t0;
-    QueryPerformanceCounter(&t0);
     wchar_t exe[MAX_PATH], cmd[MAX_PATH * 3];
     wsprintfW(exe, L"%s\\PicoShot\\Pico.exe", PathExeDir());
-    wsprintfW(cmd, L"\"%s\" --capture --t0 %I64d", exe, t0.QuadPart);
+    wsprintfW(cmd, L"\"%s\" %s", exe, args);
     if (PathSettingsOverridden()) {
         lstrcatW(cmd, L" --settings \"");
         lstrcatW(cmd, PathSettingsFile());
@@ -258,13 +253,59 @@ static void Trigger()
         DWORD err = GetLastError();
         g.lastError = PICOSHOT_ERR_SPAWN_FAILED;
         Notify(NIIF_ERROR, L"Could not start PicoShot (error %lu). Reinstall PicoShot.", err);
+        return nullptr;
+    }
+    CloseHandle(pi.hThread);
+    *pid = pi.dwProcessId;
+    return pi.hProcess;
+}
+
+// While PicoShot is on, one capture process waits for the hotkey (WaitForGo in the capture's main.cpp), so
+// Task Manager has long grouped it under Pico when a capture starts. It idles at well under 1 MB.
+static void EnsureStandby()
+{
+    if (g.standby && (!g.settings.enabled || WaitForSingleObject(g.standby, 0) != WAIT_TIMEOUT)) {
+        if (!g.settings.enabled) TerminateProcess(g.standby, 0);   // it holds nothing yet
+        CloseHandle(g.standby);
+        g.standby = nullptr;
+    }
+    if (!g.settings.enabled || g.standby) return;
+    if (!g.goEvent) {
+        wchar_t name[64];
+        wsprintfW(name, PICOSHOT_STANDBY_EVENT_FMT, GetCurrentProcessId());
+        if (!(g.goEvent = CreateEventW(nullptr, FALSE, FALSE, name))) return;
+    }
+    wchar_t args[32];
+    wsprintfW(args, L"--standby %lu", GetCurrentProcessId());
+    g.standby = SpawnCapture(args, &g.standbyPid);
+}
+
+static void Trigger()
+{
+    if (!g.settings.enabled) return;
+    // A capture is already open: ignore the press (the capture process also checks).
+    HANDLE m = OpenMutexW(SYNCHRONIZE, FALSE, PICOSHOT_CAPTURE_MUTEX);
+    if (m) {
+        CloseHandle(m);
+        LogDebug(L"hotkey pressed while a capture is open, ignored");
         return;
     }
-    AllowSetForegroundWindow(pi.dwProcessId);
-    CloseHandle(pi.hThread);
+    HANDLE process;
+    DWORD pid;
+    if (g.standby && WaitForSingleObject(g.standby, 0) == WAIT_TIMEOUT && SetEvent(g.goEvent)) {
+        process = g.standby, pid = g.standbyPid;
+        g.standby = nullptr;   // the next one starts once this capture ends, not while it grabs the screen
+    } else {
+        LARGE_INTEGER t0;
+        QueryPerformanceCounter(&t0);
+        wchar_t args[64];
+        wsprintfW(args, L"--capture --t0 %I64d", t0.QuadPart);
+        if (!(process = SpawnCapture(args, &pid))) return;
+    }
+    AllowSetForegroundWindow(pid);
     if (g.capture) CloseHandle(g.capture);   // an earlier one still showing its toast is no longer watched
-    g.capture = pi.hProcess;
-    LogDebug(L"capture started, pid %lu", pi.dwProcessId);
+    g.capture = process;
+    LogDebug(L"capture started, pid %lu", pid);
 }
 
 // PicoShot.exe ended. It reports its own failures (exit code 1); a crash cannot, so the
@@ -275,6 +316,7 @@ static void CaptureExited()
     GetExitCodeProcess(g.capture, &code);
     CloseHandle(g.capture);
     g.capture = nullptr;
+    EnsureStandby();
     if (code >= 0xC0000000u && code <= 0xCFFFFFFFu) {
         g.lastError = PICOSHOT_ERR_CAPTURE_CRASHED;
         Notify(NIIF_ERROR, L"PicoShot closed unexpectedly (error 0x%08lX). The screenshot was not copied or saved.",
@@ -329,6 +371,7 @@ static void Restart()
     g.instanceMutex = CreateMutexW(nullptr, FALSE, PICOSHOT_DAEMON_MUTEX);
     TrayAdd(g.hwnd);
     ArmHotkey();
+    EnsureStandby();
     UpdateTray();
     Notify(NIIF_ERROR, L"Restart failed (error %lu). Pico keeps running.", err);
     if (AppsStartEnabled()) AppsStartLaunch(L"");

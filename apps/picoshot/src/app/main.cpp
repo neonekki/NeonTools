@@ -296,9 +296,30 @@ static bool ExportNow(OverlayAction action, const OverlayResult* now, void* p)
     return close;
 }
 
+// --standby <picod pid>: Picod keeps one capture process waiting, so a capture is never a brand-new process.
+// Task Manager shows a process seen in its first moments as a loose "Pico.exe" row outside the Pico
+// group, and the capture freezes the screen in exactly those moments. False: Picod is gone, so exit.
+static bool WaitForGo()
+{
+    int argc = 0;
+    wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    DWORD picod = 0;
+    for (int i = 1; argv && i + 1 < argc; i++)
+        if (!lstrcmpiW(argv[i], L"--standby")) picod = (DWORD)_wtoi(argv[i + 1]);
+    if (argv) LocalFree(argv);
+    if (!picod) return true;
+    wchar_t name[64];
+    wsprintfW(name, PICOSHOT_STANDBY_EVENT_FMT, picod);
+    HANDLE wait[2] = { OpenEventW(SYNCHRONIZE, FALSE, name), OpenProcess(SYNCHRONIZE, FALSE, picod) };
+    if (!wait[0] || !wait[1]) return false;
+    SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);   // idle at well under 1 MB
+    return WaitForMultipleObjects(2, wait, FALSE, INFINITE) == WAIT_OBJECT_0;
+}
+
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
 {
     PicoSetAppId();   // groups this capture with Picod in Task Manager
+    if (!WaitForGo()) return 0;
     LARGE_INTEGER tMain, freq;
     QueryPerformanceCounter(&tMain);
     QueryPerformanceFrequency(&freq);
@@ -310,7 +331,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
     int argc = 0;
     wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     const wchar_t* settingsOverride = nullptr;
-    long long t0 = 0;
+    long long t0 = tMain.QuadPart;   // a standby capture has no --t0: it starts at the go signal
     for (int i = 1; argv && i < argc; i++) {
         if (!lstrcmpiW(argv[i], L"--t0") && i + 1 < argc) t0 = _wtoi64(argv[++i]);
         else if (!lstrcmpiW(argv[i], L"--settings") && i + 1 < argc) settingsOverride = argv[++i];

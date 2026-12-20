@@ -13,6 +13,7 @@
 // Named mutexes.
 #define PICOSHOT_DAEMON_MUTEX L"Local\\PicoSupervisor"
 #define PICOSHOT_CAPTURE_MUTEX L"Local\\PicoShotCapture"
+#define PICOSHOT_STANDBY_EVENT_FMT L"Local\\Pico.CaptureGo.%lu"   // Picod pid; wakes the waiting capture
 
 enum PicoShotCommand {
     PICOSHOT_CMD_RELOAD = 1,       // re-read settings.ini, re-arm hotkey, re-apply startup. Returns 1

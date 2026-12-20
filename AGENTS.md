@@ -19,7 +19,15 @@ Private monorepo for the Pico suite. Plan and owner decisions: `docs/PLAN.md`.
 
 `build.cmd` at the root builds all three apps and runs PicoShot's unit tests. It needs Visual Studio 2022 with the C++ x64 tools, CMake and Ninja. It copies every binary into `out\Pico` (the install layout) and prints `ALL_BUILD_OK` on success. Run `out\Pico\Pico.exe` (Picod) to try the suite; `Pico.exe --uninstall` quits it and removes its Run value.
 
-Install layout: every process is named `Pico.exe`, in the root (Picod) or its app folder (`PicoStart\`, `PicoShot\`, `PicoBar\`, `Hub\`). Task Manager groups processes by exe name, so this gives one collapsible Pico group; each row shows the exe's FileDescription. The AppUserModelID alone did not group them. Keep new processes on this rule.
+## Task Manager rule: every Pico process sits in the one Pico group
+
+The user requires every process of the suite, now and in future, to show under one collapsible "Pico (n)" group in Task Manager, like "Vain Tools (2)". Measured on build 26300: Task Manager groups processes that share an exe file name and descend from the group's first process; the AppUserModelID does not group them. So every new process must:
+
+1. Be named `Pico.exe`: the root one is Picod, every other sits in its own folder (`PicoStart\`, `PicoShot\`, `PicoBar\`, `Hub\`). Rename at staging in the root `build.cmd`, or with `<TargetName>` for MSBuild projects (WinUI loads `<TargetName>.pri`, so never rename its exe afterwards).
+2. Carry a VERSIONINFO FileDescription with its short name (PicoStart, PicoShot...). Task Manager shows that as the row name; without it the row reads "Pico.exe".
+3. Be started by Picod (or by a process Picod started), never by explorer, the Hub's shell calls or a scheduled task.
+4. Not be brand new while the user looks: Task Manager shows a process that is a few hundred ms old as a loose row outside the group. PicoShot's capture freezes the screen at that moment, so Picod keeps one capture process waiting (`--standby`, woken by an event). Do the same for any process that would show a window or freeze the screen right after it starts.
+5. Be added to the installer's old-file cleanup (`RemoveOldLayout` in `installer/setup.cpp`) when an exe is renamed or moved.
 
 ## Settings files
 
