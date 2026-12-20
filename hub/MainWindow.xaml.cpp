@@ -412,6 +412,7 @@ namespace winrt::PicoHub::implementation
     {
         auto body = Body().Children();
         body.Append(Text(L"About Pico", 28, true));
+        body.Append(Text(L"Made by neonekki"));
         const std::wstring dir = InstallDir();
         body.Append(Text(L"Installed in " + dir));
         wchar_t hub[MAX_PATH];

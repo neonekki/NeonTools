@@ -23,7 +23,7 @@ BEGIN
       VALUE "ProductName", "Pico"
       VALUE "ProductVersion", PICO_VERSION_STR
       VALUE "OriginalFilename", "Pico.exe"
-      VALUE "LegalCopyright", "All rights reserved"
+      VALUE "LegalCopyright", "Copyright (c) 2026 neonekki. All rights reserved"
     END
   END
   BLOCK "VarFileInfo"

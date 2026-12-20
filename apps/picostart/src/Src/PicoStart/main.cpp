@@ -145,6 +145,12 @@ static struct {
   wuc::SpriteVisual searchBar{nullptr}, underline{nullptr}, chips{nullptr}, pill{nullptr}, caret{nullptr}, popup{nullptr}, dropBar{nullptr};
   wuc::ContainerVisual resList{nullptr};  // result rows and the pill, moved by scrolling
   wuc::ContainerVisual resultsView{nullptr};
+  // Bar: what Refit() resizes when the result count changes, without a rebuild.
+  std::vector<wuc::Visual> frame;  // the panel, its backdrop layers and border
+  wuc::CompositionRoundedRectangleGeometry outline{nullptr}, edge{nullptr};
+  float edgePx = 1;
+  wuc::ContainerVisual content{nullptr}, resClip{nullptr};
+  wuc::SpriteVisual divider{nullptr};  // hairline under the search row while results or settings show
   std::vector<wuc::SpriteVisual> resRows;  // one surface per result row, reused between searches
   size_t resPainted = 0;                   // rows painted for the current results, from the top
   float resScroll = 0;
@@ -197,9 +203,16 @@ static Page Visible() { return g.query.empty() ? g.page : Find; }
 static bool Classic() { return g.set.layout == 1; }
 static bool Bar() { return g.set.layout == 2; }
 static bool Top() { return Bar() || (g.set.top && !Classic()); }  // Classic keeps Windows 7's search box at the bottom
-static float BarCH() {  // Bar's content height: none on the first page, the result rows, or room for settings
-  return Visible() == Home ? 0.f : Visible() == Find ? 38 + g.set.rows * (CARD + 2) - 2 : g.set.compact ? 420.f : 480.f;
+static float QS() { return Bar() ? 16.f : 14.f; }  // search text size
+static float ChipsH() { return Bar() ? 0.f : 38.f; }  // Bar has no filter chips: Tab cycles them, shown as a tag in the bar
+// Bar's content height: none on the first page, as many rows as there are results (up to the Result rows setting), or settings.
+static float BarCH() {
+  if (Visible() == Home) return 0;
+  if (Visible() != Find) return 480;
+  return std::clamp<size_t>(g.results.size(), 1, g.set.rows) * (CARD + 2) - 2;
 }
+static float BarH() { return CH > 0 ? PAD + BAR + GAP + CH + PAD : 2 * PAD + BAR; }
+static float BarMaxH() { return PAD + BAR + GAP + std::max(480.f, 12 * (CARD + 2)) + PAD; }  // settings or 12 rows
 static void SetLayout() {  // Classic keeps Modern's padding, radii, footer and headers; it is narrower and taller, in two columns
   const bool c = Classic(), k = g.set.compact;
   PAD = k ? 12.f : 18.f, GAP = k ? 6.f : 10.f, BAR = k ? 38.f : 46.f, FOOT = k ? 40.f : 48.f;
@@ -208,21 +221,30 @@ static void SetLayout() {  // Classic keeps Modern's padding, radii, footer and 
   CW = W - 2 * PAD, CH = c ? H - 2 * PAD - FOOT - GAP : H - 2 * PAD - BAR - FOOT - 2 * GAP;  // Classic: the search bar sits in the footer row
   SBW = CW;  // BuildChrome narrows it in Classic
   LW = c ? (k ? 260.f : 274.f) : CW;
-  if (Bar()) {  // the search bar and footer only; the content area opens between them for results and settings
-    W = k ? 640.f : 680.f, CW = SBW = LW = W - 2 * PAD;
+  if (Bar()) {  // one row: search, settings and power; results open below it. Its own tight spacing: Compact view does not apply
+    PAD = 8, GAP = 9, BAR = 48, FOOT = 48, CARD = 40, R = 18, W = 640;
+    CW = SBW = LW = W - 2 * PAD;
     CH = BarCH();
-    H = 2 * PAD + BAR + GAP + FOOT + (CH > 0 ? CH + GAP : 0);
+    H = BarH();
   }
-  LIST_Y = 38, LIST_H = CH - 38, TILE_W = (CW - 5 * 4) / 6, RES_H = CH - 38;  // search rows scroll below the chips
+  LIST_Y = 38, LIST_H = CH - 38, TILE_W = (CW - 5 * 4) / 6, RES_H = CH - ChipsH();  // search rows scroll below the chips
 }
 
 static float ContentY() { return Top() ? PAD + BAR + GAP : PAD; }  // content top
 static float FooterY() { return H - PAD - FOOT; }
-// Bar: rebuilds at the new height when the content area opens, closes or changes. Build() sizes every surface from H.
+// Bar: fits the panel to its content: the row alone, the results, or settings. The window already has room for the tallest.
 static void Refit() {
-  if (!Bar() || CH == BarCH()) return;
-  Build();
-  if (g.shown) Fit(MonitorFromWindow(g.hwnd, MONITOR_DEFAULTTOPRIMARY), false);
+  if (!Bar() || !g.panel || CH == BarCH()) return;
+  CH = BarCH(), H = BarH(), RES_H = CH, LIST_H = CH - 38;
+  for (auto& v : g.frame) v.Size({W, H});
+  g.outline.Size({W, H});
+  g.edge.Size({W - g.edgePx, H - g.edgePx});
+  g.content.Size({CW, CH});
+  for (auto& p : g.pages) p.Size({CW, CH});
+  if (g.resClip) g.resClip.Size({CW, RES_H});
+  g.divider.IsVisible(CH > 0);
+  g.panelPx.cy = std::lround(H * g.scale);
+  if (g.shown && !g.closing && !g.popup) SetRegion(false);
 }
 static float SearchY() { return Top() ? PAD : Classic() ? FooterY() + (FOOT - BAR) / 2 : PAD + CH + GAP; }  // search bar top
 static float PrefTop() { return ContentY() + 38; }                   // settings list top
@@ -580,7 +602,7 @@ static void Squeeze(bool on) {
 }
 
 static int ResultAt(float x, float y) {  // search row under a panel point, or -1
-  const float top = y - ContentY() - 38;
+  const float top = y - ContentY() - ChipsH();
   if (g.popup || Visible() != Find || x < PAD || x >= PAD + CW || top < 0 || top >= RES_H) return -1;
   const float t = top + g.resScroll;
   const int i = int(t / (CARD + 2));
@@ -859,7 +881,7 @@ static void Click(float x, float y) {
   if (int i = ResultAt(x, y); i >= 0) {
     g.anchor = {x, y};
     const Kind kind = g.results[i].kind;  // only apps and files have "More"
-    if ((kind == Kind::App || kind == Kind::File) && x >= PAD + CW - 84 && x < PAD + CW - 50) return ResultMenu(i, false);
+    if ((kind == Kind::App || kind == Kind::File) && !Bar() && x >= PAD + CW - 84 && x < PAD + CW - 50) return ResultMenu(i, false);
     RunResult(i);
   }
 }
@@ -1000,29 +1022,35 @@ static void Navigate(float dx, float dy) {
 
 static std::wstring const& Field() { return g.renaming >= 0 ? g.rename : g.query; }  // text shown in the search box
 
+static float TagW() { return Bar() && g.chip != ChipAll ? 28 + TextWidth(kChips[g.chip], 12, Font::Text) + 8 : 0; }
 static void PaintSearchBar(DC* dc) {
-  Fill(dc, {0, 0, SBW, BAR}, 14, Layer());
+  if (!Bar()) Fill(dc, {0, 0, SBW, BAR}, 14, Layer());  // Bar: the text sits on the panel, as in Raycast
+  if (const float tw = TagW()) {  // Bar: the filter Tab picked, at the right end
+    const D2D1_RECT_F tag{SBW - tw, BAR / 2 - 13, SBW - 8, BAR / 2 + 13};
+    Fill(dc, tag, 13, Accent());
+    Text(dc, kChips[g.chip], 12, Font::Text, tag, OnAccent(), DWRITE_TEXT_ALIGNMENT_CENTER);
+  }
   Text(dc, g.renaming >= 0 ? L"\xE8AC" : L"\xE721", 15, Font::Icon, {18, 0, 33, BAR}, Sub());
   std::wstring_view q = Field();
   if (q.empty()) {
     auto hint = Ink();
     hint.a = .62f;
     Text(dc, g.renaming >= 0 ? L"Folder name, then press Enter" : !Classic() ? L"Search for apps, settings, and files" : SBW >= 230 ? L"Search programs and files" : L"Search",
-         14, Font::Text, {45, 0, SBW - 18, BAR}, hint);
+         QS(), Font::Text, {45, 0, SBW - 18 - TagW(), BAR}, hint);
   } else {
     DWORD a = 0, b = 0;
     SendMessageW(g.edit, EM_GETSEL, WPARAM(&a), LPARAM(&b));
     const float x = 45 + g.queryShift;
-    dc->PushAxisAlignedClip({45, 0, SBW - 18, BAR}, D2D1_ANTIALIAS_MODE_ALIASED);
+    dc->PushAxisAlignedClip({45, 0, SBW - 18 - TagW(), BAR}, D2D1_ANTIALIAS_MODE_ALIASED);
     if (a != b) {
       auto sel = Accent();
       sel.a = .35f;
-      Fill(dc, {x + TextWidth(q.substr(0, a), 14, Font::Text), BAR / 2 - 12, x + TextWidth(q.substr(0, b), 14, Font::Text), BAR / 2 + 12}, 0, sel);
+      Fill(dc, {x + TextWidth(q.substr(0, a), QS(), Font::Text), BAR / 2 - 12, x + TextWidth(q.substr(0, b), QS(), Font::Text), BAR / 2 + 12}, 0, sel);
     }
-    Text(dc, q, 14, Font::Text, {x, 0, x + 10000, BAR}, Ink());
+    Text(dc, q, QS(), Font::Text, {x, 0, x + 10000, BAR}, Ink());
     dc->PopAxisAlignedClip();
   }
-  Outline(dc, {0, 0, SBW, BAR}, 14, Stroke(), 1);
+  if (!Bar()) Outline(dc, {0, 0, SBW, BAR}, 14, Stroke(), 1);
 }
 
 static void Blink() {  // caret blink runs on the compositor; stopped in Hide()
@@ -1048,7 +1076,7 @@ static size_t Caret() {  // caret position: the end of the selection the user is
 
 static void UpdateSearchBar() {
   const size_t caret = std::min(Caret(), Field().size());
-  const float box = SBW - 18 - 45 - 2, caretX = TextWidth(std::wstring_view(Field()).substr(0, caret), 14, Font::Text);
+  const float box = SBW - 18 - TagW() - 45 - 2, caretX = TextWidth(std::wstring_view(Field()).substr(0, caret), QS(), Font::Text);
   g.queryShift = std::min(0.f, box - caretX);
   Repaint(g.searchBar, g.scale, PaintSearchBar);
   g.caret.Offset(Snap(PAD + 45 + g.queryShift + caretX, SearchY() + BAR / 2 - 10));
@@ -1063,7 +1091,7 @@ static size_t CharAt(float x) {  // nearest character boundary to a panel x
   size_t best = 0;
   float bestD = FLT_MAX;
   for (size_t i = 0; i <= q.size(); ++i) {
-    const float d = std::fabs(TextWidth(q.substr(0, i), 14, Font::Text) - rel);
+    const float d = std::fabs(TextWidth(q.substr(0, i), QS(), Font::Text) - rel);
     if (d < bestD) bestD = d, best = i;
   }
   return best;
@@ -1090,16 +1118,19 @@ static void PaintRow(DC* dc, size_t i) {  // one result, at 0
     auto [glyph, color] = kGlyphs[int(r.kind)];  // Calc, Run, App, Setting, File, Web, Power
     Text(dc, glyph, 20, Font::Icon, {18, top, 42, top + CARD}, GlyphColor(color), DWRITE_TEXT_ALIGNMENT_CENTER);
   }
-  const float right = Bar() ? CW - 200 : CW - 92;
+  if (Bar()) {  // one line, as in Raycast: name, its detail in gray after it, the kind at the far right
+    static constexpr wchar_t const* kKinds[] = {L"Calculator", L"Command", L"Application", L"Settings", L"File", L"Web", L"System"};
+    const float kindX = CW - 14 - TextWidth(kKinds[int(r.kind)], 12, Font::Text), nameR = std::min(58 + TextWidth(r.name, 14, Font::Text) + 2, kindX - 16);
+    TextHit(dc, r.name, 14, {58, top, nameR, top + CARD}, Ink(), r.hit, r.hitLen, Accent());
+    if (!r.sub.empty() && nameR + 10 < kindX - 16) Text(dc, r.sub, 13, Font::Text, {nameR + 10, top, kindX - 16, top + CARD}, Sub());
+    return Text(dc, kKinds[int(r.kind)], 12, Font::Text, {kindX, top, CW - 14, top + CARD}, Sub());
+  }
+  const float right = CW - 92;
   if (r.sub.empty()) {
     TextHit(dc, r.name, 14, {58, top, right, top + CARD}, Ink(), r.hit, r.hitLen, Accent());
   } else {
     TextHit(dc, r.name, 14, {58, mid - 19, right, mid + 1}, Ink(), r.hit, r.hitLen, Accent());
     Text(dc, r.sub, 12, Font::Text, {58, mid + 2, right, mid + 19}, Sub());
-  }
-  if (Bar()) {  // the kind of result on the right, left of where the selected row's buttons go
-    static constexpr wchar_t const* kKinds[] = {L"Calculator", L"Command", L"Application", L"Settings", L"File", L"Web", L"System"};
-    Text(dc, kKinds[int(r.kind)], 12, Font::Text, {CW - 196, top, CW - 96, top + CARD}, Sub(), DWRITE_TEXT_ALIGNMENT_TRAILING);
   }
 }
 
@@ -1121,8 +1152,9 @@ static void PaintRows() {
 
 static void PaintPill(DC* dc) {
   const float mid = CARD / 2;
-  Fill(dc, {0, 0, CW, CARD}, 20, Layer());
+  Fill(dc, {0, 0, CW, CARD}, Bar() ? 12.f : 20.f, Layer());
   Fill(dc, {0, mid - 9, 3, mid + 7}, 1.5f, Accent());
+  if (Bar()) return;  // the kind label keeps the right end; right-click still opens the menu
   const size_t i = std::min<size_t>(g.sel, g.results.size() - 1);
   if (!g.results.empty() && (g.results[i].kind == Kind::App || g.results[i].kind == Kind::File))
     Text(dc, L"\xE712", 16, Font::Icon, {CW - 84, mid - 17, CW - 50, mid + 17}, Ink(), DWRITE_TEXT_ALIGNMENT_CENTER);  // More
@@ -1149,6 +1181,7 @@ static void SideFor(Page p) {  // Classic: the right column shows on Home and Al
 static void UpdateResults() {
   g.results = Search(g.query, g.chip, g.apps, g.files, g.set.used, g.set.settings, g.tasks);
   g.sel = std::clamp(g.sel, 0, std::max(0, int(g.results.size()) - 1));
+  Refit();
   Need(Visible());
   const bool wasFind = g.pages[Find].IsVisible();
   for (int i : {Home, All, Find, Prefs}) g.pages[i].IsVisible(i == Visible());
@@ -1166,7 +1199,8 @@ static void UpdateResults() {
     return;
   }
   for (auto& row : g.resRows) row.IsVisible(false);
-  Repaint(g.chips, g.scale, PaintChips);
+  if (g.chips) Repaint(g.chips, g.scale, PaintChips);
+  else UpdateSearchBar();  // Bar: the filter tag in the search row
   UpdatePill();
   g.pill.StopAnimation(L"Offset");
   g.pill.Offset(Snap(0, g.sel * (CARD + 2)));
@@ -1190,7 +1224,6 @@ static void OnQuery() {  // EN_CHANGE from the edit control
   std::erase_if(g.files, [](Result const& f) { return g.query.empty() || !NameMatches(f.name, g.query); });
   ++g.gen;  // file results for older text are dropped
   if (!g.query.empty() && g.set.files) FileSearch(g.hwnd, WM_APP_FILES, g.query, g.gen, g.iconPx);
-  Refit();
   UpdateResults();
   UpdateSearchBar();
 }
@@ -1750,6 +1783,7 @@ static void BuildPrefs(wuc::ContainerVisual const& page) {
       {Heading, nullptr, L"Power"},
       {Powers, L"\xE7E8", L"Power buttons", L"None: one power menu"},
       {Button, L"\xE713", L"Windows settings", L"Opens the Settings app", nullptr, L"Open", Opener(L"ms-settings:")},
+      {Heading, nullptr, L"PicoStart by neonekki"},
   });
   struct PowerToggle {
     wchar_t const *glyph, *name;
@@ -1914,6 +1948,7 @@ static void BuildPrefs(wuc::ContainerVisual const& page) {
 static void PowerMenu() {
   std::vector<PopItem> items{{L"\xE72E", {}, L"Lock", [] { Hide(), DoPower(Power::Lock); }},
                              {L"\xF3B1", {}, L"Sign out", [] { Hide(), DoPower(Power::SignOut); }}};
+  if (Bar()) items.insert(items.begin(), {L"\xE77B", {}, L"Account", Opener(L"ms-settings:yourinfo")});  // Bar has no user in its row
   if (!PowerRestricted())
     items.insert(items.end(), {{L"\xE708", {}, L"Sleep", [] { Hide(), DoPower(Power::Sleep); }}});
   if (!PowerRestricted() && CanHibernate()) items.push_back({L"\xE769", {}, L"Hibernate", [] { Hide(), DoPower(Power::Hibernate); }});
@@ -1960,7 +1995,7 @@ static void BuildSide(wuc::ContainerVisual const& panel) {
 }
 
 static void BuildChrome(wuc::ContainerVisual const& panel) {
-  const float s = g.scale, fy = FooterY();
+  const float s = g.scale, fy = Bar() ? PAD + (BAR - FOOT) / 2 : FooterY();  // Bar: the buttons share the search row
   std::vector<std::pair<wchar_t const*, Power>> power;
   const bool restricted = PowerRestricted();
   for (auto [glyph, p, on] : {std::tuple{L"\xE72E", Power::Lock, g.set.pLock}, {L"\xF3B1", Power::SignOut, g.set.pSignOut},
@@ -1970,13 +2005,13 @@ static void BuildChrome(wuc::ContainerVisual const& panel) {
     if (on) power.push_back({glyph, p});
   const bool menu = power.empty();
   if (menu) power = {{L"\xE7E8", Power::ShutDown}};  // one button that opens the power menu
-  const float p0 = CW - power.size() * 44 + 4, cogX = p0 - 57, nameW = std::min(TextWidth(g.user, 13, Font::Text), cogX - 64);
-  if (Classic()) SBW = cogX - 10;  // Classic: the search bar fills the footer row up to the cog, so fewer power buttons give it more room
+  const float p0 = CW - power.size() * 44 + 4, cogX = p0 - (Bar() ? 50 : 57), nameW = std::min(TextWidth(g.user, 13, Font::Text), cogX - 64);
+  if (Classic() || Bar()) SBW = cogX - 10;  // Classic: the search bar fills the footer row up to the cog, so fewer power buttons give it more room
   const float sy = SearchY();
   g.searchBar = Paint(SBW, BAR, s, PaintSearchBar);
   Place(panel, g.searchBar, PAD, sy);
   g.underline = nullptr;
-  if (!g.hc && g.set.underline) {  // focused Windows 11 text box: a solid accent bottom edge that follows the rounded corners
+  if (!g.hc && g.set.underline && !Bar()) {  // focused Windows 11 text box: a solid accent bottom edge that follows the rounded corners
     g.underline = Paint(SBW, 2, s, [](DC* dc) { Fill(dc, {0, 2 - BAR, SBW, 2}, 14, Accent()); });
     Place(panel, g.underline, PAD, sy + BAR - 2);
   }
@@ -1986,6 +2021,12 @@ static void BuildChrome(wuc::ContainerVisual const& panel) {
   Place(panel, g.caret, PAD + 45, sy + BAR / 2 - 10);
   g.side = nullptr;
   if (Classic()) BuildSide(panel);
+  g.divider = nullptr;
+  if (Bar()) {  // hairline between the search row and what opens below it
+    g.divider = Paint(W, 1, s, [](DC* dc) { Fill(dc, {0, 0, W, 1}, 0, Stroke()); });
+    Place(panel, g.divider, 0, PAD + BAR + GAP / 2);
+    g.divider.IsVisible(CH > 0);
+  }
 
   const float m = FOOT / 2;  // footer row middle: buttons are 40 high around it
   g.cog = Paint(40, 40, s, [](DC* dc) { Fill(dc, {0, 0, 40, 40}, 20, Layer()); });
@@ -1993,7 +2034,7 @@ static void BuildChrome(wuc::ContainerVisual const& panel) {
   g.cog.IsVisible(g.page == Prefs);
   Place(panel, Paint(CW, FOOT, s, [&](DC* dc) {
           const D2D1_RECT_F av{6, m - 15, 36, m + 15};
-          if (!Classic()) {  // Classic's user is at the top of the right column
+          if (!Classic() && !Bar()) {  // Classic's user is at the top of the right column; Bar has none
             if (g.avatar) {
               CircleImage(dc, g.avatar.get(), av);
             } else {
@@ -2008,7 +2049,7 @@ static void BuildChrome(wuc::ContainerVisual const& panel) {
             Text(dc, power[i].first, 16, Font::Icon, {p0 + i * 44, m - 20, p0 + i * 44 + 40, m + 20}, Ink(), DWRITE_TEXT_ALIGNMENT_CENTER);
         }),
         PAD, fy);
-  if (!Classic()) AddHot({PAD, fy + m - 20, PAD + 61 + nameW, fy + m + 20}, 20, -1, Opener(L"ms-settings:yourinfo")).name = g.user + L", account settings";
+  if (!Classic() && !Bar()) AddHot({PAD, fy + m - 20, PAD + 61 + nameW, fy + m + 20}, 20, -1, Opener(L"ms-settings:yourinfo")).name = g.user + L", account settings";
   AddHot({PAD + cogX, fy + m - 20, PAD + cogX + 40, fy + m + 20}, 20, -1, [] {
     SetWindowTextW(g.edit, L"");
     ShowPage(g.page == Prefs ? Home : Prefs);
@@ -2032,7 +2073,7 @@ static void BuildChrome(wuc::ContainerVisual const& panel) {
 static void BuildSearch(wuc::ContainerVisual const& page) {
   g.chipRects.clear();
   float x = 0;
-  for (int c = 0; c < 4; ++c) {
+  for (int c = 0; c < 4 && !Bar(); ++c) {
     const float w = 28 + TextWidth(kChips[c], 12, Font::Text);
     g.chipRects.push_back({x, 1, x + w, 29});
     Hot& h = AddHot(Move(g.chipRects[c], PAD, ContentY()), 14, Find, [c] {
@@ -2044,9 +2085,11 @@ static void BuildSearch(wuc::ContainerVisual const& page) {
     h.role = ROLE_SYSTEM_PAGETAB;
     x += w + 6;
   }
-  g.chips = Paint(CW, 38, g.scale, PaintChips);
-  Place(page, g.chips, 0, 0);
-  auto clip = g.comp.CreateContainerVisual();  // rows scroll under the chips
+  if (!Bar()) {
+    g.chips = Paint(CW, 38, g.scale, PaintChips);
+    Place(page, g.chips, 0, 0);
+  }
+  auto clip = g.resClip = g.comp.CreateContainerVisual();  // rows scroll under the chips
   clip.Size({CW, RES_H});
   clip.Clip(g.comp.CreateInsetClip());
   g.resList = g.comp.CreateContainerVisual();
@@ -2056,7 +2099,7 @@ static void BuildSearch(wuc::ContainerVisual const& page) {
   g.resultsView = g.comp.CreateContainerVisual();
   Place(g.resList, g.resultsView, 0, 0);
   Place(clip, g.resList, 0, 0);
-  Place(page, clip, 0, 38);
+  Place(page, clip, 0, ChipsH());
 }
 
 // All apps, search and Settings are painted on first visit, so a rebuild (also one at open) costs only Home.
@@ -2083,10 +2126,11 @@ static void Build() {
   g.resRows.clear();
   g.list = g.thumb = g.chips = g.pill = g.prefView = nullptr;
   g.recentCards = nullptr;
-  g.listClip = g.resList = g.resultsView = nullptr;
+  g.listClip = g.resList = g.resultsView = g.resClip = nullptr;
   auto panel = c.CreateContainerVisual();
   panel.Size({W, H});
-  auto outline = c.CreateRoundedRectangleGeometry();
+  g.frame = {panel};
+  auto outline = g.outline = c.CreateRoundedRectangleGeometry();
   outline.Size({W, H});
   outline.CornerRadius({R, R});
   panel.Clip(c.CreateGeometricClip(outline));  // anti-aliased round corners
@@ -2095,6 +2139,7 @@ static void Build() {
     v.Size({W, H});
     v.Brush(brush);
     panel.Children().InsertAtTop(v);
+    g.frame.push_back(v);
   };
   // Acrylic: the windows behind, as DWM blurs them for Windows 11 menus, softened a little more.
   // Mica: the blurred wallpaper Windows 11 app windows use; Mica Alt lets more of its color through.
@@ -2120,7 +2165,9 @@ static void Build() {
   auto border = c.CreateShapeVisual();
   border.Size({W, H});
   const float px = std::max(1.f, std::round(1.25f * g.scale)) / g.scale;  // whole pixels: 1 at 100%, 2 at 125% and up
-  auto edge = c.CreateRoundedRectangleGeometry();
+  auto edge = g.edge = c.CreateRoundedRectangleGeometry();
+  g.edgePx = px;
+  g.frame.push_back(border);
   edge.Offset({px / 2, px / 2});
   edge.Size({W - px, H - px});
   edge.CornerRadius({R - px / 2, R - px / 2});
@@ -2132,7 +2179,7 @@ static void Build() {
   border.Shapes().Append(stroke);
   panel.Children().InsertAtTop(border);
 
-  auto content = c.CreateContainerVisual();
+  auto content = g.content = c.CreateContainerVisual();
   content.Size({CW, CH});
   content.Clip(c.CreateInsetClip());
   Place(panel, content, PAD, ContentY());
@@ -2177,7 +2224,7 @@ static void Build() {
   if (Bar())  // outside the panel's clip, so popups below the panel get hover and focus too
     for (auto v : {g.hover, g.focusRing}) {
       panel.Children().Remove(v);
-      v.Size({W, H + POP_ROOM});
+      v.Size({W, BarMaxH() + POP_ROOM});
       root.Children().InsertAtTop(v);
     }
   g.target.Root(root);
@@ -2295,7 +2342,8 @@ static void Fit(HMONITOR mon, bool gap) {
   SetRegion(gap);
   if (Bar()) {  // centered, 30% down the work area; grows downward, with room below for the rise and overshoot
     const int x = (wa.left + wa.right - w) / 2, y = wa.top + (wa.bottom - wa.top) * 3 / 10;
-    SetWindowPos(g.hwnd, HWND_TOPMOST, x - room, y - room, w + 2 * room, h + 2 * room + std::lround(POP_ROOM * g.scale), SWP_SHOWWINDOW);
+    const int tall = std::lround((BarMaxH() + POP_ROOM) * g.scale);  // Refit() changes only the region, never the window
+    SetWindowPos(g.hwnd, HWND_TOPMOST, x - room, y - room, w + 2 * room, tall + 2 * room, SWP_SHOWWINDOW);
   } else {
     const int x = left ? wa.left + edge : (wa.left + wa.right - w) / 2;
     SetWindowPos(g.hwnd, HWND_TOPMOST, x - room, wa.bottom - h - edge - room, w + 2 * room, room + h + edge, SWP_SHOWWINDOW);
