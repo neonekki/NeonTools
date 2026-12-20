@@ -86,6 +86,7 @@
   <ItemGroup>
     <ClInclude Include="pch.h" />
     <ClInclude Include="App.xaml.h" />
+    <ClInclude Include="ExplorerService.h" />
     <ClInclude Include="MainWindow.xaml.h" />
     <ClInclude Include="resource.h" />
   </ItemGroup>
@@ -95,6 +96,7 @@
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="App.xaml.cpp" />
+    <ClCompile Include="ExplorerService.cpp" />
     <ClCompile Include="MainWindow.xaml.cpp" />
     <ClCompile Include="..\libs\picolib\ini.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
@@ -147,6 +149,11 @@
       <SubType>Designer</SubType>
     </ApplicationDefinition>
     <Page Include="MainWindow.xaml">
+      <Generator>MSBuild:Compile</Generator>
+      <XamlRuntime>$(DefaultXamlRuntime)</XamlRuntime>
+      <SubType>Designer</SubType>
+    </Page>
+    <Page Include="Resources\DesignTokens.xaml">
       <Generator>MSBuild:Compile</Generator>
       <XamlRuntime>$(DefaultXamlRuntime)</XamlRuntime>
       <SubType>Designer</SubType>
