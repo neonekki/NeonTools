@@ -23,6 +23,7 @@
 #include "common/log.h"
 #include "common/paths.h"
 #include "common/protocol.h"
+#include "appid.h"
 #include "common/settings.h"
 #include "core/capture.h"
 #include "core/export.h"
@@ -297,6 +298,7 @@ static bool ExportNow(OverlayAction action, const OverlayResult* now, void* p)
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
 {
+    PicoSetAppId();   // groups this capture with Picod in Task Manager
     LARGE_INTEGER tMain, freq;
     QueryPerformanceCounter(&tMain);
     QueryPerformanceFrequency(&freq);

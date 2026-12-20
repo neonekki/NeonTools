@@ -57,7 +57,6 @@ add_executable(Picod WIN32
     ${PICOD_DIR}/hotkey.cpp
     ${PICOD_DIR}/tray.cpp
     ${PICOD_DIR}/startup.cpp
-    ${PICOD_DIR}/settings_menu.cpp
     ${PICOD_DIR}/picod.rc
     ${GEN_DIR}/Picod.manifest
 )

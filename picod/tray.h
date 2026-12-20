@@ -7,18 +7,10 @@
 enum TrayState { TRAY_OK, TRAY_DISABLED, TRAY_WARNING };
 
 enum TrayCommand {
-    IDM_ENABLED = 1001,       // PicoShot on or off
-    IDM_OPEN_SETTINGS,        // PicoShot settings.ini
-    IDM_OPEN_FOLDER,
+    IDM_HUB = 1001,
+    IDM_CAPTURE,
     IDM_RESTART,
     IDM_QUIT,
-    IDM_CHOOSE_FOLDER,
-    IDM_HUB,
-    IDM_CAPTURE,
-    IDM_START_ENABLED,        // PicoStart on or off
-    IDM_START_SETTINGS,
-    IDM_TASKBAR_ENABLED,      // PicoBar on or off
-    IDM_TASKBAR_SETTINGS,
 };
 
 void TrayAdd(HWND hwnd);      // also called after Explorer restarts (TaskbarCreated)

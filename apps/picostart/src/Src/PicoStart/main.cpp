@@ -4,6 +4,7 @@
 // started this copy). `-show`: open once loaded. While Enabled is off, Ctrl+Alt+Z opens the menu for testing.
 // `PicoStart.exe -quit` closes the running copy.
 #include "picostart.h"
+#include "appid.h"
 #include <commdlg.h>
 #include <dwmapi.h>
 #include <oleacc.h>
@@ -2946,6 +2947,7 @@ static LONG WINAPI Crashed(EXCEPTION_POINTERS* e) {
 }
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
+  PicoSetAppId();  // one Task Manager group with Picod
   SetUnhandledExceptionFilter(Crashed);
   std::set_terminate([] {
     try {

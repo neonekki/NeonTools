@@ -9,7 +9,7 @@ set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
 where cl >nul 2>nul || for /f "usebackq delims=" %%i in (`"%VSWHERE%" -latest -products * -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat" >nul
 if not exist build mkdir build
 set "CL_FLAGS=/nologo /std:c++17 /EHsc /O1 /MT /W4 /DUNICODE /D_UNICODE"
-set "LIBS=cabinet.lib ole32.lib oleaut32.lib shell32.lib user32.lib advapi32.lib"
+set "LIBS=cabinet.lib propsys.lib ole32.lib oleaut32.lib shell32.lib user32.lib advapi32.lib"
 set "UAC=/MANIFEST:EMBED /MANIFESTUAC:level='requireAdministrator'"
 
 cl %CL_FLAGS% /Fobuild\ /Fe:build\pack.exe pack.cpp cabinet.lib || exit /b 1

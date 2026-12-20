@@ -16,6 +16,8 @@
 #include <shlobj.h>
 #include <shobjidl.h>
 #include <tlhelp32.h>
+#include <propkey.h>
+#include <propvarutil.h>
 #include <wrl/client.h>
 #include <stdio.h>
 #include <string>
@@ -23,6 +25,7 @@
 
 #include "resource.h"
 #include "version.h"
+#include "../libs/picolib/appid.h"
 #include "../apps/picoshot/src/common/protocol.h"
 
 using Microsoft::WRL::ComPtr;
@@ -278,6 +281,13 @@ static void Shortcut(const std::wstring& dir)
     link->SetPath(hub.c_str());
     link->SetWorkingDirectory((dir + L"\\Hub").c_str());
     link->SetDescription(L"Pico settings");
+    ComPtr<IPropertyStore> props;   // same app ID as the Hub's window, so a pinned Hub matches it
+    PROPVARIANT id;
+    if (SUCCEEDED(link.As(&props)) && SUCCEEDED(InitPropVariantFromString(PICO_APP_ID, &id))) {
+        props->SetValue(PKEY_AppUserModel_ID, id);
+        props->Commit();
+        PropVariantClear(&id);
+    }
     if (SUCCEEDED(link.As(&file))) file->Save(ShortcutPath().c_str(), TRUE);
 }
 

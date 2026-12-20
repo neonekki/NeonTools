@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "App.xaml.h"
 #include "MainWindow.xaml.h"
+#include "appid.h"
 
 #if __has_include("App.xaml.g.cpp")
 #include "App.xaml.g.cpp"
@@ -18,6 +19,7 @@ namespace winrt::PicoHub::implementation
 {
     App::App()
     {
+        PicoSetAppId();   // one Task Manager group with the other Pico processes
         UnhandledException([](IInspectable const&, UnhandledExceptionEventArgs const& e)
         {
             wchar_t path[MAX_PATH] = {};
