@@ -1,0 +1,2 @@
+// The exe and tray icon: a dark tile, readable on light and dark taskbars.
+1 ICON "res\\PicoStart.ico"
