@@ -266,7 +266,10 @@ namespace winrt::PicoHub::implementation
             if (auto item = e.SelectedItem().try_as<NavigationViewItem>()) ShowPage(unbox_value<hstring>(item.Tag()).c_str());
         });
         SizeChanged([this](IInspectable const&, WindowSizeChangedEventArgs const&) {
-            if (m_page == L"home" && !m_refreshing) ShowPage(m_page);
+            if (m_page != L"home" || m_refreshing || HomeColumns() == m_homeColumns) return;
+            m_resizing = true;   // no entrance animation on a relayout
+            ShowPage(m_page);
+            m_resizing = false;
         });
         RootGrid().ActualThemeChanged([this](FrameworkElement const&, IInspectable const&) { UpdateTitleBarVisuals(); });
 
@@ -454,7 +457,7 @@ namespace winrt::PicoHub::implementation
 
     void MainWindow::AddCardEntranceAnimation(FrameworkElement const& card, int index) const
     {
-        if (m_reduceMotion || !card) return;
+        if (m_reduceMotion || m_resizing || !card) return;
         card.Opacity(0);
         TranslateTransform t;
         t.Y(8);
@@ -528,11 +531,14 @@ namespace winrt::PicoHub::implementation
         ts.OnContent(box_value(L""));
         ts.OffContent(box_value(L""));
         Microsoft::UI::Xaml::Automation::AutomationProperties::SetName(ts, hstring(std::wstring(L"Enable ") + app.name));
-        ts.Toggled([this, &app](IInspectable const& s, RoutedEventArgs const&) {
+        ts.Toggled([this, &app, reverting = std::make_shared<bool>(false)](IInspectable const& s, RoutedEventArgs const&) {
+            if (*reverting) return;   // IsOn below fires Toggled again
             const bool on = s.as<ToggleSwitch>().IsOn();
             if (!StartPicod() || !Picod(on ? app.on : app.off)) {
+                *reverting = true;
                 s.as<ToggleSwitch>().IsOn(!on);
-                ShowInfoBar(InfoBarSeverity::Error, L"Pico is not running. Picod.exe could not be started from " + InstallDir() + L".");
+                *reverting = false;
+                ShowInfoBar(InfoBarSeverity::Error, L"Pico is not running. Pico.exe could not be started from " + InstallDir() + L".");
             } else {
                 ShowPage(m_page);
             }
@@ -563,7 +569,7 @@ namespace winrt::PicoHub::implementation
         cards.ColumnSpacing(16);
         cards.RowSpacing(16);
         cards.HorizontalAlignment(HorizontalAlignment::Stretch);
-        const int columns = HomeColumns();
+        const int columns = m_homeColumns = HomeColumns();
         for (int i = 0; i < columns; ++i) {
             ColumnDefinition c;
             c.Width(GridLengthHelper::FromValueAndType(1.0, GridUnitType::Star));

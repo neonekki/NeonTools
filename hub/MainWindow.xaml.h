@@ -51,6 +51,8 @@ namespace winrt::PicoHub::implementation
         bool m_refreshing{ false };
         bool m_restartingExplorer{ false };
         bool m_reduceMotion{ false };
+        bool m_resizing{ false };
+        int m_homeColumns{ 0 };
         std::function<void()> m_infoBarRetry;
         winrt::Microsoft::UI::Xaml::Shapes::Ellipse m_picoStartDot{ nullptr };
         winrt::Microsoft::UI::Xaml::Shapes::Ellipse m_picoShotDot{ nullptr };

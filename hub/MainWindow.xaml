@@ -6,7 +6,7 @@
     Title="Pico Hub">
     <Grid x:Name="RootGrid">
         <Grid.RowDefinitions>
-            <RowDefinition Height="{StaticResource TitleBarHeight}" />
+            <RowDefinition Height="32" /><!-- TitleBarHeight: a Double resource cannot set a GridLength -->
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 

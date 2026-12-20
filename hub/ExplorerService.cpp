@@ -1,9 +1,6 @@
 #include "pch.h"
 #include "ExplorerService.h"
 
-#include <tlhelp32.h>
-#include <vector>
-
 namespace
 {
     struct ProcessHandle
@@ -12,58 +9,34 @@ namespace
         ~ProcessHandle() { if (handle) CloseHandle(handle); }
     };
 
-    static DWORD CurrentSessionId()
+    static bool WaitForShell(int tries)
     {
-        DWORD sessionId = 0;
-        ProcessIdToSessionId(GetCurrentProcessId(), &sessionId);
-        return sessionId;
-    }
-
-    static std::vector<DWORD> ExplorerPidsInCurrentSession()
-    {
-        std::vector<DWORD> pids;
-        const DWORD wantedSession = CurrentSessionId();
-        ProcessHandle snapshot{ CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
-        if (snapshot.handle == INVALID_HANDLE_VALUE) {
-            snapshot.handle = nullptr;
-            return pids;
+        for (int i = 0; i < tries; ++i) {
+            Sleep(250);
+            if (GetShellWindow()) return true;
         }
-
-        PROCESSENTRY32W pe{};
-        pe.dwSize = sizeof(pe);
-        if (!Process32FirstW(snapshot.handle, &pe)) return pids;
-
-        do {
-            if (_wcsicmp(pe.szExeFile, L"explorer.exe") != 0) continue;
-            DWORD processSession = 0;
-            if (!ProcessIdToSessionId(pe.th32ProcessID, &processSession)) continue;
-            if (processSession == wantedSession) pids.push_back(pe.th32ProcessID);
-        } while (Process32NextW(snapshot.handle, &pe));
-        return pids;
-    }
-
-    static bool AnyExplorerInCurrentSession()
-    {
-        return !ExplorerPidsInCurrentSession().empty();
+        return false;
     }
 }
 
+// Ends only the shell's explorer.exe, so File Explorer windows in their own process stay open.
 ExplorerRestartResult ExplorerService::RestartForCurrentSession()
 {
-    const auto pids = ExplorerPidsInCurrentSession();
-    for (DWORD pid : pids) {
+    DWORD pid = 0;
+    if (HWND shell = GetShellWindow()) GetWindowThreadProcessId(shell, &pid);
+    if (pid) {
         ProcessHandle process{ OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pid) };
-        if (!process.handle) continue;
-        TerminateProcess(process.handle, 0);
-        WaitForSingleObject(process.handle, 2000);
-    }
-
-    for (int i = 0; i < 12; ++i) {
-        Sleep(250);
-        if (AnyExplorerInCurrentSession()) {
-            return { true, L"Explorer restarted." };
+        if (!process.handle) return { false, L"Explorer could not be closed." };
+        // WM_USER + 436 makes the taskbar exit cleanly, as its Ctrl+Shift right-click "Exit Explorer" does.
+        if (HWND tray = FindWindowW(L"Shell_TrayWnd", nullptr)) PostMessageW(tray, WM_USER + 436, 0, 0);
+        if (WaitForSingleObject(process.handle, 5000) == WAIT_TIMEOUT) {
+            TerminateProcess(process.handle, 1);
+            WaitForSingleObject(process.handle, 2000);
         }
     }
+
+    // Windows restarts a killed shell only when AutoRestartShell is on, and never after a clean exit.
+    if (WaitForShell(8)) return { true, L"Explorer restarted." };
 
     STARTUPINFOW si{ sizeof(si) };
     PROCESS_INFORMATION pi{};
@@ -74,11 +47,6 @@ ExplorerRestartResult ExplorerService::RestartForCurrentSession()
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
 
-    for (int i = 0; i < 12; ++i) {
-        Sleep(250);
-        if (AnyExplorerInCurrentSession()) {
-            return { true, L"Explorer restarted." };
-        }
-    }
+    if (WaitForShell(40)) return { true, L"Explorer restarted." };
     return { false, L"Explorer did not come back." };
 }
