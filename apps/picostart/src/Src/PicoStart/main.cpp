@@ -753,6 +753,7 @@ static void Changed() {  // saves and redraws; keyboard focus stays on the same 
     for (int i = 0; i <= g.hot; ++i) nth += g.hots[i].page == page;
   }
   g.t = MakeTheme(g.set);
+  SetSearchOptions(g.set);
   Build();
   for (size_t i = 0; nth >= 0 && i < g.hots.size(); ++i)
     if (g.hots[i].page == page && nth-- == 0 && HotLive(i)) SetHover(int(i), -1), SetRing(true);
@@ -1811,7 +1812,19 @@ static void BuildPrefs(wuc::ContainerVisual const& page) {
       }),
       {Heading, nullptr, L"Search"},
       toggle(L"\xE8B7", L"Search files", L"In your user folders", &Settings::files),
+      toggle(L"\xED25", L"Include folders", L"Folders among the file results", &Settings::folders),
       toggle(L"\xE713", L"Search settings", L"Windows settings pages", &Settings::settings),
+      toggle(L"\xE756", L"Run commands", L"Programs and addresses you type", &Settings::commands),
+      toggle(L"\xE7E8", L"Power actions", L"Shut down, restart, lock and more by name", &Settings::actions),
+      choice(L"\xE774", L"Web search", L"The last result searches the web", {L"Browser default", L"Google", L"Bing", L"DuckDuckGo", L"Brave", L"Ecosia"},
+             g.set.web, [](int i) {
+               g.set.web = i;
+               Changed();
+             }),
+      {Button, L"\xE81C", L"Ranking", L"What you open often comes first", nullptr, L"Reset", [] {
+         g.set.used.clear();
+         Changed();
+       }},
       {Heading, nullptr, L"Power"},
       {Powers, L"\xE7E8", L"Power buttons", L"None: one power menu"},
       {Button, L"\xE713", L"Windows settings", L"Opens the Settings app", nullptr, L"Open", Opener(L"ms-settings:")},
@@ -3137,6 +3150,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
         opts, reinterpret_cast<ABI::Windows::System::IDispatcherQueueController**>(winrt::put_abi(queue))));
     g.comp = wuc::Compositor();
     g.set = LoadSettings();
+    SetSearchOptions(g.set);
     g.t = MakeTheme(g.set);
 
     WNDCLASSW wc{};

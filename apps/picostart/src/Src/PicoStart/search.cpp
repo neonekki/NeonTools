@@ -206,6 +206,46 @@ static constexpr Setting kSettings[] = {
     {L"User accounts", L"netplwiz password", L"netplwiz.exe"},
 };
 
+// ---- search options from the settings: sources, hidden names, folders, web engine
+
+static constexpr wchar_t const* kWebEngines[] = {L"", L"https://www.google.com/search?q=", L"https://www.bing.com/search?q=",
+                                                 L"https://duckduckgo.com/?q=", L"https://search.brave.com/search?q=",
+                                                 L"https://www.ecosia.org/search?q="};
+static struct {
+  std::mutex lock;  // the file worker reads dirs while the menu thread may replace them
+  bool folders = true, commands = true, actions = true;
+  int web = 0;
+  std::vector<std::wstring> hide, dirs;
+} s_opt;
+
+static std::vector<std::wstring> SplitList(std::wstring_view s) {
+  std::vector<std::wstring> out;
+  while (!s.empty()) {
+    const size_t semi = s.find(L';');
+    std::wstring_view one = s.substr(0, semi);
+    s = semi == s.npos ? L"" : s.substr(semi + 1);
+    while (one.starts_with(L' ')) one.remove_prefix(1);
+    while (one.ends_with(L' ')) one.remove_suffix(1);
+    if (!one.empty()) out.emplace_back(one);
+  }
+  return out;
+}
+
+void SetSearchOptions(Settings const& s) {
+  std::lock_guard l(s_opt.lock);
+  s_opt.folders = s.folders, s_opt.commands = s.commands, s_opt.actions = s.actions;
+  s_opt.web = s.web >= 0 && s.web < int(std::size(kWebEngines)) ? s.web : 0;
+  s_opt.hide = SplitList(s.hide), s_opt.dirs = SplitList(s.locations);
+}
+
+static bool Hidden(std::wstring_view name) {  // matches a hide pattern such as *.log; main thread and worker both call it
+  std::lock_guard l(s_opt.lock);
+  const std::wstring n(name);
+  for (auto& p : s_opt.hide)
+    if (PathMatchSpecW(n.c_str(), p.c_str())) return true;
+  return false;
+}
+
 // ---- ranking
 
 // Power actions by name, so "shutdown" then Enter shuts down. A whole command word puts the row first; a partial one lists
@@ -316,9 +356,14 @@ std::vector<Result> Search(std::wstring_view query, Chip chip, std::vector<Entry
   const std::wstring q(a == query.npos ? L"" : query.substr(a, b - a + 1)), lq = Lower(q);
   std::vector<Result> out;
   if (q.empty()) return out;
+  bool commands, actions, folders;
+  {
+    std::lock_guard l(s_opt.lock);
+    commands = s_opt.commands, actions = s_opt.actions, folders = s_opt.folders;
+  }
   if (chip == ChipAll) {
     if (auto v = Calc(q)) out.push_back({Kind::Calc, Number(*v), L"Calculator \x2022 Enter copies the result", Number(*v)});
-    else if (IsLocation(q) || IsCommand(q)) out.push_back({Kind::Run, q, L"Run command", q});
+    else if (commands && (IsLocation(q) || IsCommand(q))) out.push_back({Kind::Run, q, L"Run command", q});
   }
   struct Candidate {
     int cls, kind;  // name starts with the query first, then apps before settings before files
@@ -327,7 +372,7 @@ std::vector<Result> Search(std::wstring_view query, Chip chip, std::vector<Entry
   };
   std::vector<Candidate> found;
   size_t at = 0;
-  if (chip == ChipAll)
+  if (chip == ChipAll && actions)
     for (auto& w : kPower) {
       const bool off = (w.p != Power::Lock && w.p != Power::SignOut && PowerRestricted()) || (w.p == Power::Hibernate && !CanHibernate());
       const int m = off ? -1 : PowerMatch(w, lq);
@@ -338,20 +383,21 @@ std::vector<Result> Search(std::wstring_view query, Chip chip, std::vector<Entry
     }
   if (chip == ChipAll || chip == ChipApps)
     for (auto& e : apps)
-      if (int m = Match(e.name, lq, &at); m >= 0) {
+      if (int m = Match(e.name, lq, &at); m >= 0 && !Hidden(e.name)) {
         found.push_back({m, 0, {Kind::App, e.name, L"Application", e.target, e.icon, at, q.size()}, Boost(e, used)});
       }
   if ((chip == ChipAll || chip == ChipSettings) && withSettings)
     for (auto& s : kSettings) {
       int m = Match(s.name, lq, &at);
       Result r{Kind::Setting, s.name, std::wstring_view(s.uri).starts_with(L"ms-settings:") ? L"Settings" : L"Control Panel", s.uri, nullptr, m >= 0 ? at : 0, m >= 0 ? q.size() : 0};
-      if (m >= 0 || Match(s.words, lq, &at) >= 0) found.push_back({m != 0, 1, r});
+      if ((m >= 0 || Match(s.words, lq, &at) >= 0) && !Hidden(s.name)) found.push_back({m != 0, 1, r});
     }
   if ((chip == ChipAll || chip == ChipSettings) && withSettings)
     for (auto& t : tasks)  // after the named pages above, which sort first among equals
-      if (int m = Match(t.name, lq, &at); m >= 0) found.push_back({m, 1, {Kind::Setting, t.name, L"Control Panel", t.target, nullptr, at, q.size()}});
+      if (int m = Match(t.name, lq, &at); m >= 0 && !Hidden(t.name)) found.push_back({m, 1, {Kind::Setting, t.name, L"Control Panel", t.target, nullptr, at, q.size()}});
   if (chip == ChipAll || chip == ChipFiles)
     for (auto& f : files) {
+      if (Hidden(f.name) || (!folders && f.sub == L"Folder")) continue;
       Result r = f;
       int m = Match(f.name, lq, &at);
       r.hit = m >= 0 ? at : 0;
@@ -439,6 +485,12 @@ static std::wstring Quote(std::wstring_view s) {
 // Searches with the default browser's own engine: "? query" in Chromium browsers, -search in Firefox ones. Windows has no
 // API for the engine itself. Without a browser exe (a Store browser), a Google address goes to whatever opens https.
 static void SearchWeb(std::wstring const& q) {
+  int web;
+  {
+    std::lock_guard l(s_opt.lock);
+    web = s_opt.web;
+  }
+  if (web > 0) return Launch(kWebEngines[web] + UrlEncode(q));  // a named engine: its address in the default browser
   wchar_t exe[MAX_PATH];
   DWORD n = MAX_PATH;
   if (FAILED(AssocQueryStringW(ASSOCF_IS_PROTOCOL, ASSOCSTR_EXECUTABLE, L"https", L"open", exe, &n)))
@@ -506,11 +558,18 @@ static Bitmap FileIcon(std::wstring const& path, IWICImagingFactory* wic, int px
 // Walks the user's folders breadth first on each query, so nothing stays in memory between searches.
 static std::vector<Result> Walk(std::wstring const& lq, IWICImagingFactory* wic, int px) {
   std::vector<std::wstring> dirs;
-  for (auto id : {&FOLDERID_Desktop, &FOLDERID_Documents, &FOLDERID_Downloads, &FOLDERID_Pictures, &FOLDERID_Videos, &FOLDERID_Music}) {
-    PWSTR p = nullptr;
-    if (SUCCEEDED(SHGetKnownFolderPath(*id, 0, nullptr, &p))) dirs.push_back(p);
-    CoTaskMemFree(p);
+  {
+    std::lock_guard l(s_opt.lock);
+    dirs = s_opt.dirs;
   }
+  if (dirs.empty())
+    for (auto id : {&FOLDERID_Desktop, &FOLDERID_Documents, &FOLDERID_Downloads, &FOLDERID_Pictures, &FOLDERID_Videos, &FOLDERID_Music}) {
+      PWSTR p = nullptr;
+      if (SUCCEEDED(SHGetKnownFolderPath(*id, 0, nullptr, &p))) dirs.push_back(p);
+      CoTaskMemFree(p);
+    }
+  for (auto& d : dirs)
+    while (d.size() > 3 && d.back() == L'\\') d.pop_back();  // "D:\Videos\" walks as "D:\Videos"
   struct Hit {
     int cls;
     std::wstring name, dir;
@@ -529,7 +588,7 @@ static std::vector<Result> Walk(std::wstring const& lq, IWICImagingFactory* wic,
         dirs.push_back(dirs[i] + L"\\" + fd.cFileName);  // junctions are skipped: they can loop
       size_t at;
       const int m = Match(fd.cFileName, lq, &at);
-      if (m == 0 || m == 1) hits.push_back({m, fd.cFileName, dirs[i]}), starts += m == 0;  // "contains" matches flood the list
+      if ((m == 0 || m == 1) && !Hidden(fd.cFileName)) hits.push_back({m, fd.cFileName, dirs[i]}), starts += m == 0;  // "contains" matches flood the list
     } while (FindNextFileW(h, &fd));
     FindClose(h);
   }
@@ -559,8 +618,17 @@ static std::vector<Result> QueryIndex(std::wstring const& q, IWICImagingFactory*
   helper->put_QuerySelectColumns(L"System.ItemNameDisplay,System.ItemPathDisplay,System.ItemFolderPathDisplay");
   helper->put_QueryContentProperties(L"System.ItemNameDisplay");  // file names only, as the stock menu does by default
   helper->put_QueryTermExpansion(SEARCH_TERM_PREFIX_ALL);         // matches while the user is still typing
-  helper->put_QueryWhereRestrictions(
-      L"AND SCOPE='file:' AND NOT System.Shell.SFGAOFlagsStrings = SOME ARRAY['superhidden'] AND System.Shell.OmitFromView!='true'");
+  std::wstring scope = L"SCOPE='file:'";
+  {
+    std::lock_guard l(s_opt.lock);
+    for (size_t i = 0; i < s_opt.dirs.size(); ++i) {  // the user's folders only: file:C:/Users/me/Music
+      std::wstring d = s_opt.dirs[i];
+      std::replace(d.begin(), d.end(), L'\\', L'/');
+      for (size_t at = 0; (at = d.find(L'\'', at)) != d.npos; at += 2) d.insert(at, 1, L'\'');
+      scope = (i ? scope + L" OR SCOPE='file:" : L"(SCOPE='file:") + d + L"'" + (i + 1 == s_opt.dirs.size() ? L")" : L"");
+    }
+  }
+  helper->put_QueryWhereRestrictions((L"AND " + scope + L" AND NOT System.Shell.SFGAOFlagsStrings = SOME ARRAY['superhidden'] AND System.Shell.OmitFromView!='true'").c_str());
   helper->put_QuerySorting(L"System.Search.Rank DESC");
   helper->put_QueryMaxResults(40);
   LPWSTR sql = nullptr;

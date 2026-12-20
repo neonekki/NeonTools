@@ -121,6 +121,9 @@ struct Settings {
   bool compact = false;    // Compact view: less padding, like File Explorer's compact mode
   bool underline = true;   // the accent line under the search box
   bool recent = true, top = true, files = true, settings = true;
+  bool folders = true, commands = true, actions = true;  // Search: folders among the files, run rows, power and lock rows
+  int web = 0;                                           // Search: 0 the default browser's engine, then kWebEngines in search.cpp
+  std::wstring hide, locations;                          // Search: ';' separated name patterns to leave out (*.log), folders to search
   bool mostUsed = false;   // Classic: most used apps lead the first page, above the folders
   // Footer power buttons; with none on (the default, in both layouts), one button opens the power menu.
   bool pLock = false, pSignOut = false, pSleep = false, pHibernate = false, pRestart = false, pShutDown = false;
@@ -131,6 +134,7 @@ struct Settings {
 };
 Settings LoadSettings();  // defaults when missing; moves an older settings.json over once
 void SaveSettings(Settings const& s);
+void SetSearchOptions(Settings const& s);  // search.cpp: what Search and FileSearch read from the settings; call after each change
 
 // install.cpp: per-user install to %LOCALAPPDATA%\Programs\PicoStart. Both return the process exit code.
 int Install();

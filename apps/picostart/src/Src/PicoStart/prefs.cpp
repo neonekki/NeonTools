@@ -16,6 +16,7 @@ static const wchar_t* const kThemes[] = {L"black", L"gray", L"light", L"custom",
 static const wchar_t* const kBackdrops[] = {L"acrylic", L"mica", L"mica_alt", L"solid"};
 static const wchar_t* const kMotions[] = {L"instant", L"snappy", L"springy", L"cascade"};
 static const wchar_t* const kLayouts[] = {L"modern", L"classic", L"bar"};
+static const wchar_t* const kWebs[] = {L"browser", L"google", L"bing", L"duckduckgo", L"brave", L"ecosia"};
 
 static const wchar_t kTemplate[] =
     L"; PicoStart settings\r\n"
@@ -23,6 +24,8 @@ static const wchar_t kTemplate[] =
     L"; Pins and the most used list are in state.json beside this file.\r\n"
     L"; theme: black|gray|light|custom|windows. backdrop: acrylic|mica|mica_alt|solid.\r\n"
     L"; motion: instant|snappy|springy|cascade. layout: modern|classic|bar. menu_size: 80 to 125. bar_rows: 4 to 12.\r\n"
+    L"; [search] web_engine: browser|google|bing|duckduckgo|brave|ecosia. hide: name patterns to leave out, ';' between them (*.log;temp*).\r\n"
+    L"; [search] locations: folders to search for files, ';' between them. Empty: Desktop, Documents, Downloads, Pictures, Videos, Music.\r\n"
     L"; Colors are #RRGGBB. Power buttons: with none on, one button opens the power menu.\r\n"
     L"\r\n[meta]\r\nschema_version=1\r\n";
 
@@ -149,6 +152,13 @@ Settings LoadSettings() {
   IniGetBool(&d, L"menu", L"most_used", &s.mostUsed);
   IniGetBool(&d, L"search", L"files", &s.files);
   IniGetBool(&d, L"search", L"settings", &s.settings);
+  IniGetBool(&d, L"search", L"include_folders", &s.folders);
+  IniGetBool(&d, L"search", L"commands", &s.commands);
+  IniGetBool(&d, L"search", L"actions", &s.actions);
+  Choice(&d, L"search", L"web_engine", kWebs, 6, s.web);
+  wchar_t list[2048];
+  if (IniGet(&d, L"search", L"hide", list, 2048)) s.hide = list;
+  if (IniGet(&d, L"search", L"locations", list, 2048)) s.locations = list;
   IniGetBool(&d, L"power", L"lock", &s.pLock);
   IniGetBool(&d, L"power", L"sign_out", &s.pSignOut);
   IniGetBool(&d, L"power", L"sleep", &s.pSleep);
@@ -193,6 +203,12 @@ static bool SaveIni(std::wstring const& file, Settings const& s) {
   ok = IniSetBool(&d, L"menu", L"most_used", s.mostUsed) && ok;
   ok = IniSetBool(&d, L"search", L"files", s.files) && ok;
   ok = IniSetBool(&d, L"search", L"settings", s.settings) && ok;
+  ok = IniSetBool(&d, L"search", L"include_folders", s.folders) && ok;
+  ok = IniSetBool(&d, L"search", L"commands", s.commands) && ok;
+  ok = IniSetBool(&d, L"search", L"actions", s.actions) && ok;
+  ok = IniSet(&d, L"search", L"web_engine", kWebs[std::clamp(s.web, 0, 5)]) && ok;
+  ok = IniSet(&d, L"search", L"hide", s.hide.c_str()) && ok;
+  ok = IniSet(&d, L"search", L"locations", s.locations.c_str()) && ok;
   ok = IniSetBool(&d, L"power", L"lock", s.pLock) && ok;
   ok = IniSetBool(&d, L"power", L"sign_out", s.pSignOut) && ok;
   ok = IniSetBool(&d, L"power", L"sleep", s.pSleep) && ok;
