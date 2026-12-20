@@ -7,7 +7,7 @@ Monorepo for the Pico suite (public, alpha). Plan and owner decisions: `docs/PLA
 | Folder | What |
 |---|---|
 | `apps/picostart` | Start and search menu (`PicoStart.exe`, `PicoHook.dll`). |
-| `apps/picoshot` | Screenshot tool.  Its `docs/INTEGRATION.md` numbers are a public contract: never renumber |
+| `apps/picoshot` | Screenshot tool. Its `docs/INTEGRATION.md` numbers are a public contract: never renumber |
 | `apps/picobar` | Taskbar styling (`TaskbarLite.exe`, `TaskbarLiteTap.dll`). Imported from the TaskbarLite project. Apply-only: Picod runs it, the Hub edits its settings |
 | `picod` | `Picod.exe`, the supervisor: one tray icon (left click opens the Hub; right click: Hub, Take screenshot, Restart, Exit), one Run value (`Pico`), PicoShot's capture hotkey, PicoStart as a child, `TaskbarLite.exe --apply --picod` after Explorer restarts. Built by `apps/picoshot/CMakeLists.txt`; it replaced PicoShotd.exe |
 | `hub` | `PicoHub.exe`, WinUI 3 (C++/WinRT), built by MSBuild from the root build into `out\Pico\Hub\`. Home (on/off and status through Picod), one page per app built from `apps/*/settings.schema.json` (embedded at build time), About. PicoStart's page only turns it on or off and opens PicoStart's own settings |
