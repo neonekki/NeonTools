@@ -5,5 +5,5 @@
 3. Run the smoke suites on an idle machine (they move the mouse and press keys): `tests\capture_smoke.ps1` and `tests\daemon_smoke.ps1`.
 4. Install the new setup over the previous release on Windows 10 22H2 and Windows 11. Work through the manual rows in `docs/TESTING.md`.
 5. Record exe sizes, capture latency and peak memory in `docs/PERF.md`.
-6. License: all rights reserved, matching SynergyOS (`LICENSE`, installed as `LICENSE.txt`). Revisit before the repo goes public.
+6. License: all rights reserved (`LICENSE`, installed as `LICENSE.txt`). Revisit before the repo goes public.
 7. Tag `vx.y.z` and attach `installer\out\PicoShot-x.y.z-setup.exe` to the GitHub Release. Note that the setup is unsigned and SmartScreen will warn.

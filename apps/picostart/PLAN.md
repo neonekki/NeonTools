@@ -218,7 +218,7 @@ Tray icon (2026-12-18): PicoStart shows a tray icon with Enabled, Settings and E
 - The setting is saved as `enabled` in settings.json. The Run key starts plain `PicoStart.exe`, which hooks only when Enabled is on. The installer starts it with `-enable`. Uninstall unhooks and restores the hosts.
 - When Windows' own Start menu files are missing (this PC has no StartMenuExperienceHost folder), turning Enabled off warns that Start will do nothing.
 - Checked: the icon and its menu appear. Enabled on ran once: admin prompt, IFEO block and hook worked, then PicoStart crashed (0xC0000005). Cause: PicoStart loaded the hook DLL with its DllMain and freed it on WM_CLEAR. Fix: `LoadLibraryExW(DONT_RESOLVE_DLL_REFERENCES)`; the first hook now leaves PicoStart running. Not run yet: Enabled off with the stock menu returning.
-- Icon: `res/PicoStart.ico` (white mark) and `res/PicoStartDark.ico` (black mark) are cut from the user's design. The tray picks by `SystemUsesLightTheme`. The exe icon is the white mark, which is faint in light-mode Explorer.
+- Icon: `res/Pico.ico` (white mark) and `res/PicoStartDark.ico` (black mark) are cut from the user's design. The tray picks by `SystemUsesLightTheme`. The exe icon is the white mark, which is faint in light-mode Explorer.
 - Checked 2026-12-18: the Win key opens PicoStart with keyboard focus, a second press returns focus. The unhook message unloads the DLL and explorer survives.
 - Distribution: a private installer .exe for now. No winget, no code signing yet.
 Phase 5 progress (2026-12-18, user away, nothing installed):

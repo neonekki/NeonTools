@@ -1,6 +1,6 @@
 #include "resource.h"
 
-1 ICON "..\\apps\\picoshot\\res\\PicoShot.ico"
+1 ICON "..\\apps\\picoshot\\res\\Pico.ico"
 
 IDR_SCHEMA_PICOSTART RCDATA "..\\apps\\picostart\\settings.schema.json"
 IDR_SCHEMA_PICOSHOT RCDATA "..\\apps\\picoshot\\settings.schema.json"

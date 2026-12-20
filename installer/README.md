@@ -34,9 +34,9 @@ PicoSetup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /TASKS="autostart,desktop
 - A silent uninstall keeps users' settings. An interactive one asks.
 - Setup may run as SYSTEM or TrustedInstaller. It then starts nothing, and Picod starts at the next sign-in through `autostart`. Run as an admin user, it starts Picod for that user right away (interactive installs and updates only).
 
-## Reading what is installed (Toolkit)
+## Reading what is installed (PicoToolkit)
 
-`HKLM\Software\Synergy-Tweaks\Pico`:
+`HKLM\Software\Pico`:
 
 | Value | Example |
 |---|---|
@@ -47,7 +47,7 @@ PicoSetup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /TASKS="autostart,desktop
 | `RebootRequired` | `1` while a restart is needed to finish |
 
 ```powershell
-Get-ItemProperty 'HKLM:\Software\Synergy-Tweaks\Pico' -ErrorAction SilentlyContinue
+Get-ItemProperty 'HKLM:\Software\Pico' -ErrorAction SilentlyContinue
 ```
 
 The Apps & Features entry is `HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\{F119F1EA-6392-4459-BDC1-FF6D1B96ECCE}_is1`.

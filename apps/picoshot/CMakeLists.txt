@@ -64,7 +64,7 @@ target_include_directories(Picod PRIVATE res ${PICOD_DIR})
 # The resource compiler's dependency scan misses ICON and RCDATA files: list them so a
 # changed icon or default settings file rebuilds the exe.
 set_source_files_properties(${PICOD_DIR}/picod.rc PROPERTIES OBJECT_DEPENDS
-    "${CMAKE_CURRENT_SOURCE_DIR}/res/PicoShot.ico;${CMAKE_CURRENT_SOURCE_DIR}/res/settings.default.ini")
+    "${CMAKE_CURRENT_SOURCE_DIR}/res/Pico.ico;${CMAKE_CURRENT_SOURCE_DIR}/res/settings.default.ini")
 target_link_libraries(Picod PRIVATE picoshot_common user32)
 
 # Capture core: grab, crop, encode, clipboard, file names. No UI, so other tools can reuse it.
@@ -106,7 +106,7 @@ add_executable(PicoShot WIN32
 )
 target_include_directories(PicoShot PRIVATE res)
 set_source_files_properties(res/app.rc PROPERTIES OBJECT_DEPENDS
-    "${CMAKE_CURRENT_SOURCE_DIR}/res/PicoShot-small.ico")
+    "${CMAKE_CURRENT_SOURCE_DIR}/res/Pico-small.ico")
 target_link_libraries(PicoShot PRIVATE picoshot_tools dwmapi delayimp)
 target_link_options(PicoShot PRIVATE /DELAYLOAD:windowscodecs.dll)
 

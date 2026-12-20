@@ -13,7 +13,7 @@
 #include <stdio.h>
 #include <wchar.h>
 
-static const ULONG_PTR TAG = 0x53594E53;   // "SYNS", marks our own injected events
+static const ULONG_PTR TAG = 0x5049434F;   // "PICO", marks our own injected events
 static const WORD VK_DUMMY = 0xE8;          // unassigned virtual key
 static HHOOK g_hook;
 static DWORD g_thread;

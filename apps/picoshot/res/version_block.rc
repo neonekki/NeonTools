@@ -12,8 +12,8 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
-            VALUE "CompanyName", "Synergy Tweaks"
-            VALUE "LegalCopyright", "Copyright (c) 2026 neonekki and kwanteks"
+            VALUE "CompanyName", "neonekki"
+            VALUE "LegalCopyright", "Copyright (c) 2026 neonekki"
             VALUE "FileDescription", PICOSHOT_FILE_DESC
             VALUE "FileVersion", PICOSHOT_VERSION_STR
             VALUE "InternalName", PICOSHOT_ORIG_NAME

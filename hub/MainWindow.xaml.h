@@ -60,7 +60,7 @@ namespace winrt::PicoHub::implementation
         std::function<void()> m_infoBarRetry;
         winrt::Microsoft::UI::Xaml::Shapes::Ellipse m_picoStartDot{ nullptr };
         winrt::Microsoft::UI::Xaml::Shapes::Ellipse m_picoShotDot{ nullptr };
-        winrt::Microsoft::UI::Xaml::Shapes::Ellipse m_picoTaskbarDot{ nullptr };
+        winrt::Microsoft::UI::Xaml::Shapes::Ellipse m_picoBarDot{ nullptr };
     };
 }
 

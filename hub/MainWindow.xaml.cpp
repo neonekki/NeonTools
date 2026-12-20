@@ -43,7 +43,7 @@ static const HubApp kApps[] = {
     { L"picobar", L"PicoBar", IDR_SCHEMA_PICOBAR, L"PicoBar\\Pico.exe", PICOD_CMD_TASKBAR_ON, PICOD_CMD_TASKBAR_OFF, PICOD_CMD_TASKBAR_APPLY, 0 },
 };
 
-static const wchar_t kLatestRelease[] = L"https://api.github.com/repos/Synergy-Tweaks/Pico-releases/releases/latest";
+static const wchar_t kLatestRelease[] = L"https://api.github.com/repos/neonekki/Pico-releases/releases/latest";
 static const wchar_t kVersion[] = L"" PICO_VERSION_STR;
 
 // The Hub sits in <install>\Hub with its Windows App SDK files; the apps sit in <install>.
@@ -260,7 +260,7 @@ namespace winrt::PicoHub::implementation
         InitializeTitleBar();
         PicoStartNavItem().Content(BuildNavLabel(L"PicoStart", &m_picoStartDot));
         PicoShotNavItem().Content(BuildNavLabel(L"PicoShot", &m_picoShotDot));
-        PicoBarNavItem().Content(BuildNavLabel(L"PicoBar", &m_picoTaskbarDot));
+        PicoBarNavItem().Content(BuildNavLabel(L"PicoBar", &m_picoBarDot));
 
         Nav().SelectionChanged([this](NavigationView const&, NavigationViewSelectionChangedEventArgs const& e) {
             if (auto item = e.SelectedItem().try_as<NavigationViewItem>()) ShowPage(unbox_value<hstring>(item.Tag()).c_str());
@@ -373,7 +373,7 @@ namespace winrt::PicoHub::implementation
         };
         setDot(m_picoStartDot, GetToolRuntimeState(kApps[0], status).kind);
         setDot(m_picoShotDot, GetToolRuntimeState(kApps[1], status).kind);
-        setDot(m_picoTaskbarDot, GetToolRuntimeState(kApps[2], status).kind);
+        setDot(m_picoBarDot, GetToolRuntimeState(kApps[2], status).kind);
     }
 
     Grid MainWindow::BuildPageHeader(std::wstring const& title, std::wstring const& subtitle, bool withRefreshButton)

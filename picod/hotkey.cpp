@@ -1,7 +1,7 @@
 #include "hotkey.h"
 
 // Marks key events PicoShot injects itself, so the hook lets them through untouched.
-static const ULONG_PTR kInjectTag = 0x53594E53;   // "SYNS"
+static const ULONG_PTR kInjectTag = 0x5049434F;   // "PICO"
 // Unassigned virtual key. Pressing it between Win down and Win up stops Windows from
 // treating the Win release as a lone tap (which opens Start), and the same for Alt (menu bar).
 static const WORD kDummyVk = 0xE8;

@@ -6,7 +6,7 @@
 // even when the file next to the exe is missing.
 IDR_DEFAULT_SETTINGS RCDATA "settings.default.ini"
 
-IDI_APP ICON "PicoShot.ico"
+IDI_APP ICON "Pico.ico"
 
 #define PICOSHOT_FILE_DESC "Pico"   // Task Manager name; PicoStart, captures and the Hub run as its children and are grouped under it
 #define PICOSHOT_ORIG_NAME "Pico.exe"

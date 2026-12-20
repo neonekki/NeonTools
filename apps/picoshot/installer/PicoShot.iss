@@ -22,9 +22,9 @@ AppId={{3E47E952-E963-48A3-A6BF-8A3AE4B7900C}
 AppName=PicoShot
 AppVersion={#AppVersion}
 AppVerName=PicoShot {#AppVersion}
-AppPublisher=Synergy Tweaks
-AppPublisherURL=https://github.com/Synergy-Tweaks/PicoShot
-AppSupportURL=https://github.com/Synergy-Tweaks/PicoShot/issues
+AppPublisher=neonekki
+AppPublisherURL=https://github.com/neonekki/PicoShot
+AppSupportURL=https://github.com/neonekki/PicoShot/issues
 VersionInfoVersion={#AppVersion}
 DefaultDirName={autopf}\PicoShot
 DefaultGroupName=PicoShot
@@ -35,7 +35,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 ; Windows 10 22H2 (build 19045) or newer.
 MinVersion=10.0.19045
-SetupIconFile=..\res\PicoShot.ico
+SetupIconFile=..\res\Pico.ico
 UninstallDisplayIcon={app}\PicoShotd.exe
 UninstallDisplayName=PicoShot
 OutputDir=out
@@ -62,15 +62,15 @@ Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreve
 
 [Icons]
 Name: "{autoprograms}\PicoShot"; Filename: "{app}\PicoShotd.exe"; Comment: "Start PicoShot (Win+Shift+S)"
-Name: "{autoprograms}\PicoShot settings guide"; Filename: "https://github.com/Synergy-Tweaks/PicoShot/blob/main/docs/SETTINGS.md"
+Name: "{autoprograms}\PicoShot settings guide"; Filename: "https://github.com/neonekki/PicoShot/blob/main/docs/SETTINGS.md"
 
 [Registry]
-; Detection key for Toolkit (docs/INTEGRATION.md section 1). 64-bit view.
-Root: HKLM64; Subkey: "Software\Synergy\PicoShot"; Flags: uninsdeletekey
-Root: HKLM64; Subkey: "Software\Synergy\PicoShot"; ValueType: string; ValueName: "InstallPath"; ValueData: "{app}"
-Root: HKLM64; Subkey: "Software\Synergy\PicoShot"; ValueType: string; ValueName: "Version"; ValueData: "{#AppVersion}"
-Root: HKLM64; Subkey: "Software\Synergy\PicoShot"; ValueType: dword; ValueName: "SchemaVersion"; ValueData: "1"
-Root: HKLM64; Subkey: "Software\Synergy"; Flags: uninsdeletekeyifempty
+; Detection key for PicoKit (docs/INTEGRATION.md section 1). 64-bit view.
+Root: HKLM64; Subkey: "Software\Pico\PicoShot"; Flags: uninsdeletekey
+Root: HKLM64; Subkey: "Software\Pico\PicoShot"; ValueType: string; ValueName: "InstallPath"; ValueData: "{app}"
+Root: HKLM64; Subkey: "Software\Pico\PicoShot"; ValueType: string; ValueName: "Version"; ValueData: "{#AppVersion}"
+Root: HKLM64; Subkey: "Software\Pico\PicoShot"; ValueType: dword; ValueName: "SchemaVersion"; ValueData: "1"
+Root: HKLM64; Subkey: "Software\Pico"; Flags: uninsdeletekeyifempty
 
 [UninstallRun]
 ; Quits the running daemon and removes the HKCU Run value before the files go.

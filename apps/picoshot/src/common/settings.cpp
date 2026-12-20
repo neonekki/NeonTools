@@ -307,9 +307,9 @@ void SettingsLoad(Settings* s, const IniDoc* doc, SettingsReport* report)
     if (!s->filenamePrefix) {
         // Drop a leading "PicoShot" and one separator after it: PicoShot_{yyyy}... becomes {yyyy}...
         wchar_t* p = s->filenamePattern;
-        if (CompareStringOrdinal(p, 7, L"PicoShot", 7, TRUE) == CSTR_EQUAL) {
-            int skip = 7;
-            if (p[7] == L'_' || p[7] == L'-' || p[7] == L' ' || p[7] == L'.') skip = 8;
+        if (CompareStringOrdinal(p, 8, L"PicoShot", 8, TRUE) == CSTR_EQUAL) {
+            int skip = 8;
+            if (p[8] == L'_' || p[8] == L'-' || p[8] == L' ' || p[8] == L'.') skip = 9;
             if (p[skip]) MoveMemory(p, p + skip, (lstrlenW(p + skip) + 1) * sizeof(wchar_t));
         }
     }

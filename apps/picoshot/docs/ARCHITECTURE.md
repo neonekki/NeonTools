@@ -5,10 +5,10 @@ PicoShot is two executables and one settings file. The split keeps idle cost nea
 ```
 PicoShotd.exe   resident listener: hotkey, tray icon, commands, start-with-Windows
 PicoShot.exe    capture process: freeze, overlay, annotate, copy and save, then exit
-%APPDATA%\PicoShot\settings.ini   shared by both, and by Toolkit
+%APPDATA%\PicoShot\settings.ini   shared by both, and by PicoKit
 ```
 
-Status: Phase 5 is built, not yet fully tested (see TESTING.md). PicoShot.exe freezes the screen, offers Region, Window and Fullscreen modes, annotates with pen, rectangle, arrow, text and blur, crops with handles, copies, saves, offers Save As, and can show a toast and play a sound. Both exes carry the PicoShot icon (`res/PicoShot.ico`, built by `res/icon/make_icon.py`).
+Status: Phase 5 is built, not yet fully tested (see TESTING.md). PicoShot.exe freezes the screen, offers Region, Window and Fullscreen modes, annotates with pen, rectangle, arrow, text and blur, crops with handles, copies, saves, offers Save As, and can show a toast and play a sound. Both exes carry the PicoShot icon (`res/Pico.ico`, built by `res/icon/make_icon.py`).
 
 ## Code layout
 
@@ -289,4 +289,4 @@ PicoShot.exe has no tray icon. It sends errors to the daemon with `WM_COPYDATA` 
 
 ## Settings file sharing
 
-Three writers can touch settings.ini: the user in a text editor, Toolkit, and the daemon (only `[general] enabled`). All writers follow the same rules: change only the affected lines, keep everything else, replace the file in one step through a `.tmp` file. Readers never see a half-written file. Two writers at the same moment can still lose one change; the window is milliseconds and both writers act only on a user click.
+Three writers can touch settings.ini: the user in a text editor, PicoKit, and the daemon (only `[general] enabled`). All writers follow the same rules: change only the affected lines, keep everything else, replace the file in one step through a `.tmp` file. Readers never see a half-written file. Two writers at the same moment can still lose one change; the window is milliseconds and both writers act only on a user click.

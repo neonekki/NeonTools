@@ -1,9 +1,9 @@
-# Toolkit integration contract
+# PicoKit integration contract
 
-This document, together with `SETTINGS.md`, is everything Toolkit needs to build a PicoShot tab. PicoShot has no Toolkit code. Toolkit talks to PicoShot through four things:
+This document, together with `SETTINGS.md`, is everything PicoKit needs to build a PicoShot tab. PicoShot has no PicoKit code. PicoKit talks to PicoShot through four things:
 
 1. A registry key that says PicoShot is installed.
-2. `settings.ini`, which Toolkit reads and writes directly.
+2. `settings.ini`, which PicoKit reads and writes directly.
 3. Window messages to the running daemon.
 4. The installer and uninstaller command lines.
 
@@ -14,7 +14,7 @@ Numbers in this document are a public contract. They are never renumbered. New o
 The installer writes this key (Phase 6). It lives in the 64-bit registry view: from a 32-bit or AnyCPU process, open it with `RegistryView.Registry64`.
 
 ```
-HKEY_LOCAL_MACHINE\Software\Synergy\PicoShot
+HKEY_LOCAL_MACHINE\Software\Pico\PicoShot
     InstallPath     REG_SZ   folder holding PicoShotd.exe and PicoShot.exe, no trailing backslash
     Version         REG_SZ   semantic version, for example "0.1.0"
     SchemaVersion   REG_DWORD  settings.ini schema this version writes and understands
@@ -31,7 +31,7 @@ The running daemon's version can differ from `Version` during an update. Ask it 
 | Path | `Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData) + "\PicoShot\settings.ini"` |
 | Encoding | UTF-8. Keep a BOM if the file has one. Write without one if it has none |
 | Missing file | Treat as all defaults. The daemon creates it on its next start or RELOAD |
-| Schema | `[meta] schema_version`. If it is above the version Toolkit knows, show a message and edit nothing |
+| Schema | `[meta] schema_version`. If it is above the version PicoKit knows, show a message and edit nothing |
 | Every key, default and range | `docs/SETTINGS.md` |
 | Other files in that folder | `state.ini` (PicoShot's memory between captures) and `picoshot.log`. Not settings: do not show or edit them |
 
@@ -70,8 +70,8 @@ No daemon running: `FindWindow` returns zero.
 | 5 | QUIT | Removes the hook or hotkey and the tray icon, then exits | 1, sent before the window closes |
 | 6 | CAPTURE | Reserved, not in v1 | 0 |
 | 7 | GET_VERSION | Nothing | `(major << 16) \| (minor << 8) \| patch`, so 0.1.0 is `0x000100` |
-| 100 | (internal) | Sent by a second `PicoShotd.exe` start. Not for Toolkit | 1 |
-| 101 | (internal) | `WM_COPYDATA` only, from PicoShot.exe: shows its error as a tray notification. Not for Toolkit | 1 |
+| 100 | (internal) | Sent by a second `PicoShotd.exe` start. Not for PicoKit | 1 |
+| 101 | (internal) | `WM_COPYDATA` only, from PicoShot.exe: shows its error as a tray notification. Not for PicoKit | 1 |
 | other | | Nothing | 0 |
 
 ENABLE and DISABLE write the file, so the state survives a restart. If the file cannot be written, the change still applies until the daemon restarts, and GET_STATUS reports error 6.
@@ -95,7 +95,7 @@ Bits 0 to 15 are flags. Bits 16 to 31 are the last error code.
 
 The code describes the most recent problem since the last RELOAD, ENABLE, DISABLE or start. 0 means none.
 
-| Code | Name | Meaning | What Toolkit can tell the user |
+| Code | Name | Meaning | What PicoKit can tell the user |
 |---|---|---|---|
 | 0 | NONE | | |
 | 1 | HOTKEY_TAKEN | RegisterHotKey failed: Windows or another program owns the combo | Pick another hotkey, close the other program, or turn on the Win+Shift+S takeover |
@@ -163,9 +163,9 @@ static class PicoShot
 | Restart | Quit, wait for the process to exit (up to 5 s), start |
 | Start twice | The second process exits at once. The running daemon shows "PicoShot is already running" |
 
-The daemon must run as the normal user, never elevated. An elevated daemon would run its capture overlay elevated too, and its settings writes would come from an admin token. If Toolkit runs elevated, it must not start `PicoShotd.exe` directly. Start it through the shell as the signed-in user, for example `explorer.exe "<InstallPath>\PicoShotd.exe"`, or through a non-elevated helper.
+The daemon must run as the normal user, never elevated. An elevated daemon would run its capture overlay elevated too, and its settings writes would come from an admin token. If PicoKit runs elevated, it must not start `PicoShotd.exe` directly. Start it through the shell as the signed-in user, for example `explorer.exe "<InstallPath>\PicoShotd.exe"`, or through a non-elevated helper.
 
-Messages from an elevated Toolkit reach the non-elevated daemon, because Windows allows messages to a lower integrity level. A non-elevated Toolkit also reaches it.
+Messages from an elevated PicoKit reach the non-elevated daemon, because Windows allows messages to a lower integrity level. A non-elevated PicoKit also reaches it.
 
 ## 5. Install, update, uninstall (Phase 6)
 
@@ -190,4 +190,4 @@ Messages from an elevated Toolkit reach the non-elevated daemon, because Windows
 | `Version` | Semantic versioning: MAJOR.MINOR.PATCH |
 | `SchemaVersion` | Rises only on a breaking settings change: a key renamed, removed, or given a new meaning. New keys do not raise it |
 | Command and status numbers | Never change meaning. New commands, flags and error codes take new numbers |
-| Toolkit seeing a newer `SchemaVersion` | Show "Update Toolkit to edit these settings" and keep the tab read-only |
+| PicoKit seeing a newer `SchemaVersion` | Show "Update PicoKit to edit these settings" and keep the tab read-only |

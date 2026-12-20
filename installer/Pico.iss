@@ -7,7 +7,7 @@
 ;   ... /DIR="D:\Tools\Pico" /LOG="C:\Logs\Pico.log"
 ;   "C:\Program Files\Pico\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
 ; Exit codes are Inno Setup's: 0 done, 1 or 3 to 7 failed, 2 cancelled. A restart that is still needed (a DLL
-; explorer holds) is HKLM\Software\Synergy-Tweaks\Pico RebootRequired=1; /NORESTART stops Setup from restarting.
+; explorer holds) is HKLM\Software\Pico RebootRequired=1; /NORESTART stops Setup from restarting.
 
 ; ---- values build.ps1 passes with /D; the defaults let the script compile on its own for a quick look ----
 #ifndef AppVersion
@@ -36,7 +36,7 @@
 #define StartVersion GetFileProductVersion(SourceDir + "\PicoStart\Pico.exe")
 #define ShotVersion GetFileProductVersion(SourceDir + "\PicoShot\Pico.exe")
 #define TaskbarVersion GetFileProductVersion(SourceDir + "\PicoBar\Pico.exe")
-#define InfoKey "Software\Synergy-Tweaks\Pico"
+#define InfoKey "Software\Pico"
 
 [Setup]
 ; One fixed AppId: one Apps & Features entry, and every version updates the one before it in place.
@@ -44,7 +44,7 @@ AppId={{F119F1EA-6392-4459-BDC1-FF6D1B96ECCE}
 AppName=Pico
 AppVersion={#AppVersion}
 AppVerName=Pico {#AppVersion}
-AppPublisher=Synergy-Tweaks
+AppPublisher=neonekki
 AppCopyright=Copyright (c) 2026 neonekki
 VersionInfoVersion={#AppVersion}
 VersionInfoDescription=Pico Setup
@@ -63,7 +63,7 @@ MinVersion=10.0.19041
 CloseApplications=no
 RestartApplications=no
 WizardStyle=modern dynamic
-SetupIconFile=..\apps\picoshot\res\PicoShot.ico
+SetupIconFile=..\apps\picoshot\res\Pico.ico
 Compression=lzma2/ultra64
 SolidCompression=yes
 OutputDir={#OutputDir}
@@ -122,8 +122,8 @@ Filename: "{app}\defaults.ini"; Section: "apps"; Key: "picoshot"; String: "{code
 ; Start Picod at every sign-in. Picod then skips its own per-user Run value (picod/startup.cpp).
 Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Pico"; ValueData: """{app}\Pico.exe"""; Tasks: autostart; Flags: uninsdeletevalue
 Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Pico"; Tasks: not autostart; Flags: deletevalue
-; What is installed, for Toolkit and scripts. Versions are each app's own.
-Root: HKLM; Subkey: "Software\Synergy-Tweaks"; Flags: uninsdeletekeyifempty
+; What is installed, for PicoToolkit and scripts. Versions are each app's own.
+Root: HKLM; Subkey: "Software\neonekki"; Flags: uninsdeletekeyifempty
 Root: HKLM; Subkey: "{#InfoKey}"; Flags: uninsdeletekey
 Root: HKLM; Subkey: "{#InfoKey}"; ValueType: string; ValueName: "Version"; ValueData: "{#AppVersion}"
 Root: HKLM; Subkey: "{#InfoKey}"; ValueType: string; ValueName: "InstallDir"; ValueData: "{app}"

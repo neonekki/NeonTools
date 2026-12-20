@@ -45,8 +45,8 @@ Tests outside the root build: `apps/picobar/tests/settings_test.cpp` and `apps/p
 - Never send `WM_CLOSE` to explorer's "Critical Error" Shell_Dialog: it signs out or restarts the PC.
 - Never run two hotkey owners or two copies of an explorer hook at once.
 - PicoStart must not depend on WSearch or StartMenuExperienceHost.
-- A release: bump `installer/version.h`, run `build.cmd`, publish `out\PicoSetup.exe` and `out\SHA256SUMS.txt` as release `v<version>` of the private `Synergy-Tweaks/Pico` repo (nothing public until the owner says so). The Hub's update check reads `Pico-releases`, which does not exist yet, so it reports no update.
-- Source goes to `github.com/Synergy-Tweaks/Pico` only after the owner's own test pass.
+- A release: bump `installer/version.h`, run `build.cmd`, publish `out\PicoSetup.exe` and `out\SHA256SUMS.txt` as release `v<version>` of the private `neonekki/Pico` repo (nothing public until the owner says so). The Hub's update check reads `Pico-releases`, which does not exist yet, so it reports no update.
+- Source goes to `github.com/neonekki/Pico` only after the owner's own test pass.
 - A new setting needs a line in the app's `settings.schema.json`, or the Hub does not show it.
 - Each app's on/off switch is `[general] enabled` in its own settings.ini. Picod reads those; it keeps no list of its own.
 - PicoStart under Picod runs with `-child`: no tray icon, no Ctrl+Alt+Z, and turning it off exits it. PicoHook.dll asks Picod (`Pico.OpenStart`) to start a missing PicoStart, so it stays Picod's child.

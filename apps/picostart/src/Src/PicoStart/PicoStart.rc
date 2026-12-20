@@ -1,5 +1,5 @@
 // The exe and tray icon: a dark tile, readable on light and dark taskbars.
-1 ICON "res\\PicoStart.ico"
+1 ICON "res\\Pico.ico"
 
 #include <winver.h>
 VS_VERSION_INFO VERSIONINFO

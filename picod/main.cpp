@@ -455,7 +455,7 @@ static void StartCrashed()
     SetTimer(g.hwnd, kStartRetryTimer, 1000u * g.startCrashes, nullptr);
 }
 
-// ---- commands from Toolkit ----
+// ---- commands from PicoKit ----
 
 static LRESULT HandleCommand(WPARAM cmd)
 {

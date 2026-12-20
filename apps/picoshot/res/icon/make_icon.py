@@ -1,95 +1,74 @@
-"""Builds res/PicoShot.ico and res/PicoShot-small.ico from res/icon/logo.png (needs Pillow).
+﻿"""Builds the Pico icon into res/ (Pico.ico 16 to 256 px, Pico-small.ico 16 to 48 px) and res/icon/ (pico.svg, logo.png).
 
-PicoShot.ico (16 to 256 px, about 66 KB) goes into PicoShotd.exe, the program users see in
-Task Manager and Startup apps. PicoShot-small.ico (16 to 48 px, about 9 KB) goes into
-PicoShot.exe, which shows no taskbar button, to keep that exe small.
+A white lowercase p (stem plus ring) and one cyan dot on a dark rounded tile. The dot is
+the "pico". Every size uses the full tile, which stays readable on light and dark taskbars.
 
-16, 24 and 32 px have no background: white corner brackets (the capture frame) around
-the white S mark, redrawn for the size because the glass tile turns into a black square
-there. A soft dark outline keeps them visible on light taskbars.
-48, 64 and 256 px show the full logo, transparent outside its rounded square.
-Every entry is stored as PNG, which Windows reads since Vista.
-
-    python res/icon/make_icon.py
+    python make_icon.py
 """
-import io
 import os
-import struct
-from PIL import Image, ImageDraw, ImageFilter
+import sys
+from PIL import Image, ImageDraw
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-FRAME = (65, 69, 1188, 1160)     # the glass square in logo.png, right and bottom exclusive
-FRAME_RADIUS = 205
-MARK_CENTER, MARK_HALF = (632, 602), 280   # square around the S mark
-
-
-def rounded_mask(w, h, r, inset=0.0, ss=4):
-    m = Image.new("L", (w * ss, h * ss), 0)
-    ImageDraw.Draw(m).rounded_rectangle(
-        [inset * ss, inset * ss, w * ss - 1 - inset * ss, h * ss - 1 - inset * ss],
-        radius=max(0.0, r - inset) * ss, fill=255)
-    return m.resize((w, h), Image.LANCZOS)
+S = 1024
+TILE = (40, 40, 984, 984)
+TILE_R = 215
+TOP, BOT = (24, 30, 60), (49, 46, 129)          # tile gradient, top-left to bottom-right
+WHITE, DOT = (255, 255, 255), (34, 211, 238)
+RING = ((560, 430), 230, 110)                   # center, outer radius, inner radius
+STEM = (330, 228, 450, 830, 60)                 # x0, y0, x1, y1, corner radius
+DOTC = ((790, 770), 62)
 
 
-def full_logo(src):
-    f = src.crop(FRAME)
-    f.putalpha(rounded_mask(f.width, f.height, FRAME_RADIUS))
-    side = max(f.size)
-    sq = Image.new("RGBA", (side, side), (0, 0, 0, 0))
-    sq.paste(f, ((side - f.width) // 2, (side - f.height) // 2))
-    return sq
+def master(scale=2):
+    n = S * scale
+    k = lambda v: int(v * scale)
+    grad = Image.new("RGB", (n, n))
+    px = grad.load()
+    for y in range(n):
+        for x in range(n):
+            t = (x + y) / (2 * n)
+            px[x, y] = tuple(int(TOP[i] + (BOT[i] - TOP[i]) * t) for i in range(3))
+    mask = Image.new("L", (n, n), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([k(v) for v in TILE], k(TILE_R), fill=255)
+    img = Image.new("RGBA", (n, n), (0, 0, 0, 0))
+    img.paste(grad, (0, 0), mask)
+    glyph = Image.new("L", (n, n), 0)
+    g = ImageDraw.Draw(glyph)
+    (cx, cy), ro, ri = RING
+    g.ellipse([k(cx - ro), k(cy - ro), k(cx + ro), k(cy + ro)], fill=255)
+    x0, y0, x1, y1, r = STEM
+    g.rounded_rectangle([k(x0), k(y0), k(x1), k(y1)], k(r), fill=255, corners=(True, False, True, True))
+    g.ellipse([k(cx - ri), k(cy - ri), k(cx + ri), k(cy + ri)], fill=0)
+    img.paste(Image.new("RGBA", (n, n), WHITE + (255,)), (0, 0), glyph)
+    d = ImageDraw.Draw(img)
+    (dx, dy), dr = DOTC
+    d.ellipse([k(dx - dr), k(dy - dr), k(dx + dr), k(dy + dr)], fill=DOT)
+    return img.resize((S, S), Image.LANCZOS)
 
 
-def small_mark(src, n, ss=8):
-    """Brackets plus S mark in white on transparent, with a soft dark outline."""
-    w = n * ss
-    alpha = Image.new("L", (w, w), 0)
-    d = ImageDraw.Draw(alpha)
-    sw = max(1.6, n / 11) * ss          # bracket line width
-    k = w * 0.20                        # bracket arm length
-    lo, hi = sw / 2, w - sw / 2
-    for x, y, dx, dy in ((lo, lo, 1, 1), (hi, lo, -1, 1), (lo, hi, 1, -1), (hi, hi, -1, -1)):
-        d.line([(x, y + dy * k), (x, y)], fill=255, width=int(sw))
-        d.line([(x, y), (x + dx * k, y)], fill=255, width=int(sw))
-        for px, py in ((x, y + dy * k), (x + dx * k, y), (x, y)):   # round ends and corner
-            d.ellipse([px - sw / 2, py - sw / 2, px + sw / 2, py + sw / 2], fill=255)
-    cx, cy = MARK_CENTER
-    mark = src.crop((cx - MARK_HALF, cy - MARK_HALF, cx + MARK_HALF, cy + MARK_HALF)).convert("L")
-    m = int(w * 0.60)
-    mark = mark.resize((m, m), Image.LANCZOS).point(lambda v: max(0, min(255, (v - 40) * 255 // 215)))
-    alpha.paste(255, ((w - m) // 2, (w - m) // 2), mark)
-    a = alpha.resize((n, n), Image.LANCZOS)
-    out = Image.new("RGBA", (n, n), (0, 0, 0, 0))
-    out.putalpha(a.filter(ImageFilter.MaxFilter(3)).point(lambda v: v * 140 // 255))
-    white = Image.new("RGBA", (n, n), (255, 255, 255, 255))
-    white.putalpha(a)
-    return Image.alpha_composite(out, white)
-
-
-def write_ico(path, images):
-    blobs = []
-    for im in images:
-        b = io.BytesIO()
-        im.save(b, "PNG", optimize=True)
-        blobs.append(b.getvalue())
-    out = struct.pack("<HHH", 0, 1, len(images))
-    offset = 6 + 16 * len(images)
-    for im, blob in zip(images, blobs):
-        dim = 0 if im.width >= 256 else im.width
-        out += struct.pack("<BBBBHHII", dim, dim, 0, 0, 1, 32, len(blob), offset)
-        offset += len(blob)
-    with open(path, "wb") as f:
-        f.write(out + b"".join(blobs))
-
-
-def main():
-    src = Image.open(os.path.join(HERE, "logo.png")).convert("RGBA")
-    full = full_logo(src)
-    images = [small_mark(src, n) for n in (16, 24, 32)]
-    images += [full.resize((n, n), Image.LANCZOS) for n in (48, 64, 256)]
-    write_ico(os.path.join(HERE, "..", "PicoShot.ico"), images)
-    write_ico(os.path.join(HERE, "..", "PicoShot-small.ico"), images[:4])
+def svg():
+    (cx, cy), ro, ri = RING
+    x0, y0, x1, y1, r = STEM
+    (dx, dy), dr = DOTC
+    return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {S} {S}">
+<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="rgb{TOP}"/><stop offset="1" stop-color="rgb{BOT}"/></linearGradient></defs>
+<rect x="{TILE[0]}" y="{TILE[1]}" width="{TILE[2]-TILE[0]}" height="{TILE[3]-TILE[1]}" rx="{TILE_R}" fill="url(#g)"/>
+<path fill="#fff" fill-rule="evenodd" d="M{cx-ro} {cy}a{ro} {ro} 0 1 0 {2*ro} 0a{ro} {ro} 0 1 0 {-2*ro} 0zM{cx-ri} {cy}a{ri} {ri} 0 1 1 {2*ri} 0a{ri} {ri} 0 1 1 {-2*ri} 0z"/>
+<rect x="{x0}" y="{y0}" width="{x1-x0}" height="{y1-y0}" rx="{r}" fill="#fff"/>
+<circle cx="{dx}" cy="{dy}" r="{dr}" fill="rgb{DOT}"/>
+</svg>
+'''
 
 
 if __name__ == "__main__":
-    main()
+    here = os.path.dirname(os.path.abspath(__file__))
+    out = os.path.dirname(here)
+    m = master()
+    m.save(os.path.join(here, "logo.png"))
+    m.save(os.path.join(out, "Pico.ico"), sizes=[(s, s) for s in (16, 24, 32, 48, 64, 128, 256)])
+    m.save(os.path.join(out, "Pico-small.ico"), sizes=[(s, s) for s in (16, 24, 32, 48)])
+    with open(os.path.join(here, "pico.svg"), "w", encoding="utf-8") as f:
+        f.write(svg())
+    print("ok")
+
+

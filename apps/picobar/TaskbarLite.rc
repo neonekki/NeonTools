@@ -1,3 +1,4 @@
+1 ICON "..\\picoshot\\res\\Pico.ico"
 #include <winver.h>
 
 VS_VERSION_INFO VERSIONINFO

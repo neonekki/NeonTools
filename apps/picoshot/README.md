@@ -13,8 +13,8 @@ Run `PicoShot-<version>-setup.exe`. The setup and the program are not code-signe
 
 ## Build
 
-See [docs/BUILD.md](docs/BUILD.md). Architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Toolkit integration: [docs/INTEGRATION.md](docs/INTEGRATION.md). Releasing: [docs/RELEASE.md](docs/RELEASE.md).
+See [docs/BUILD.md](docs/BUILD.md). Architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). PicoKit integration: [docs/INTEGRATION.md](docs/INTEGRATION.md). Releasing: [docs/RELEASE.md](docs/RELEASE.md).
 
 ## License
 
-All rights reserved, as for SynergyOS. See [LICENSE](LICENSE).
+All rights reserved. See [LICENSE](LICENSE).
