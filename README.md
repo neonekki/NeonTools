@@ -1,4 +1,6 @@
-# Pico
+<p align="center"><img src="docs/images/pico.png" alt="Pico logo" width="140"></p>
+
+<h1 align="center">Pico</h1>
 
 **Small, fast Windows 11 tools that live in one tray icon.**
 A Start and search menu, a screenshot tool and a taskbar styler, all managed from one settings app.
