@@ -5,7 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "common/hotkey_spec.h"
-#include "common/ini.h"
+#include "ini.h"
 #include "common/settings.h"
 #include "core/capture.h"
 #include "core/export.h"

@@ -2,7 +2,7 @@
 //
 // The whole file stays in memory as UTF-16 text. Reads scan it, writes splice it.
 // Comments, blank lines, unknown sections and unknown keys survive every write,
-// which is what lets PicoShot and Toolkit edit the same file.
+// which is what lets an app and the Pico Hub edit the same file.
 //
 // Syntax: [section], key=value, full-line comments start with ; or #.
 // An inline comment starts at a ; that follows a space or tab.

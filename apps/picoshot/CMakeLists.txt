@@ -31,19 +31,20 @@ set(CMAKE_EXE_LINKER_FLAGS_RELEASE "/LTCG /OPT:REF /OPT:ICF /INCREMENTAL:NO")
 set(CMAKE_STATIC_LINKER_FLAGS_RELEASE "/LTCG")
 
 set(GEN_DIR ${CMAKE_BINARY_DIR}/generated)
+set(PICOLIB_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../libs/picolib)   # shared Pico code
 configure_file(src/common/version.h.in ${GEN_DIR}/version.h @ONLY)
 configure_file(res/PicoShotd.manifest.in ${GEN_DIR}/PicoShotd.manifest @ONLY)
 configure_file(res/PicoShot.manifest.in ${GEN_DIR}/PicoShot.manifest @ONLY)
 
 # Shared code: settings parser, paths, hotkey strings, logging. No UI.
 add_library(picoshot_common STATIC
-    src/common/ini.cpp
+    ${PICOLIB_DIR}/ini.cpp
     src/common/settings.cpp
     src/common/hotkey_spec.cpp
     src/common/paths.cpp
     src/common/log.cpp
 )
-target_include_directories(picoshot_common PUBLIC src ${GEN_DIR})
+target_include_directories(picoshot_common PUBLIC src ${GEN_DIR} ${PICOLIB_DIR})
 target_link_libraries(picoshot_common PUBLIC shell32 ole32 advapi32)
 
 # Resident listener.

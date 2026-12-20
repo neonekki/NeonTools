@@ -1,4 +1,4 @@
-#include "common/ini.h"
+#include "ini.h"
 
 static const int kMaxFileBytes = 1024 * 1024;
 

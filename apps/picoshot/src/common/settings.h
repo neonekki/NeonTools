@@ -3,7 +3,7 @@
 // A present but invalid key takes its default and is counted in invalidCount.
 #pragma once
 #include <windows.h>
-#include "common/ini.h"
+#include "ini.h"
 #include "common/hotkey_spec.h"
 
 enum LogLevel { LOG_OFF = 0, LOG_ERROR = 1, LOG_DEBUG = 2 };

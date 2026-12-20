@@ -32,30 +32,17 @@
 #include <roapi.h>
 #include <wrl/client.h>
 #include <wrl/wrappers/corewrappers.h>
+#include "settings_ini.h"
 
 using Microsoft::WRL::ComPtr;
 using Microsoft::WRL::Wrappers::HStringReference;
 
-// Settings shared with TaskbarLite.exe through HKCU\Software\TaskbarLite.
-static const wchar_t* kCfgKey = L"Software\\TaskbarLite";
-static const wchar_t* kLegacyCfgKey = L"Software\\ClearTaskbar";   // settings from the old name
+// Settings shared with TaskbarLite.exe through %APPDATA%\PicoBar\settings.ini (settings_ini.h).
 
 // Preview window backgrounds: clear, Windows' own grey, or a solid colour.
 static const DWORD kPreviewClear = 0;
 static const DWORD kPreviewGray = 1;
 static const DWORD kPreviewColor = 2;
-
-static bool ReadDwordKey(const wchar_t* key, const wchar_t* name, DWORD* out)
-{
-    DWORD size = sizeof(*out), type = 0;
-    return RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_DWORD, &type, out, &size) == ERROR_SUCCESS;
-}
-
-// The exe writes the new key; the old key is only a fallback for upgrades.
-static bool ReadDword(const wchar_t* name, DWORD* out)
-{
-    return ReadDwordKey(kCfgKey, name, out) || ReadDwordKey(kLegacyCfgKey, name, out);
-}
 
 struct Settings
 {
@@ -73,25 +60,30 @@ struct Settings
 static Settings ReadSettings()
 {
     Settings s;
-    ReadDword(L"TaskbarColor", &s.taskbarColor);
-    if (!ReadDword(L"TaskbarOpacity", &s.taskbarOpacity)) s.taskbarOpacity = 0;
+    wchar_t path[MAX_PATH];
+    IniDoc d;
+    IniInit(&d);
+    if (SettingsFile(path, MAX_PATH)) IniLoadFile(&d, path);   // missing or unreadable: defaults
+    IniReadDword(&d, L"TaskbarColor", &s.taskbarColor);
+    if (!IniReadDword(&d, L"TaskbarOpacity", &s.taskbarOpacity)) s.taskbarOpacity = 0;
     if (s.taskbarOpacity > 100) s.taskbarOpacity = 100;
 
     DWORD sep = 1;
-    if (ReadDword(L"RemoveSeparator", &sep)) s.removeSeparator = sep != 0;
+    if (IniReadDword(&d, L"RemoveSeparator", &sep)) s.removeSeparator = sep != 0;
 
     DWORD mode = 0;
-    if (!ReadDword(L"PreviewMode", &mode) ||
+    if (!IniReadDword(&d, L"PreviewMode", &mode) ||
         (mode != kPreviewClear && mode != kPreviewColor))
         mode = kPreviewGray;
     s.previewMode = mode;
 
     DWORD v = 0;
-    if (ReadDword(L"PreviewColor", &v)) s.previewColor = v & 0xFFFFFF;
-    if (ReadDword(L"PreviewOpacity", &v)) s.previewOpacity = v > 100 ? 100 : v;
-    if (ReadDword(L"MenuMode", &v)) s.menuColor = v == 1;
-    if (ReadDword(L"MenuColor", &v)) s.menuRgb = v & 0xFFFFFF;
-    if (ReadDword(L"MenuOpacity", &v)) s.menuOpacity = v > 100 ? 100 : v;
+    if (IniReadDword(&d, L"PreviewColor", &v)) s.previewColor = v & 0xFFFFFF;
+    if (IniReadDword(&d, L"PreviewOpacity", &v)) s.previewOpacity = v > 100 ? 100 : v;
+    if (IniReadDword(&d, L"MenuMode", &v)) s.menuColor = v == 1;
+    if (IniReadDword(&d, L"MenuColor", &v)) s.menuRgb = v & 0xFFFFFF;
+    if (IniReadDword(&d, L"MenuOpacity", &v)) s.menuOpacity = v > 100 ? 100 : v;
+    IniFree(&d);
     return s;
 }
 

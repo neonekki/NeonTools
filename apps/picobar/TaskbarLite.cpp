@@ -58,6 +58,7 @@
 #include <wchar.h>
 
 #include "resource.h"
+#include "settings_ini.h"
 
 // Themed common controls in the built-in dialog.
 #pragma comment(linker, "/manifestdependency:\"type='win32' name='Microsoft.Windows.Common-Controls' " \
@@ -123,9 +124,12 @@ static void Log(const char* fmt, ...)
     CloseHandle(f);
 }
 
-// --- settings (HKCU\Software\TaskbarLite) -------------------------------------------------------
+// --- settings (%APPDATA%\PicoBar\settings.ini, see settings_ini.h) ---------------------------
+// The registry keys are read once, to move older settings into the INI file. They are left in place.
 static const wchar_t* kCfgKey = L"Software\\TaskbarLite";
 static const wchar_t* kLegacyCfgKey = L"Software\\ClearTaskbar";   // settings from the old name
+static IniDoc g_ini;              // the file while ReadConfig runs
+static bool g_iniMissing = false; // no settings.ini yet: read the registry instead
 
 struct Config
 {
@@ -148,13 +152,29 @@ static bool ReadDwordKey(const wchar_t* key, const wchar_t* name, DWORD* out)
     return RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_DWORD, &type, out, &size) == ERROR_SUCCESS;
 }
 
-// The new location wins; anything still only in the old one is honoured and then rewritten.
 static bool ReadDword(const wchar_t* name, DWORD* out)
 {
+    if (!g_iniMissing) return IniReadDword(&g_ini, name, out);
     return ReadDwordKey(kCfgKey, name, out) || ReadDwordKey(kLegacyCfgKey, name, out);
 }
 
+static bool WriteConfig(const Config& c);
+static Config ReadConfigValues();
+
 static Config ReadConfig()
+{
+    wchar_t path[MAX_PATH];
+    IniInit(&g_ini);
+    g_iniMissing = SettingsFile(path, MAX_PATH) && IniLoadFile(&g_ini, path) == INI_MISSING;
+    Config c = ReadConfigValues();
+    IniFree(&g_ini);
+    if (g_iniMissing && c.exists)
+        Log("settings moved from the registry to settings.ini: %s", WriteConfig(c) ? "ok" : "FAILED");
+    g_iniMissing = false;
+    return c;
+}
+
+static Config ReadConfigValues()
 {
     Config c;
     c.exists = ReadDword(L"PreviewMode", &c.previewMode);
@@ -178,27 +198,34 @@ static Config ReadConfig()
 
 static bool WriteConfig(const Config& c)
 {
-    HKEY key = nullptr;
-    if (RegCreateKeyExW(HKEY_CURRENT_USER, kCfgKey, 0, nullptr, 0, KEY_SET_VALUE, nullptr,
-                        &key, nullptr) != ERROR_SUCCESS)
-        return false;
+    wchar_t dir[MAX_PATH], path[MAX_PATH];
+    if (!SettingsFolder(dir, MAX_PATH) || !SettingsFile(path, MAX_PATH)) return false;
+    CreateDirectoryW(dir, nullptr);
+
+    // Load the file as it is, so comments and keys a person added survive the write.
+    IniDoc d;
+    IniInit(&d);
+    const IniLoadResult loaded = IniLoadFile(&d, path);
+    if (loaded == INI_MISSING) IniLoadText(&d, kIniTemplate);
+    else if (loaded != INI_OK) { IniFree(&d); return false; }   // unreadable: never overwrite it
 
     const DWORD sep = c.removeSeparator ? 1u : 0u;
     const DWORD mode = c.previewMode == kPreviewClear || c.previewMode == kPreviewColor
                            ? c.previewMode : kPreviewGray;
     const DWORD bg = c.backgroundMode == kModeFull ? 1u : 0u;
     bool ok = true;
-    ok = RegSetValueExW(key, L"TaskbarColor", 0, REG_DWORD, (const BYTE*)&c.taskbarColor, sizeof(DWORD)) == ERROR_SUCCESS && ok;
-    ok = RegSetValueExW(key, L"TaskbarOpacity", 0, REG_DWORD, (const BYTE*)&c.taskbarOpacity, sizeof(DWORD)) == ERROR_SUCCESS && ok;
-    ok = RegSetValueExW(key, L"RemoveSeparator", 0, REG_DWORD, (const BYTE*)&sep, sizeof(DWORD)) == ERROR_SUCCESS && ok;
-    ok = RegSetValueExW(key, L"PreviewMode", 0, REG_DWORD, (const BYTE*)&mode, sizeof(DWORD)) == ERROR_SUCCESS && ok;
-    ok = RegSetValueExW(key, L"PreviewColor", 0, REG_DWORD, (const BYTE*)&c.previewColor, sizeof(DWORD)) == ERROR_SUCCESS && ok;
-    ok = RegSetValueExW(key, L"PreviewOpacity", 0, REG_DWORD, (const BYTE*)&c.previewOpacity, sizeof(DWORD)) == ERROR_SUCCESS && ok;
-    ok = RegSetValueExW(key, L"BackgroundMode", 0, REG_DWORD, (const BYTE*)&bg, sizeof(DWORD)) == ERROR_SUCCESS && ok;
-    ok = RegSetValueExW(key, L"MenuMode", 0, REG_DWORD, (const BYTE*)&c.menuMode, sizeof(DWORD)) == ERROR_SUCCESS && ok;
-    ok = RegSetValueExW(key, L"MenuColor", 0, REG_DWORD, (const BYTE*)&c.menuColor, sizeof(DWORD)) == ERROR_SUCCESS && ok;
-    ok = RegSetValueExW(key, L"MenuOpacity", 0, REG_DWORD, (const BYTE*)&c.menuOpacity, sizeof(DWORD)) == ERROR_SUCCESS && ok;
-    RegCloseKey(key);
+    ok = IniWriteDword(&d, L"TaskbarColor", c.taskbarColor) && ok;
+    ok = IniWriteDword(&d, L"TaskbarOpacity", c.taskbarOpacity) && ok;
+    ok = IniWriteDword(&d, L"RemoveSeparator", sep) && ok;
+    ok = IniWriteDword(&d, L"PreviewMode", mode) && ok;
+    ok = IniWriteDword(&d, L"PreviewColor", c.previewColor) && ok;
+    ok = IniWriteDword(&d, L"PreviewOpacity", c.previewOpacity) && ok;
+    ok = IniWriteDword(&d, L"BackgroundMode", bg) && ok;
+    ok = IniWriteDword(&d, L"MenuMode", c.menuMode) && ok;
+    ok = IniWriteDword(&d, L"MenuColor", c.menuColor) && ok;
+    ok = IniWriteDword(&d, L"MenuOpacity", c.menuOpacity) && ok;
+    ok = ok && IniSaveFile(&d, path);
+    IniFree(&d);
     return ok;
 }
 
@@ -650,7 +677,8 @@ static HMODULE g_tapMod = nullptr;
 
 // The taskbar's app menus (jump lists) live in ShellExperienceHost, an AppContainer process. It
 // can only load the TAP and read the settings when "ALL APPLICATION PACKAGES" may read them.
-static void GrantAppContainers(const wchar_t* object, SE_OBJECT_TYPE type, DWORD rights)
+static void GrantAppContainers(const wchar_t* object, SE_OBJECT_TYPE type, DWORD rights,
+                               DWORD inherit = NO_INHERITANCE)
 {
     PSID sid = nullptr;
     if (!ConvertStringSidToSidW(L"S-1-15-2-1", &sid)) return;
@@ -664,7 +692,7 @@ static void GrantAppContainers(const wchar_t* object, SE_OBJECT_TYPE type, DWORD
         EXPLICIT_ACCESSW ea = {};
         ea.grfAccessPermissions = rights;
         ea.grfAccessMode = GRANT_ACCESS;
-        ea.grfInheritance = NO_INHERITANCE;
+        ea.grfInheritance = inherit;
         ea.Trustee.TrusteeForm = TRUSTEE_IS_SID;
         ea.Trustee.TrusteeType = TRUSTEE_IS_WELL_KNOWN_GROUP;
         ea.Trustee.ptstrName = (LPWSTR)sid;
@@ -694,7 +722,9 @@ static bool LoadTap()
     if (wcscat_s(dll, MAX_PATH, L"TaskbarLiteTap.dll") != 0) return false;
 
     GrantAppContainers(dll, SE_FILE_OBJECT, GENERIC_READ | GENERIC_EXECUTE);
-    GrantAppContainers(L"CURRENT_USER\\Software\\TaskbarLite", SE_REGISTRY_KEY, KEY_READ);
+    wchar_t cfgDir[MAX_PATH];   // settings.ini is replaced on every save, so the folder's grant is inherited
+    if (SettingsFolder(cfgDir, MAX_PATH) && (CreateDirectoryW(cfgDir, nullptr) || GetLastError() == ERROR_ALREADY_EXISTS))
+        GrantAppContainers(cfgDir, SE_FILE_OBJECT, GENERIC_READ, SUB_CONTAINERS_AND_OBJECTS_INHERIT);
 
     g_tapMod = LoadLibraryExW(dll, nullptr,
                               LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);

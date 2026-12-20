@@ -3,7 +3,7 @@
 // free text (palette, font, file name pattern) stay in the file.
 #pragma once
 #include <windows.h>
-#include "common/ini.h"
+#include "ini.h"
 
 enum {
     IDM_SETTING_FIRST = 3000,     // IDM_SETTING_FIRST + entry * 16 + choice
