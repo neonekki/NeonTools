@@ -425,3 +425,7 @@ Speed pass (0.5.0, 2026-12-20):
 
 - First page: the Start menu folder tree. "Show recent apps" adds the most used apps above it; off by default since settings version 4.
 - "All apps" (was "All programs") is the flat A to Z list.
+
+## Classic pins (0.7.0)
+
+- The first page starts with the pins (same list as Modern), a line, recent apps if on, a line, then the folders. Right-click an app in All apps or search to pin it. Pins cannot be dragged in Classic.
