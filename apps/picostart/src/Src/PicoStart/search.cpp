@@ -358,13 +358,16 @@ std::vector<Result> Search(std::wstring_view query, Chip chip, std::vector<Entry
       r.hitLen = m >= 0 ? q.size() : 0;
       if (m >= 0 || chip == ChipFiles) found.push_back({m != 0, 2, r});  // index hits on folder or content only under Files
     }
-  std::stable_sort(found.begin(), found.end(), [](auto& x, auto& y) { return std::tie(x.cls, x.kind, y.boost) < std::tie(y.cls, y.kind, x.boost); });
-  // The list scrolls, so it holds up to 60 rows. All leads with a mix of up to 3 apps, 1 setting and 2 files,
-  // then everything else in rank order.
+  // Files come from a slower worker and arrive after the apps are already on screen. They sort below every app and setting,
+  // so a late arrival only appends rows and never moves the ones the user is looking at.
+  std::stable_sort(found.begin(), found.end(), [](auto& x, auto& y) {
+    return std::make_tuple(x.kind == 2, x.cls, x.kind, y.boost) < std::make_tuple(y.kind == 2, y.cls, y.kind, x.boost);
+  });
+  // The list scrolls, so it holds up to 60 rows. All leads with up to 3 apps and 1 setting, then everything else in rank order.
   const size_t cap = 60 - (chip == ChipAll);
   std::vector<bool> lead(found.size());
   if (chip == ChipAll) {
-    int left[3] = {3, 1, 2};
+    int left[3] = {3, 1, 0};
     for (size_t i = 0; i < found.size(); ++i)
       if (left[found[i].kind] > 0) --left[found[i].kind], lead[i] = true;
   }
@@ -675,8 +678,8 @@ int SelfCheck() {
   check(TypeOf(L"x\\a.c") == L"Code" && TypeOf(L"x\\a.cs") == L"Code" && TypeOf(L"C:\\Windows") == L"Folder");
   std::vector<Result> fs(3, Result{Kind::File, L"Shot.png", L"Image", L"x"});
   r = Search(L"s", ChipAll, std::vector<Entry>(5, Entry{L"Steam"}), fs);
-  check(r.size() > 9 && r[3].kind == Kind::Setting && r[4].kind == Kind::File && r[5].kind == Kind::File && r[6].kind == Kind::App &&
-        r.back().kind == Kind::Web);  // 3 apps, "Sound", 2 files, then the rest, then web
+  check(r.size() > 9 && r[3].kind == Kind::Setting && r[4].kind == Kind::App && r[5].kind == Kind::App && r[r.size() - 4].kind == Kind::File &&
+        r[r.size() - 2].kind == Kind::File && r.back().kind == Kind::Web);  // 3 apps, "Sound", the rest, files last, then web
   std::vector<Entry> tasks{{L"Adjust the appearance and performance of Windows", L"::t"}};
   r = Search(L"appearance", ChipSettings, apps, {}, {}, true, tasks);
   check(r.size() >= 2 && r.back().name == tasks[0].name && r.back().sub == L"Control Panel" && r.back().hit == 11);

@@ -254,7 +254,7 @@ namespace winrt::PicoHub::implementation
     {
         InitializeComponent();
         AppWindow().Resize({ 1060, 780 });
-        try { SystemBackdrop(Media::MicaBackdrop()); } catch (...) {}
+        try { SystemBackdrop(Media::DesktopAcrylicBackdrop()); } catch (...) {}
         try { m_reduceMotion = !Windows::UI::ViewManagement::UISettings().AnimationsEnabled(); } catch (...) {}
 
         InitializeTitleBar();
@@ -265,11 +265,11 @@ namespace winrt::PicoHub::implementation
         Nav().SelectionChanged([this](NavigationView const&, NavigationViewSelectionChangedEventArgs const& e) {
             if (auto item = e.SelectedItem().try_as<NavigationViewItem>()) ShowPage(unbox_value<hstring>(item.Tag()).c_str());
         });
+        // The window raises Activated and Changed while it closes; its XAML must not be touched then.
+        Closed([this](IInspectable const&, WindowEventArgs const&) { m_closed = true; });
         SizeChanged([this](IInspectable const&, WindowSizeChangedEventArgs const&) {
             if (m_page != L"home" || m_refreshing || HomeColumns() == m_homeColumns) return;
-            m_resizing = true;   // no entrance animation on a relayout
-            ShowPage(m_page);
-            m_resizing = false;
+            QueueShowPage(false);   // no entrance animation on a relayout
         });
         RootGrid().ActualThemeChanged([this](FrameworkElement const&, IInspectable const&) { UpdateTitleBarVisuals(); });
 
@@ -293,9 +293,21 @@ namespace winrt::PicoHub::implementation
         SetTitleBar(TitleBarDragRegion());
         UpdateTitleBarInsets();
         UpdateTitleBarVisuals();
-        Activated([this](IInspectable const&, WindowActivatedEventArgs const&) { UpdateTitleBarVisuals(); });
+        Activated([this](IInspectable const&, WindowActivatedEventArgs const&) { if (!m_closed) UpdateTitleBarVisuals(); });
         AppWindow().Changed([this](Microsoft::UI::Windowing::AppWindow const&, Microsoft::UI::Windowing::AppWindowChangedEventArgs const&) {
-            UpdateTitleBarInsets();
+            if (!m_closed) UpdateTitleBarInsets();
+        });
+    }
+
+    // Rebuilds the page after the running event returns: a rebuild removes the control that raised it.
+    void MainWindow::QueueShowPage(bool animate)
+    {
+        DispatcherQueue().TryEnqueue([weak = get_weak(), animate] {
+            auto self = weak.get();
+            if (!self || self->m_closed) return;
+            self->m_resizing = !animate;
+            self->ShowPage(self->m_page);
+            self->m_resizing = false;
         });
     }
 
@@ -318,10 +330,7 @@ namespace winrt::PicoHub::implementation
 
     int MainWindow::HomeColumns()
     {
-        const double w = std::max(Body().ActualWidth(), Bounds().Width - 320.0);
-        if (w >= 1080.0) return 3;
-        if (w >= 760.0) return 2;
-        return 1;
+        return Bounds().Width - Nav().OpenPaneLength() >= 760.0 ? 3 : 1;
     }
 
     MainWindow::ToolRuntimeState MainWindow::GetToolRuntimeState(HubApp const& app, LRESULT status) const
@@ -431,14 +440,15 @@ namespace winrt::PicoHub::implementation
         return header;
     }
 
-    Border MainWindow::BuildStatusPill(std::wstring const& text, StatusKind kind, std::wstring const& automationName)
+    Grid MainWindow::BuildStatusLine(std::wstring const& text, StatusKind kind, std::wstring const& automationName)
     {
-        Border pill;
-        pill.Style(Application::Current().Resources().Lookup(box_value(L"StatusPillStyle")).as<Style>());
-        Microsoft::UI::Xaml::Automation::AutomationProperties::SetName(pill, automationName);
-        StackPanel row;
-        row.Orientation(Orientation::Horizontal);
-        row.Spacing(8);
+        Grid row;
+        row.ColumnSpacing(8);
+        ColumnDefinition dotColumn;
+        dotColumn.Width(GridLengthHelper::Auto());
+        row.ColumnDefinitions().Append(dotColumn);
+        row.ColumnDefinitions().Append(ColumnDefinition());   // takes the rest, so long text wraps
+        Microsoft::UI::Xaml::Automation::AutomationProperties::SetName(row, automationName);
         Microsoft::UI::Xaml::Shapes::Ellipse dot;
         dot.Width(8);
         dot.Height(8);
@@ -449,10 +459,12 @@ namespace winrt::PicoHub::implementation
         TextBlock label;
         label.Text(text);
         label.Style(Application::Current().Resources().Lookup(box_value(L"BodySecondaryTextStyle")).as<Style>());
+        dot.VerticalAlignment(VerticalAlignment::Top);
+        dot.Margin({ 0, 6, 0, 0 });
+        Grid::SetColumn(label, 1);
         row.Children().Append(dot);
         row.Children().Append(label);
-        pill.Child(row);
-        return pill;
+        return row;
     }
 
     void MainWindow::AddCardEntranceAnimation(FrameworkElement const& card, int index) const
@@ -527,6 +539,7 @@ namespace winrt::PicoHub::implementation
             ts.IsEnabled(false);
             return ts;
         }
+        ts.MinWidth(0);
         ts.IsOn(AppEnabled(app));
         ts.OnContent(box_value(L""));
         ts.OffContent(box_value(L""));
@@ -540,7 +553,7 @@ namespace winrt::PicoHub::implementation
                 *reverting = false;
                 ShowInfoBar(InfoBarSeverity::Error, L"Pico is not running. Pico.exe could not be started from " + InstallDir() + L".");
             } else {
-                ShowPage(m_page);
+                QueueShowPage(true);
             }
         });
         return ts;
@@ -574,6 +587,11 @@ namespace winrt::PicoHub::implementation
             ColumnDefinition c;
             c.Width(GridLengthHelper::FromValueAndType(1.0, GridUnitType::Star));
             cards.ColumnDefinitions().Append(c);
+        }
+        for (int i = 0; i < int(std::size(kApps)); i += columns) {
+            RowDefinition r;
+            r.Height(GridLengthHelper::Auto());
+            cards.RowDefinitions().Append(r);
         }
 
         int i = 0;
@@ -624,7 +642,7 @@ namespace winrt::PicoHub::implementation
             }
             TextBlock desc;
             desc.Text(description);
-            desc.MaxLines(2);
+            desc.MaxLines(6);
             desc.TextTrimming(TextTrimming::CharacterEllipsis);
             desc.Style(Application::Current().Resources().Lookup(box_value(L"BodySecondaryTextStyle")).as<Style>());
             ToolTipService::SetToolTip(desc, box_value(description));
@@ -636,7 +654,7 @@ namespace winrt::PicoHub::implementation
             StackPanel bottom;
             bottom.VerticalAlignment(VerticalAlignment::Bottom);
             bottom.Spacing(8);
-            bottom.Children().Append(BuildStatusPill(runtime.statusText, runtime.kind, std::wstring(app.name) + L" status"));
+            bottom.Children().Append(BuildStatusLine(runtime.statusText, runtime.kind, std::wstring(app.name) + L" status"));
 
             if (app.id == std::wstring(L"picoshot")) {
                 HyperlinkButton viewSettings;
@@ -647,20 +665,6 @@ namespace winrt::PicoHub::implementation
                 });
                 Microsoft::UI::Xaml::Automation::AutomationProperties::SetName(viewSettings, L"View all PicoShot settings");
                 bottom.Children().Append(viewSettings);
-            }
-            if (app.id == std::wstring(L"picobar")) {
-                StackPanel hint;
-                hint.Orientation(Orientation::Horizontal);
-                hint.Spacing(6);
-                FontIcon info;
-                info.Glyph(L"\uE946");
-                info.FontSize(12);
-                TextBlock t;
-                t.Text(L"Turning it off restores Windows' look after Explorer restarts or you sign out.");
-                t.Style(Application::Current().Resources().Lookup(box_value(L"BodySecondaryTextStyle")).as<Style>());
-                hint.Children().Append(info);
-                hint.Children().Append(t);
-                bottom.Children().Append(hint);
             }
 
             const HubApp* p = &app;
@@ -778,7 +782,10 @@ namespace winrt::PicoHub::implementation
         auto body = Body().Children();
         const auto schema = Schema(app);
         body.Append(BuildPageHeader(app.name, schema.GetNamedString(L"description").c_str(), false));
-        body.Append(EnabledSwitch(app));
+        Border enable;
+        enable.Style(Application::Current().Resources().Lookup(box_value(L"CardBorderStyle")).as<Style>());
+        enable.Child(SettingRow(L"Enabled", EnabledSwitch(app)));
+        body.Append(enable);
 
         if (app.settings) {
             const HubApp* p = &app;
@@ -813,8 +820,7 @@ namespace winrt::PicoHub::implementation
                 auto control = Setting(app, item, IniValue(doc, item.GetNamedString(L"section").c_str(),
                                                            item.GetNamedString(L"key").c_str(),
                                                            item.GetNamedString(L"default").c_str()));
-                if (auto fe = control.try_as<FrameworkElement>()) fe.Margin({ 0, 4, 0, 0 });
-                stack.Children().Append(control);
+                stack.Children().Append(SettingRow(item.GetNamedString(L"label").c_str(), control));
             }
             card.Child(stack);
             body.Append(card);
@@ -829,12 +835,32 @@ namespace winrt::PicoHub::implementation
         }));
     }
 
+    // One line per setting, as in Windows Settings: the label on the left, the control at the right edge.
+    Grid MainWindow::SettingRow(std::wstring const& label, UIElement const& control)
+    {
+        Grid row;
+        row.ColumnSpacing(16);
+        row.MinHeight(36);
+        row.ColumnDefinitions().Append(ColumnDefinition());
+        ColumnDefinition right;
+        right.Width(GridLengthHelper::Auto());
+        row.ColumnDefinitions().Append(right);
+        TextBlock text = MakeText(label);
+        text.VerticalAlignment(VerticalAlignment::Center);
+        row.Children().Append(text);
+        auto element = control.as<FrameworkElement>();
+        element.VerticalAlignment(VerticalAlignment::Center);
+        element.HorizontalAlignment(HorizontalAlignment::Right);
+        Grid::SetColumn(element, 1);
+        row.Children().Append(element);
+        return row;
+    }
+
     UIElement MainWindow::Setting(HubApp const& app, json::JsonObject const& item, std::wstring const& current)
     {
         const HubApp* p = &app;
         const std::wstring section = item.GetNamedString(L"section").c_str(), key = item.GetNamedString(L"key").c_str();
         const std::wstring type = item.GetNamedString(L"type").c_str();
-        const auto label = box_value(item.GetNamedString(L"label"));
         auto save = [this, p, section, key](std::wstring const& v) {
             if (!SaveValue(*p, section, key, v)) {
                 ShowInfoBar(InfoBarSeverity::Warning, L"The setting could not be saved.");
@@ -845,7 +871,7 @@ namespace winrt::PicoHub::implementation
 
         if (type == L"bool") {
             ToggleSwitch ts;
-            ts.Header(label);
+            ts.MinWidth(0);
             ts.IsOn(current == L"true");
             Microsoft::UI::Xaml::Automation::AutomationProperties::SetName(ts, item.GetNamedString(L"label"));
             ts.Toggled([save](IInspectable const& s, RoutedEventArgs const&) { save(s.as<ToggleSwitch>().IsOn() ? L"true" : L"false"); });
@@ -853,7 +879,6 @@ namespace winrt::PicoHub::implementation
         }
         if (type == L"choice") {
             ComboBox cb;
-            cb.Header(label);
             cb.MinWidth(260);
             std::vector<std::wstring> values;
             for (auto const& c : item.GetNamedArray(L"choices")) {
@@ -876,9 +901,7 @@ namespace winrt::PicoHub::implementation
         }
         if (type == L"int") {
             NumberBox nb;
-            nb.Header(label);
             nb.MinWidth(260);
-            nb.HorizontalAlignment(HorizontalAlignment::Left);
             nb.Minimum(item.GetNamedNumber(L"min"));
             nb.Maximum(item.GetNamedNumber(L"max"));
             nb.SpinButtonPlacementMode(NumberBoxSpinButtonPlacementMode::Inline);
@@ -891,9 +914,7 @@ namespace winrt::PicoHub::implementation
         }
 
         TextBox tb;
-        tb.Header(label);
         tb.MinWidth(260);
-        tb.HorizontalAlignment(HorizontalAlignment::Left);
         tb.Text(current);
         const bool color = type == L"color";
         if (color) tb.PlaceholderText(L"#RRGGBB");

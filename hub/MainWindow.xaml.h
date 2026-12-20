@@ -30,10 +30,13 @@ namespace winrt::PicoHub::implementation
                          std::function<void()> retry = {});
         winrt::Microsoft::UI::Xaml::Controls::Grid BuildPageHeader(std::wstring const& title, std::wstring const& subtitle,
                                                                     bool withRefreshButton);
-        winrt::Microsoft::UI::Xaml::Controls::Border BuildStatusPill(std::wstring const& text, StatusKind kind,
+        winrt::Microsoft::UI::Xaml::Controls::Grid BuildStatusLine(std::wstring const& text, StatusKind kind,
                                                                       std::wstring const& automationName);
         ToolRuntimeState GetToolRuntimeState(HubApp const& app, LRESULT status) const;
         int HomeColumns();
+        void QueueShowPage(bool animate);
+        winrt::Microsoft::UI::Xaml::Controls::Grid SettingRow(std::wstring const& label,
+                                                              winrt::Microsoft::UI::Xaml::UIElement const& control);
         void AddCardEntranceAnimation(winrt::Microsoft::UI::Xaml::FrameworkElement const& card, int index) const;
         void RefreshCurrentPage();
         winrt::fire_and_forget RestartExplorerAsync(winrt::Microsoft::UI::Xaml::Controls::Button button);
@@ -52,6 +55,7 @@ namespace winrt::PicoHub::implementation
         bool m_restartingExplorer{ false };
         bool m_reduceMotion{ false };
         bool m_resizing{ false };
+        bool m_closed{ false };
         int m_homeColumns{ 0 };
         std::function<void()> m_infoBarRetry;
         winrt::Microsoft::UI::Xaml::Shapes::Ellipse m_picoStartDot{ nullptr };

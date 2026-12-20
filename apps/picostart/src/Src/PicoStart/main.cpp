@@ -2977,8 +2977,11 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_APP_FILES: {
       std::unique_ptr<std::vector<Result>> files(reinterpret_cast<std::vector<Result>*>(lp));
       if (wp == g.gen) {
-        g.files = std::move(*files);
-        UpdateResults();
+        const bool same = std::ranges::equal(g.files, *files, [](Result const& a, Result const& b) { return a.target == b.target; });
+        if (!same) {  // an identical answer repaints nothing, so the list does not blink
+          g.files = std::move(*files);
+          UpdateResults();
+        }
       }
       return 0;
     }

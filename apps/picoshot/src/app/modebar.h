@@ -28,6 +28,7 @@ struct ModeBar {
     wchar_t labels[kMaxMonitors + 2][48];
     int itemCount;
     int hover;                   // hit id under the cursor, BAR_NONE if none
+    int tipW[4];                 // width of each segment's hover label
     BarColors colors;
 };
 
@@ -43,7 +44,8 @@ void BarOpenMenu(ModeBar* bar, HDC measureDC, const MonitorFrame* frames, int co
 void BarCloseMenu(ModeBar* bar);
 
 int BarHitTest(const ModeBar* bar, POINT p);
-RECT BarExtent(const ModeBar* bar);   // bar plus the open dropdown
+RECT BarExtent(const ModeBar* bar);   // bar plus the open dropdown or the hover label
+RECT BarTip(const ModeBar* bar, const wchar_t** text);   // empty rect when no label shows
 
 // Draws the bar into dc; dc's coordinates are virtual-screen pixels. mode: MODE_* from settings.h.
 // frosted: the panels' backgrounds were already drawn (DrawFrost); only their contents are drawn.

@@ -1,7 +1,8 @@
 #include "app/modebar.h"
 #include "common/settings.h"
 
-static const wchar_t* const kSegLabels[3] = { L"Region", L"Window", L"Fullscreen" };
+// The segments show icons only; these names appear on hover.
+static const wchar_t* const kSegLabels[4] = { L"Region", L"Window", L"Fullscreen", L"Fullscreen options" };
 
 // Windows app theme: HKCU ...\Themes\Personalize AppsUseLightTheme, 0 = dark. Missing = light.
 static bool SystemUsesDark()
@@ -41,7 +42,7 @@ static int S(const ModeBar* bar, int px)
     return MulDiv(px, (int)bar->dpi, 96);
 }
 
-static const int kIcon = 16, kIconGap = 8;   // mode icon size and the space after it, at 100%
+static const int kIcon = 16;   // mode icon size at 100%
 
 // Mode icons, drawn in a sz x sz box at (x, y) in rgb (0xRRGGBB). Line half width hw.
 static void ModeIcon(Canvas* c, int mode, float x, float y, float sz, float hw, DWORD rgb)
@@ -105,10 +106,10 @@ void BarPlace(ModeBar* bar, HDC dc, const MonitorFrame* frames, int count, int m
     bar->monitor = monitor;
     bar->menuOpen = false;
     EnsureFont(bar, frames[monitor].dpi);
-    int pad = S(bar, 14), h = S(bar, 34), arrow = S(bar, 26), inset = S(bar, 3);
-    int w[4];
-    for (int i = 0; i < 3; i++) w[i] = S(bar, kIcon + kIconGap) + TextWidth(dc, bar->font, kSegLabels[i]) + 2 * pad;
-    w[3] = arrow;
+    // Height, padding and corners match the drawing toolbar (toolbar.cpp).
+    int h = S(bar, 32), arrow = S(bar, 26), inset = S(bar, 6);
+    int w[4] = { S(bar, 40), S(bar, 40), S(bar, 40), arrow };
+    for (int i = 0; i < 4; i++) bar->tipW[i] = TextWidth(dc, bar->font, kSegLabels[i]) + 2 * S(bar, 10);
     int total = w[0] + w[1] + w[2] + w[3] + 2 * inset;
     const RECT& m = frames[monitor].rc;
     int x = m.left + (m.right - m.left - total) / 2, y = m.top + S(bar, 16);
@@ -128,7 +129,7 @@ void BarOpenMenu(ModeBar* bar, HDC dc, const MonitorFrame* frames, int count)
         wsprintfW(bar->labels[i + 1], L"Monitor %d    %d \x00D7 %d", i + 1, frames[i].rc.right - frames[i].rc.left,
                   frames[i].rc.bottom - frames[i].rc.top);
     lstrcpyW(bar->labels[count + 1], L"All monitors");
-    int pad = S(bar, 14), ih = S(bar, 32), inset = S(bar, 3), width = 0;
+    int pad = S(bar, 14), ih = S(bar, 32), inset = S(bar, 6), width = 0;
     for (int i = 0; i < bar->itemCount; i++) {
         int tw = TextWidth(dc, bar->font, bar->labels[i]) + 2 * pad;
         if (tw > width) width = tw;
@@ -163,10 +164,22 @@ int BarHitTest(const ModeBar* bar, POINT p)
     return PtInRect(&bar->box, p) ? BAR_BACK : BAR_NONE;
 }
 
+RECT BarTip(const ModeBar* bar, const wchar_t** text)
+{
+    RECT t = {};
+    int i = bar->hover;
+    if (bar->monitor < 0 || bar->menuOpen || i < BAR_REGION || i > BAR_ARROW) return t;
+    int cx = (bar->seg[i].left + bar->seg[i].right) / 2, top = bar->box.bottom + S(bar, 6);
+    SetRect(&t, cx - bar->tipW[i] / 2, top, cx + (bar->tipW[i] + 1) / 2, top + S(bar, 26));
+    if (text) *text = kSegLabels[i];
+    return t;
+}
+
 RECT BarExtent(const ModeBar* bar)
 {
-    RECT r = bar->box;
+    RECT r = bar->box, t = BarTip(bar, nullptr);
     if (bar->menuOpen) UnionRect(&r, &r, &bar->menu);
+    if (!IsRectEmpty(&t)) UnionRect(&r, &r, &t);
     return r;
 }
 
@@ -181,17 +194,22 @@ static void Fill(HDC dc, const RECT& r, COLORREF c, int radius)
     DeleteObject(b);
 }
 
-static void Panel(HDC dc, const RECT& r, const BarColors& c, int radius, bool frosted)
+// Anti-aliased on the canvas, as the toolbar draws; GDI when there is no canvas.
+static void Round(Canvas* cv, HDC dc, const RECT& r, COLORREF c, int radius)
+{
+    if (!cv) return Fill(dc, r, c, 2 * radius);
+    GdiFlush();   // earlier GDI text must land first
+    CanvasRoundRect(cv, (float)r.left, (float)r.top, (float)r.right, (float)r.bottom, (float)radius);
+    CanvasFill(cv, ToRgb(c));
+}
+
+static void Panel(Canvas* cv, HDC dc, const RECT& r, const BarColors& c, int radius, bool frosted)
 {
     if (frosted) return;
-    HBRUSH b = CreateSolidBrush(c.back);
-    HPEN p = CreatePen(PS_SOLID, 1, c.edge);
-    HGDIOBJ ob = SelectObject(dc, b), op = SelectObject(dc, p);
-    RoundRect(dc, r.left, r.top, r.right, r.bottom, radius, radius);
-    SelectObject(dc, op);
-    SelectObject(dc, ob);
-    DeleteObject(p);
-    DeleteObject(b);
+    Round(cv, dc, r, c.edge, radius);
+    RECT in = r;
+    InflateRect(&in, -1, -1);
+    Round(cv, dc, in, c.back, radius - 1);
 }
 
 static void Label(HDC dc, const RECT& r, const wchar_t* s, COLORREF c, UINT align)
@@ -205,31 +223,27 @@ void BarDraw(const ModeBar* bar, HDC dc, int mode, bool frosted, Canvas* cv)
 {
     if (bar->monitor < 0) return;
     const BarColors& c = bar->colors;
-    int radius = S(bar, 12), inner = S(bar, 8);
+    int radius = S(bar, 10), inner = S(bar, 6);
     HGDIOBJ of = SelectObject(dc, bar->font);
     SetBkMode(dc, TRANSPARENT);
 
-    Panel(dc, bar->box, c, radius, frosted);
+    Panel(cv, dc, bar->box, c, radius, frosted);
     for (int i = 0; i < 4; i++) {
         bool selected = (i == BAR_REGION && mode == MODE_REGION) || (i == BAR_WINDOW && mode == MODE_WINDOW) ||
                         (i == BAR_FULLSCREEN && mode == MODE_FULLSCREEN) || (i == BAR_ARROW && bar->menuOpen);
-        if (selected) Fill(dc, bar->seg[i], c.selected, inner);
-        else if (bar->hover == i) Fill(dc, bar->seg[i], c.hover, inner);
+        if (selected) Round(cv, dc, bar->seg[i], c.selected, inner);
+        else if (bar->hover == i) Round(cv, dc, bar->seg[i], c.hover, inner);
         COLORREF tc = selected ? c.selectedText : c.text;
         if (i < 3) {
-            // Icon, then the label to its right; the pair is centered in the segment.
+            // The icon, centered in the segment.
             const RECT& sr = bar->seg[i];
-            int icon = S(bar, kIcon), gap = S(bar, kIconGap);
-            SIZE ts = {};
-            GetTextExtentPoint32W(dc, kSegLabels[i], lstrlenW(kSegLabels[i]), &ts);
-            int x0 = (sr.left + sr.right - (icon + gap + ts.cx)) / 2;
+            int icon = S(bar, kIcon);
+            int x0 = (sr.left + sr.right - icon) / 2;
             if (cv) {
                 GdiFlush();   // the fills above must land before the canvas writes the same pixels
                 float hw = 0.8f * (float)bar->dpi / 96.0f;
                 ModeIcon(cv, i, (float)x0, (float)((sr.top + sr.bottom - icon) / 2), (float)icon, hw, ToRgb(tc));
             }
-            RECT lr = { x0 + icon + gap, sr.top, sr.right, sr.bottom };
-            Label(dc, lr, kSegLabels[i], tc, DT_LEFT);
         } else {
             // A small down-pointing triangle.
             const RECT& r = bar->seg[i];
@@ -245,14 +259,22 @@ void BarDraw(const ModeBar* bar, HDC dc, int mode, bool frosted, Canvas* cv)
     }
 
     if (bar->menuOpen) {
-        Panel(dc, bar->menu, c, radius, frosted);
+        Panel(cv, dc, bar->menu, c, radius, frosted);
         int pad = S(bar, 14);
         for (int i = 0; i < bar->itemCount; i++) {
-            if (bar->hover == BAR_ITEM + i) Fill(dc, bar->items[i], c.hover, inner);
+            if (bar->hover == BAR_ITEM + i) Round(cv, dc, bar->items[i], c.hover, inner);
             RECT t = bar->items[i];
             t.left += pad;
             Label(dc, t, bar->labels[i], c.text, DT_LEFT);
         }
+    }
+    const wchar_t* tipText = nullptr;
+    RECT tip = BarTip(bar, &tipText);
+    if (cv && !IsRectEmpty(&tip)) {
+        GdiFlush();
+        CanvasRoundRect(cv, (float)tip.left, (float)tip.top, (float)tip.right, (float)tip.bottom, (float)S(bar, 5));
+        CanvasFill(cv, 0x000000, 235);
+        Label(dc, tip, tipText, RGB(0xF2, 0xF2, 0xF2), DT_CENTER);
     }
     SelectObject(dc, of);
 }

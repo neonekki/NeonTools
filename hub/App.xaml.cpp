@@ -15,24 +15,47 @@ using namespace Microsoft::UI::Xaml;
 
 std::wstring g_startPage = L"home";   // --page <app id>, from Picod's tray menu
 
+static void LogLine(const char* text)
+{
+    wchar_t path[MAX_PATH] = {};
+    if (!GetTempPathW(MAX_PATH, path) || wcscat_s(path, L"PicoHub.log") != 0) return;
+    HANDLE f = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                           OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return;
+    DWORD written = 0;
+    WriteFile(f, text, (DWORD)strlen(text), &written, nullptr);
+    CloseHandle(f);
+}
+
+// Names the module and offset of a native crash, which XAML's UnhandledException never sees.
+static LONG WINAPI LogCrash(EXCEPTION_POINTERS* p)
+{
+    const void* at = p->ExceptionRecord->ExceptionAddress;
+    HMODULE module = nullptr;
+    char name[MAX_PATH] = "?";
+    if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           static_cast<LPCWSTR>(at), &module))
+        GetModuleFileNameA(module, name, MAX_PATH);
+    char buf[600];
+    sprintf_s(buf, "crash code=0x%08lX in %s +0x%zX\r\n", p->ExceptionRecord->ExceptionCode, name,
+              size_t(static_cast<const char*>(at) - reinterpret_cast<const char*>(module)));
+    LogLine(buf);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
 namespace winrt::PicoHub::implementation
 {
     App::App()
     {
         PicoSetAppId();   // one Task Manager group with the other Pico processes
+        SetUnhandledExceptionFilter(LogCrash);
+        // An error in an event handler is logged and the Hub stays open.
         UnhandledException([](IInspectable const&, UnhandledExceptionEventArgs const& e)
         {
-            wchar_t path[MAX_PATH] = {};
-            if (!GetTempPathW(MAX_PATH, path) || wcscat_s(path, L"PicoHub.log") != 0) return;
-            HANDLE f = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
-                                   OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-            if (f == INVALID_HANDLE_VALUE) return;
             char buf[600];
-            const int n = sprintf_s(buf, "unhandled hr=0x%08X %ls\r\n", (unsigned)e.Exception().value,
-                                    e.Message().c_str());
-            DWORD written = 0;
-            if (n > 0) WriteFile(f, buf, (DWORD)n, &written, nullptr);
-            CloseHandle(f);
+            if (sprintf_s(buf, "unhandled hr=0x%08X %ls\r\n", (unsigned)e.Exception().value, e.Message().c_str()) > 0)
+                LogLine(buf);
+            e.Handled(true);
         });
     }
 

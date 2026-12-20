@@ -403,7 +403,7 @@ static void ComposeRect(OverlayWindow* w, int index, HDC dc, RECT c)
                 GdiFlush();
                 bool dark = ThemeIsDark(g.s->theme);
                 int blurPx = MulDiv(40, (int)g.bar.dpi, 96);
-                float r = (float)(MulDiv(12, (int)g.bar.dpi, 96) / 2);
+                float r = (float)MulDiv(10, (int)g.bar.dpi, 96);
                 DWORD tint = dark ? 0x000000 : 0xF7F7F8, edge = dark ? 0x3A3A3E : 0xC9C9CE;
                 frosted = DrawFrost(&cv, g.bar.box, r, blurPx, tint, FrostAlpha(dark), edge);
                 if (frosted && g.bar.menuOpen)
