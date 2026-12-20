@@ -1208,8 +1208,9 @@ static void SideFor(Page p) {  // Classic: the right column shows on Home and Al
 
 static void UpdateResults() {
   g.results = Search(g.query, g.chip, g.apps, g.files, g.set.used, g.set.settings, g.tasks);
-  // Bar: the web row comes last, below up to 59 matches, so it only showed once few matched. It takes the last row in view.
-  if (const size_t last = size_t(g.set.rows) - 1; Bar() && g.results.size() > last + 1 && g.results.back().kind == Kind::Web)
+  // The web row comes last, below up to 59 matches, so it only showed once few matched. It takes the last row in view.
+  const size_t inView = Bar() ? size_t(g.set.rows) : size_t(std::max(1.f, std::floor((RES_H + 2) / (RROW + 2))));
+  if (const size_t last = inView - 1; g.results.size() > inView && g.results.back().kind == Kind::Web)
     std::rotate(g.results.begin() + last, g.results.end() - 1, g.results.end());
   g.sel = std::clamp(g.sel, 0, std::max(0, int(g.results.size()) - 1));
   Refit();
