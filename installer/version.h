@@ -2,6 +2,6 @@
 // A release is tagged v<PICO_VERSION_STR>.
 #pragma once
 #define PICO_VERSION_MAJOR 0
-#define PICO_VERSION_MINOR 3
-#define PICO_VERSION_PATCH 2
-#define PICO_VERSION_STR "0.3.2"
+#define PICO_VERSION_MINOR 4
+#define PICO_VERSION_PATCH 0
+#define PICO_VERSION_STR "0.4.0"
