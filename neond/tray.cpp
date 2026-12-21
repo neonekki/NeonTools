@@ -38,7 +38,8 @@ void TrayAdd(HWND hwnd)
     nid.uCallbackMessage = WM_NEONSNIP_TRAY;
     nid.hIcon = IconFor(g_state);
     lstrcpynW(nid.szTip, g_tip, ARRAYSIZE(nid.szTip));
-    g_added = Shell_NotifyIconW(NIM_ADD, &nid) != FALSE;
+    // TaskbarCreated also comes when the DPI changes; the icon is still there then and NIM_ADD fails.
+    g_added = Shell_NotifyIconW(NIM_ADD, &nid) || Shell_NotifyIconW(NIM_MODIFY, &nid);
 }
 
 void TrayRemove(HWND hwnd)

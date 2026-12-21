@@ -91,7 +91,7 @@ This builds every app, runs NeonStart's self-check and NeonSnip's unit tests, co
 
 - Alpha: features and settings are still moving, and settings keys can change between releases.
 - Tested on Windows 11 build 26300 and on stock Windows 11. Other builds may behave differently, especially NeonStart's Start button handling.
-- There is no auto-updater yet. The Hub's update check finds nothing yet; watch the releases page.
+- The Hub looks for a new release on GitHub each time it opens and offers to install it. 0.6.2 and older cannot find updates: install 0.7.0 by hand once.
 - Never close or kill Explorer's "Critical Error" dialog by hand. Windows may sign you out or restart.
 
 ## Credits and origin

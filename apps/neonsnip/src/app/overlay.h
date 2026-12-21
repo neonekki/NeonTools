@@ -14,8 +14,9 @@
 //   R, W, F           the three mode buttons
 //
 // With a finished selection the toolbar appears and the selection gets 8 handles; dragging
-// a handle resizes the selection, which is the crop. Inside the selection:
-//   Pen, Rectangle, Arrow   drag to draw
+// a handle resizes the selection, which is the crop. The arrow keys move it by 1 px;
+// Shift+arrows move its right and bottom edges. Inside the selection:
+//   Pen, Rectangle, Arrow   drag to draw; Shift makes a square, or snaps the arrow to 45 degrees
 //   Text              click to place, type, Enter or a click elsewhere commits,
 //                     Shift+Enter starts a line, Esc drops the text
 //   Select            click a shape to pick it, drag to move, drag its handles to resize,

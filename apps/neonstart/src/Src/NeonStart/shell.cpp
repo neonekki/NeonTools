@@ -7,11 +7,28 @@
 #define SECURITY_WIN32
 #include <security.h>
 #include <algorithm>
+#include <cmath>
 #include <map>
 
 using namespace winrt;
 
-std::vector<Entry> LoadApps(std::vector<Entry> const& old, int iconPx) {
+// Search's frequency bonus for each app: 60 per doubling of the run count, less when the last run is a week or a month old.
+static void Weigh(std::vector<Entry>& apps, uint64_t since) {
+  auto lower = [](std::wstring s) { return CharLowerBuffW(s.data(), DWORD(s.size())), s; };
+  std::map<std::wstring, Usage> seen;
+  for (auto& u : LoadUsage()) seen[lower(u.id)] = u;
+  FILETIME ft;
+  GetSystemTimeAsFileTime(&ft);
+  const uint64_t now = uint64_t(ft.dwHighDateTime) << 32 | ft.dwLowDateTime, day = 864'000'000'000;
+  constexpr size_t prefix = std::wstring_view(L"shell:AppsFolder\\").size();
+  for (auto& e : apps)
+    if (auto u = seen.find(lower(e.target.substr(prefix))); u != seen.end() && u->second.time > since) {
+      const uint64_t age = now > u->second.time ? (now - u->second.time) / day : 0;
+      e.use = int(std::min(300., 60 * std::log2(1. + u->second.count)) * (age <= 7 ? 1 : age <= 30 ? .6 : .25));
+    }
+}
+
+std::vector<Entry> LoadApps(std::vector<Entry> const& old, int iconPx, uint64_t since) {
   auto wic = create_instance<IWICImagingFactory>(CLSID_WICImagingFactory);
   std::map<std::wstring, Bitmap> known;
   for (auto& e : old) known[e.target] = e.icon;
@@ -43,6 +60,7 @@ std::vector<Entry> LoadApps(std::vector<Entry> const& old, int iconPx) {
     return CompareStringEx(LOCALE_NAME_USER_DEFAULT, LINGUISTIC_IGNORECASE, a.name.c_str(), -1, b.name.c_str(), -1, nullptr, nullptr, 0) ==
            CSTR_LESS_THAN;
   });
+  Weigh(apps, since);
   return apps;
 }
 
@@ -98,7 +116,8 @@ static void Index(std::vector<Node> const& nodes, std::map<std::wstring, Entry c
 }
 
 // Adds dir's shortcuts and folders to `into`. A folder already there from the other Programs folder takes the contents of both.
-static void Walk(std::wstring const& dir, std::vector<Node>& into, IWICImagingFactory* wic, int px, std::map<std::wstring, Entry const*> const& known) {
+static void Walk(std::wstring const& dir, std::vector<Node>& into, IWICImagingFactory* wic, int px, std::map<std::wstring, Entry const*> const& known,
+                 std::map<std::wstring_view, Entry const*> const& byName) {
   WIN32_FIND_DATAW fd;
   HANDLE find = FindFirstFileW((dir + L"\\*").c_str(), &fd);
   if (find == INVALID_HANDLE_VALUE) return;
@@ -135,9 +154,10 @@ static void Walk(std::wstring const& dir, std::vector<Node>& into, IWICImagingFa
     Node* node = same != into.end() ? &*same : nullptr;
     if (!node) {
       node = &into.emplace_back(Node{{label, path}, {}, folder});
-      node->e.icon = cached ? k->second->icon : IconOf(wic, item.get(), px);
+      const auto a = folder ? byName.end() : byName.find(label);  // All apps has this icon already: 1 bitmap for both lists
+      node->e.icon = cached ? k->second->icon : a != byName.end() && a->second && a->second->icon ? a->second->icon : IconOf(wic, item.get(), px);
     }
-    if (folder) Walk(path, node->kids, wic, px, known);
+    if (folder) Walk(path, node->kids, wic, px, known, byName);
   } while (FindNextFileW(find, &fd));
   FindClose(find);
 }
@@ -152,10 +172,13 @@ std::vector<Node> LoadPrograms(std::vector<Node> const& old, std::vector<Entry> 
   auto wic = create_instance<IWICImagingFactory>(CLSID_WICImagingFactory);
   std::map<std::wstring, Entry const*> known;
   Index(old, known);
+  std::map<std::wstring_view, Entry const*> byName;  // null: two apps share the name
+  for (auto& a : apps)
+    if (auto [it, added] = byName.try_emplace(a.name, &a); !added) it->second = nullptr;
   std::vector<Node> tree;
   for (auto id : {&FOLDERID_Programs, &FOLDERID_CommonPrograms}) {
     PWSTR dir = nullptr;
-    if (SUCCEEDED(SHGetKnownFolderPath(*id, 0, nullptr, &dir))) Walk(dir, tree, wic.get(), iconPx, known);
+    if (SUCCEEDED(SHGetKnownFolderPath(*id, 0, nullptr, &dir))) Walk(dir, tree, wic.get(), iconPx, known, byName);
     CoTaskMemFree(dir);
   }
   for (auto& a : apps)  // Store apps have no shortcut file

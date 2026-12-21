@@ -129,8 +129,8 @@ static void StartPressed(wchar_t const* via) {
   g_lastStart = now, g_lastVia = via;
   if (now - g_downAt > 1000) g_down = nullptr;  // an older taskbar press says nothing about this one
   const bool open = g_down ? g_openAtDown : MenuOpen();
-  LOG(L"Start button via %s, menu was %s", via, open ? L"open" : L"closed");
   Toggle(g_down ? g_down : FindWindowW(L"Shell_TrayWnd", nullptr), open ? 2 : 0);
+  LOG(L"Start button via %s, menu was %s", via, open ? L"open" : L"closed");
   g_down = nullptr;
 }
 
@@ -213,8 +213,8 @@ static LRESULT CALLBACK ProgmanHook(int code, WPARAM wp, LPARAM lp) {
     MSG* m = reinterpret_cast<MSG*>(lp);
     if (m->message == WM_SYSCOMMAND && (m->wParam & 0xfff0) == SC_TASKLIST) {  // the Win key or Ctrl+Esc
       m->message = WM_NULL;
-      LOG(L"Win key");
       Toggle(FindWindowW(L"Shell_TrayWnd", nullptr), 1);
+      LOG(L"Win key");
     } else if (m->message == kStartClick && m->hwnd == GetShellWindow()) {  // the Start button, by mouse, touch, pen or keyboard
       m->message = WM_NULL;
       StartPressed(L"Progman message");

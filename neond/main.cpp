@@ -45,11 +45,13 @@ struct DaemonState {
     UINT openStartMsg;   // NEOND_OPEN_START_MESSAGE from NeonHook.dll
     int startCrashes;    // NeonStart crashes in the last minute
     ULONGLONG firstCrash;
+    bool applyPending;   // kTaskbarApplyTimer is running
 };
 static DaemonState g;
 
 static const wchar_t kTitle[] = L"NeonTools";
 static const UINT_PTR kStartRetryTimer = 1;
+static const UINT_PTR kTaskbarApplyTimer = 2;
 
 // ---- helpers ----
 
@@ -360,8 +362,8 @@ static void CloseStart()
 
 static void Restart()
 {
+    HotkeyDisarm(g.hwnd);   // before the wait: a blocked keyboard hook delays every key in the session
     CloseStart();
-    HotkeyDisarm(g.hwnd);
     TrayRemove(g.hwnd);
     CloseHandle(g.instanceMutex);   // the new instance must be able to take it
     g.instanceMutex = nullptr;
@@ -386,9 +388,28 @@ static bool HubPresent()
     return GetFileAttributesW(exe) != INVALID_FILE_ATTRIBUTES;
 }
 
+// Brings an open Hub forward. Starting a second one would load all of WinUI only to do the same.
+static bool FocusHub()
+{
+    HWND w = FindWindowW(L"WinUIDesktopWin32WindowClass", L"NeonTools Hub");
+    if (!w) return false;
+    DWORD pid = 0, n = MAX_PATH;
+    GetWindowThreadProcessId(w, &pid);
+    HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!p) return false;
+    wchar_t exe[MAX_PATH];
+    const bool known = QueryFullProcessImageNameW(p, 0, exe, &n) != FALSE;
+    CloseHandle(p);
+    const wchar_t* name = known ? wcsrchr(exe, L'\\') : nullptr;
+    if (!name || lstrcmpiW(name + 1, L"NeonTools.exe")) return false;
+    if (IsIconic(w)) ShowWindow(w, SW_RESTORE);
+    return SetForegroundWindow(w) != FALSE;
+}
+
 // page: null for Home, or an app id (neonstart, neonsnip, neonbar)
 static void OpenHub(const wchar_t* page = nullptr)
 {
+    if (!page && FocusHub()) return;
     wchar_t exe[MAX_PATH], cmd[MAX_PATH + 40];
     StringCchPrintfW(exe, _countof(exe), L"%s\\Hub\\NeonTools.exe", PathExeDir());
     StringCchPrintfW(cmd, _countof(cmd), page ? L"\"%s\" --page %s" : L"\"%s\"", exe, page);
@@ -439,7 +460,7 @@ static void OnTrayMenu()
     case IDM_HUB: OpenHub(); break;
     case IDM_CAPTURE: Trigger(); break;
     case IDM_RESTART: Restart(); return;
-    case IDM_QUIT: CloseStart(); DestroyWindow(g.hwnd); return;
+    case IDM_QUIT: HotkeyDisarm(g.hwnd); CloseStart(); DestroyWindow(g.hwnd); return;
     }
     TrimWorkingSet();   // the menu pulls in some pages; give them back
 }
@@ -472,7 +493,9 @@ static LRESULT HandleCommand(WPARAM cmd)
     case NEOND_CMD_START_SETTINGS: return AppsStartCommand(2) ? 1 : 0;
     case NEOND_CMD_TASKBAR_ON: SetTaskbar(true); return 1;
     case NEOND_CMD_TASKBAR_OFF: SetTaskbar(false); return 1;
-    case NEOND_CMD_TASKBAR_APPLY: if (AppsTaskbarEnabled()) AppsTaskbarRun(L"--apply"); return 1;
+    case NEOND_CMD_TASKBAR_APPLY:   // a held spin button in the Hub sends many: one run per 150 ms
+        if (!g.applyPending) g.applyPending = SetTimer(g.hwnd, kTaskbarApplyTimer, 150, nullptr) != 0;
+        return 1;
     case NEONSNIP_CMD_GET_VERSION:
         return (NEONSNIP_VERSION_MAJOR << 16) | (NEONSNIP_VERSION_MINOR << 8) | NEONSNIP_VERSION_PATCH;
     case NEONSNIP_CMD_INTERNAL_ALREADY_RUNNING:
@@ -516,6 +539,10 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (wp == kStartRetryTimer) {
             KillTimer(hwnd, kStartRetryTimer);
             if (AppsStartEnabled()) AppsStartLaunch(L"");
+        } else if (wp == kTaskbarApplyTimer) {
+            KillTimer(hwnd, kTaskbarApplyTimer);
+            g.applyPending = false;
+            if (AppsTaskbarEnabled()) AppsTaskbarRun(L"--apply");
         }
         return 0;
     case WM_HOTKEY:

@@ -27,7 +27,7 @@ namespace winrt::NeonHub::implementation
         void UpdateTitleBarInsets();
         void UpdateNavigationIndicators(LRESULT status);
         void ShowInfoBar(winrt::Microsoft::UI::Xaml::Controls::InfoBarSeverity severity, std::wstring const& text,
-                         std::function<void()> retry = {});
+                         std::function<void()> retry = {}, std::wstring const& label = L"Retry");
         winrt::Microsoft::UI::Xaml::Controls::Grid BuildPageHeader(std::wstring const& title, std::wstring const& subtitle,
                                                                     bool withRefreshButton);
         winrt::Microsoft::UI::Xaml::Controls::Grid BuildStatusLine(std::wstring const& text, StatusKind kind,
@@ -43,21 +43,22 @@ namespace winrt::NeonHub::implementation
         void SetRestartButtonVisualState(winrt::Microsoft::UI::Xaml::Controls::Button const& button, bool restarting);
         void AddExplorerCard(winrt::Microsoft::UI::Xaml::Controls::Panel const& body);
         void ShowPage(std::wstring const& id);
-        void ShowHome();
+        void ShowHome(LRESULT status);
         void ShowApp(HubApp const& app);
         void ShowAbout();
+        winrt::fire_and_forget AnnounceUpdate();
         winrt::fire_and_forget CheckUpdates(winrt::Microsoft::UI::Xaml::Controls::TextBlock status);
         winrt::Microsoft::UI::Xaml::UIElement EnabledSwitch(HubApp const& app);
         winrt::Microsoft::UI::Xaml::UIElement Setting(HubApp const& app, winrt::Windows::Data::Json::JsonObject const& item,
                                                       std::wstring const& current);
         std::wstring m_page;
-        bool m_refreshing{ false };
         bool m_restartingExplorer{ false };
         bool m_reduceMotion{ false };
         bool m_resizing{ false };
         bool m_closed{ false };
         int m_homeColumns{ 0 };
         std::function<void()> m_infoBarRetry;
+        winrt::Microsoft::UI::Xaml::Controls::TextBlock m_updateStatus{ nullptr };   // on the About page
         winrt::Microsoft::UI::Xaml::Shapes::Ellipse m_neonStartDot{ nullptr };
         winrt::Microsoft::UI::Xaml::Shapes::Ellipse m_neonSnipDot{ nullptr };
         winrt::Microsoft::UI::Xaml::Shapes::Ellipse m_neonBarDot{ nullptr };

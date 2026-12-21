@@ -82,3 +82,5 @@ RECT TextCaretRect(const Shape* s);
 // Shared geometry helpers for tools.
 float DistToSegment(float px, float py, float x0, float y0, float x1, float y1);
 RECT InflatedBox(const POINT* pts, int n, int pad);
+// p moved so that from..p is horizontal, vertical or diagonal; with square, the diagonal of a square.
+POINT SnapPoint(POINT from, POINT p, bool square);

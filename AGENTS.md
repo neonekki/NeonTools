@@ -46,7 +46,7 @@ Tests outside the root build: `apps/neonbar/tests/settings_test.cpp` and `apps/n
 - Never run two hotkey owners or two copies of an explorer hook at once.
 - NeonStart must not depend on WSearch or StartMenuExperienceHost.
 - Versions: suite and Hub in `installer/version.h`; NeonSnip and Neond in `apps/neonsnip/CMakeLists.txt`; NeonStart in both `NeonStart.rc` and `neonlog.h`; NeonBar in `TaskbarLite.rc`.
-- A release (mark it as a pre-release while alpha): bump `installer/version.h` and each changed app's version, run `build.cmd`, publish `out\NeonToolsSetup.exe` and `out\SHA256SUMS.txt` as release `v<version>` of the `neonekki/NeonTools` repo. The Hub's update check reads `neonekki/NeonTools-releases`, which does not exist yet, so it reports no update.
+- A release (mark it as a pre-release while alpha): bump `installer/version.h` and each changed app's version, run `build.cmd`, publish `out\NeonToolsSetup.exe` and `out\SHA256SUMS.txt` as release `v<version>` of the `neonekki/NeonTools` repo. The Hub's updater reads that repo's release list (pre-releases included), shows the release text, and installs `NeonToolsSetup.exe` only when it matches `SHA256SUMS.txt`: every release needs both files under those names.
 - Source is public at `github.com/neonekki/NeonTools`.
 - A new setting needs a line in the app's `settings.schema.json`, or the Hub does not show it.
 - Each app's on/off switch is `[general] enabled` in its own settings.ini. Neond reads those; it keeps no list of its own.

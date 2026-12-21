@@ -1,5 +1,6 @@
 #include "tools/tool.h"
 #include <math.h>
+#include <stdlib.h>
 
 static void* Grow(void* p, int bytes)
 {
@@ -109,4 +110,16 @@ RECT InflatedBox(const POINT* pts, int n, int pad)
     r.right++;   // right and bottom exclusive
     r.bottom++;
     return r;
+}
+
+POINT SnapPoint(POINT from, POINT p, bool square)
+{
+    int dx = p.x - from.x, dy = p.y - from.y, ax = abs(dx), ay = abs(dy);
+    int side = ax > ay ? ax : ay;
+    if (!square) {
+        if (ay * 1000LL < ax * 414LL) return POINT{ p.x, from.y };   // tan 22.5 degrees: halfway to the diagonal
+        if (ax * 1000LL < ay * 414LL) return POINT{ from.x, p.y };
+        side = (ax + ay) / 2;   // the point of the diagonal nearest to p
+    }
+    return POINT{ from.x + (dx < 0 ? -side : side), from.y + (dy < 0 ? -side : side) };
 }

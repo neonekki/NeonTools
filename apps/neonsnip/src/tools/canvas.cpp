@@ -56,9 +56,18 @@ void CanvasSegment(Canvas* c, float x0, float y0, float x1, float y1, float hw)
     if (!Range(c, Minf(x0, x1) - pad, Minf(y0, y1) - pad, Maxf(x0, x1) + pad, Maxf(y0, y1) + pad, &r)) return;
     float dx = x1 - x0, dy = y1 - y0, len2 = dx * dx + dy * dy;
     float inv = len2 > 0.0f ? 1.0f / len2 : 0.0f;
+    bool narrow = fabsf(dy) > 0.01f;
+    float reach = narrow ? pad * sqrtf(len2) / fabsf(dy) + 1.0f : 0.0f;
     for (int y = r.top; y < r.bottom; y++) {
         float py = y + 0.5f - y0;
-        for (int x = r.left; x < r.right; x++) {
+        // Only the pixels near the endless line through both ends can be covered.
+        int xl = r.left, xr = r.right;
+        if (narrow) {
+            float mid = x0 + py * dx / dy;
+            xl = (int)Minf(Maxf(floorf(mid - reach), (float)xl), (float)xr);
+            xr = (int)Maxf(Minf(ceilf(mid + reach), (float)xr), (float)xl);
+        }
+        for (int x = xl; x < xr; x++) {
             float px = x + 0.5f - x0;
             float t = Clamp01((px * dx + py * dy) * inv);
             float ex = px - t * dx, ey = py - t * dy;
@@ -147,14 +156,25 @@ void CanvasRectStroke(Canvas* c, float l, float t, float r, float b, float hw)
     bool hollow = ir > il && ib > it;
     RECT rr;
     if (!Range(c, ol, ot, orr, ob, &rr)) return;
+    int holeL = (int)Maxf(ceilf(il), (float)rr.left), holeR = (int)floorf(ir);
     for (int y = rr.top; y < rr.bottom; y++) {
         float oy = Span(y, ot, ob), iy = hollow ? Span(y, it, ib) : 0.0f;
+        bool hole = iy == 1.0f && holeR > holeL;
         for (int x = rr.left; x < rr.right; x++) {
+            if (hole && x == holeL) {   // nothing is drawn between the two sides
+                x = holeR - 1;
+                continue;
+            }
             float cov = Span(x, ol, orr) * oy;
             if (hollow) cov -= Span(x, il, ir) * iy;
             if (cov > 0.0f) Put(c, x, y, cov);
         }
     }
+}
+
+static inline bool Empty8(const BYTE* m)
+{
+    return *(const UNALIGNED unsigned long long*)m == 0;
 }
 
 void CanvasFill(Canvas* c, DWORD rgb, int alpha)
@@ -167,7 +187,10 @@ void CanvasFill(Canvas* c, DWORD rgb, int alpha)
         DWORD* d = &c->px[(y - c->oy) * c->stride + (u.left - c->ox)];
         for (int x = u.left; x < u.right; x++, m++, d++) {
             int v = *m;
-            if (!v) continue;
+            if (!v) {
+                if (u.right - x >= 8 && Empty8(m)) x += 7, m += 7, d += 7;
+                continue;
+            }
             *m = 0;
             int a = (v * alpha + 127) / 255, na = 255 - a;
             DWORD p = *d;
@@ -192,7 +215,10 @@ void CanvasFillImage(Canvas* c, const DWORD* img, const RECT& imgRect)
         bool rowIn = y >= imgRect.top && y < imgRect.bottom;
         for (int x = u.left; x < u.right; x++, m++, d++) {
             int v = *m;
-            if (!v) continue;
+            if (!v) {
+                if (u.right - x >= 8 && Empty8(m)) x += 7, m += 7, d += 7;
+                continue;
+            }
             *m = 0;
             if (!rowIn || x < imgRect.left || x >= imgRect.right) continue;
             DWORD s = img[(SIZE_T)(y - imgRect.top) * iw + (x - imgRect.left)];

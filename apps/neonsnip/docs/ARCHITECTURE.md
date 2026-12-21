@@ -220,7 +220,8 @@ The dropdown lists `Current monitor`, `Monitor n    W × H` for each monitor in 
 | Click without a drag in Region mode | Clears the selection |
 | Press outside a finished selection | Starts a new selection, as without one. Annotations stay |
 | Drag a selection edge or corner | Resizes the selection: the crop. Each edge is grabbable along its whole length, 10 px outside to 5 px inside (scaled); corners reach 12 px along their edges and win over edges. A resized window or monitor selection becomes Region |
-| Pen, Rectangle, Arrow: drag inside the selection | Draws the shape |
+| Arrow keys; Shift+arrow keys | Move the selection by 1 px; move its right edge (Left, Right) or bottom edge (Up, Down) by 1 px. A window or monitor selection becomes Region |
+| Pen, Rectangle, Arrow: drag inside the selection | Draws the shape. Shift while dragging makes a rectangle a square and snaps an arrow to steps of 45 degrees |
 | Text: click inside the selection | Places text. Typing adds to it, Shift+Enter starts a line, Backspace deletes. Enter or a click elsewhere commits; Esc drops it |
 | Select: click a shape, drag | Picks it and moves it. Rectangles have 4 corner handles, arrows 2 end handles |
 | Delete or Backspace | Deletes the picked shape |

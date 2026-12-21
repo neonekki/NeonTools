@@ -249,8 +249,8 @@ bool IniSet(IniDoc* doc, const wchar_t* section, const wchar_t* key, const wchar
     Find(doc, section, key, &r);
 
     if (r.keyFound) {
-        wchar_t buf[1100];
-        if (vlen > 1024) return false;
+        wchar_t buf[2100];
+        if (vlen > 2047) return false;
         lstrcpyW(buf, value);
         int n = vlen;
         // An empty old value sits right before its comment: keep a space so the comment stays a comment.
@@ -259,8 +259,8 @@ bool IniSet(IniDoc* doc, const wchar_t* section, const wchar_t* key, const wchar
     }
 
     const wchar_t* br = LineBreak(doc);
-    wchar_t buf[1400];
-    if (vlen > 1024 || lstrlenW(key) > 120 || lstrlenW(section) > 120) return false;
+    wchar_t buf[2400];
+    if (vlen > 2047 || lstrlenW(key) > 120 || lstrlenW(section) > 120) return false;
     buf[0] = 0;
     int at = r.insertPos;
     bool needBreak = at > 0 && doc->text[at - 1] != L'\n';

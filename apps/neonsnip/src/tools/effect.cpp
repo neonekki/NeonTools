@@ -5,6 +5,7 @@ namespace {
 
 struct Entry {
     const PixelSource* src;
+    const void* owner;
     RECT r;
     POINT grid;
     int mode, strength;
@@ -100,13 +101,13 @@ bool EffectApply(DWORD* px, int w, int h, int mode, int strength, int gx, int gy
     return true;
 }
 
-const DWORD* EffectGet(const PixelSource* src, RECT r, POINT grid, int mode, int strength)
+const DWORD* EffectGet(const PixelSource* src, RECT r, POINT grid, int mode, int strength, const void* owner)
 {
     int w = r.right - r.left, h = r.bottom - r.top;
     if (!src || w <= 0 || h <= 0) return nullptr;
     g_clock++;
     unsigned long long rev = src->Revision();
-    Entry* slot = nullptr;
+    Entry *slot = nullptr, *mine = nullptr;
     for (Entry& e : g_cache) {
         if (e.busy) continue;
         if (e.px && e.src == src && e.rev == rev && EqualRect(&e.r, &r) && e.grid.x == grid.x &&
@@ -114,9 +115,11 @@ const DWORD* EffectGet(const PixelSource* src, RECT r, POINT grid, int mode, int
             e.stamp = g_clock;
             return e.px;
         }
+        if (owner && e.owner == owner && e.src == src) mine = &e;
         if (!slot || (slot->px && (!e.px || e.stamp < slot->stamp))) slot = &e;   // a free slot wins, else the oldest
     }
     if (!slot) return nullptr;   // every entry is filling a blur under this one
+    if (mine) slot = mine;
     SIZE_T need = (SIZE_T)w * h;
     if (slot->cap < need) {
         if (slot->px) HeapFree(GetProcessHeap(), 0, slot->px);
@@ -129,6 +132,7 @@ const DWORD* EffectGet(const PixelSource* src, RECT r, POINT grid, int mode, int
     src->Read(r, slot->px);
     slot->busy = false;
     slot->src = src;
+    slot->owner = owner;
     slot->rev = rev;
     slot->r = r;
     slot->grid = grid;

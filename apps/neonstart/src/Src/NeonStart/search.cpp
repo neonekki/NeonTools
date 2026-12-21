@@ -101,17 +101,70 @@ static std::pair<std::wstring, std::wstring> SplitCommand(std::wstring_view q) {
   return {std::wstring(q.substr(0, sp)), std::wstring(q.substr(sp + 1))};
 }
 
-static bool IsCommand(std::wstring_view q) {  // first word is a program on PATH: cmd, regedit, services.msc
-  static std::wstring last;  // main thread only; a miss walks all of PATH three times, about 3 ms
-  static bool answer = false;
+// Hashes of the program names on PATH, made by the load thread: SearchPathW took 3 ms of the UI thread for each letter typed.
+static struct {
+  std::mutex lock;
+  std::vector<size_t> names;  // sorted
+} s_commands;
+static size_t Stem(std::wstring name) {
+  CharLowerBuffW(name.data(), DWORD(name.size()));
+  if (name.ends_with(L".exe") || name.ends_with(L".msc") || name.ends_with(L".cpl")) name.resize(name.size() - 4);
+  return std::hash<std::wstring>{}(name);
+}
+void LoadCommands() {
+  std::wstring path(32767, L'\0');
+  path.resize(GetEnvironmentVariableW(L"PATH", path.data(), DWORD(path.size())));
+  wchar_t dir[MAX_PATH];
+  if (GetSystemDirectoryW(dir, MAX_PATH)) path = std::wstring(dir) + L";" + path;
+  if (GetWindowsDirectoryW(dir, MAX_PATH)) path = std::wstring(dir) + L";" + path;
+  std::vector<size_t> names;
+  for (size_t i = 0; i < path.size();) {
+    const size_t end = std::min(path.find(L';', i), path.size());
+    std::wstring in = path.substr(i, end - i);
+    i = end + 1;
+    std::erase(in, L'"');
+    if (in.empty()) continue;
+    for (auto ext : {L"\\*.exe", L"\\*.msc", L"\\*.cpl"}) {
+      WIN32_FIND_DATAW fd;
+      HANDLE h = FindFirstFileExW((in + ext).c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
+      if (h == INVALID_HANDLE_VALUE) continue;
+      do names.push_back(Stem(fd.cFileName));
+      while (FindNextFileW(h, &fd));
+      FindClose(h);
+    }
+  }
+  std::ranges::sort(names);
+  names.erase(std::unique(names.begin(), names.end()), names.end());
+  names.shrink_to_fit();
+  std::lock_guard l(s_commands.lock);
+  s_commands.names = std::move(names);
+}
+
+static std::wstring Lower(std::wstring_view s);
+enum class Cmd { None, Console, Program };  // Console: prints and exits when started alone (git, env, clip)
+static Cmd IsCommand(std::wstring_view q) {  // first word is a program on PATH: cmd, regedit, services.msc
+  static std::wstring last;  // main thread only
+  static Cmd answer = Cmd::None;
   auto file = SplitCommand(q).first;
   if (file == last) return answer;
   last = std::move(file);
-  answer = false;
+  answer = Cmd::None;
+  const size_t dot = last.rfind(L'.');
+  const std::wstring ext = dot == last.npos ? L"" : Lower(std::wstring_view(last).substr(dot));
+  // A plain name: PATH is only walked when the list of its programs has it. The list lacks the likes of npm.cmd and more.com.
+  if (last.find_first_of(L"\\/") == last.npos && (ext.empty() || ext == L".exe" || ext == L".msc" || ext == L".cpl")) {
+    std::lock_guard l(s_commands.lock);
+    if (!s_commands.names.empty() && !std::ranges::binary_search(s_commands.names, Stem(last))) return answer;
+  }
   wchar_t found[MAX_PATH];
   for (wchar_t const* ext : {L".exe", L".msc", L".cpl"})
-    if (SearchPathW(nullptr, last.c_str(), ext, MAX_PATH, found, nullptr)) return answer = true;
-  return false;
+    if (const DWORD n = SearchPathW(nullptr, last.c_str(), ext, MAX_PATH, found, nullptr); n && n < MAX_PATH) {
+      for (auto shell : {L"cmd", L"powershell", L"pwsh", L"wsl", L"diskpart"})  // console programs people do open alone
+        if (!_wcsicmp(last.c_str(), shell)) return answer = Cmd::Program;
+      const DWORD_PTR type = SHGetFileInfoW(found, 0, nullptr, 0, SHGFI_EXETYPE);  // the high word is 0 for a console program
+      return answer = LOWORD(type) == 0x4550 && !HIWORD(type) ? Cmd::Console : Cmd::Program;
+    }
+  return Cmd::None;
 }
 
 // ---- Windows settings: names, extra search words and ms-settings: pages
@@ -221,6 +274,7 @@ static struct {
   bool folders = true, commands = true, actions = true;
   int web = 0;
   std::vector<std::wstring> hide, dirs;
+  unsigned version = 0;  // raised by each change, so the file worker drops hits found under the old options
 } s_opt;
 
 static std::vector<std::wstring> SplitList(std::wstring_view s) {
@@ -240,11 +294,13 @@ void SetSearchOptions(Settings const& s) {
   std::lock_guard l(s_opt.lock);
   s_opt.folders = s.folders, s_opt.commands = s.commands, s_opt.actions = s.actions;
   s_opt.web = s.web >= 0 && s.web < int(std::size(kWebEngines)) ? s.web : 0;
+  ++s_opt.version;
   s_opt.hide = SplitList(s.hide), s_opt.dirs = SplitList(s.locations);
 }
 
 static bool Hidden(std::wstring_view name) {  // matches a hide pattern such as *.log; main thread and worker both call it
   std::lock_guard l(s_opt.lock);
+  if (s_opt.hide.empty()) return false;
   const std::wstring n(name);
   for (auto& p : s_opt.hide)
     if (PathMatchSpecW(n.c_str(), p.c_str())) return true;
@@ -281,7 +337,12 @@ static int PowerMatch(PowerWord const& w, std::wstring_view lq) {  // 0 a whole 
 
 static std::wstring Lower(std::wstring_view s) {
   std::wstring out(s);
-  if (!out.empty()) LCMapStringEx(LOCALE_NAME_USER_DEFAULT, LCMAP_LOWERCASE, s.data(), int(s.size()), out.data(), int(out.size()), nullptr, nullptr, 0);
+  bool ascii = true;  // nearly every name: skips the locale tables
+  for (wchar_t& c : out) {
+    if (c >= 128) ascii = false;
+    else if (c >= L'A' && c <= L'Z') c += 32;
+  }
+  if (!ascii) LCMapStringEx(LOCALE_NAME_USER_DEFAULT, LCMAP_LOWERCASE, s.data(), int(s.size()), out.data(), int(out.size()), nullptr, nullptr, 0);
   return out;
 }
 
@@ -315,6 +376,40 @@ bool NameMatches(std::wstring_view name, std::wstring_view query) {
   size_t at;
   const size_t a = query.find_first_not_of(L' '), b = query.find_last_not_of(L' ');
   return a != query.npos && Match(name, Lower(query.substr(a, b - a + 1)), &at) >= 0;
+}
+
+// One typo away from the start of a word: a wrong, missing, extra or swapped letter after the first ("discrod", "thorum").
+static bool Typo(std::wstring_view name, std::wstring_view q) {
+  if (q.size() < 4) return false;
+  const std::wstring low = Lower(name);
+  for (size_t w = 0; w < low.size(); ++w) {
+    if (!iswalnum(low[w]) || (w && iswalnum(low[w - 1]))) continue;
+    const std::wstring_view n = std::wstring_view(low).substr(w);
+    size_t i = 0;
+    while (i < q.size() && i < n.size() && q[i] == n[i]) ++i;
+    if (!i || i == q.size() || i == n.size()) continue;
+    const auto a = q.substr(i), b = n.substr(i);
+    if (b.substr(1).starts_with(a)) return true;  // a letter is missing
+    if (a.size() == 1 && q.size() < 6) continue;  // only the last letter is off: "docu" is not a mistyped "docker"
+    if (b.substr(1).starts_with(a.substr(1)) || b.starts_with(a.substr(1)) ||
+        (a.size() > 1 && b.size() > 1 && a[0] == b[1] && a[1] == b[0] && b.substr(2).starts_with(a.substr(2))))
+      return true;
+  }
+  return false;
+}
+
+// Uninstallers, manuals and web links that installers leave in the Start menu. They rank low until their own word is typed.
+static bool Clutter(Entry const& e, std::wstring_view lq) {
+  const std::wstring n = Lower(e.name), file = Lower(e.target);
+  for (auto ext : {L".html", L".htm", L".chm", L".txt", L".pdf"})
+    if (file.ends_with(ext)) return true;
+  for (std::wstring_view word : {L"uninstall", L"help", L"documentation", L"docs", L"manual", L"faq", L"readme", L"release notes", L"changelog",
+                                 L"revision history", L"license", L"website", L"support", L"setup -"}) {
+    const size_t at = n.find(word);
+    if (at == n.npos || (at && iswalnum(n[at - 1]))) continue;
+    if (lq.size() < 3 || lq.find(word.substr(0, std::min<size_t>(3, word.size()))) == lq.npos) return true;
+  }
+  return false;
 }
 
 // What a file is, shown under its name in place of its folder.
@@ -356,11 +451,11 @@ static std::wstring UrlEncode(std::wstring_view s) {
   return out;
 }
 
-// Higher is better: opened from NeonStart (newest highest), else 0.
+// 0 to 300: opened from NeonStart (newest highest), or started often by any means.
 static int Boost(Entry const& e, std::vector<std::pair<std::wstring, uint64_t>> const& used) {
   for (size_t i = 0; i < used.size(); ++i)
-    if (used[i].first == e.target) return int(used.size() - i);
-  return 0;
+    if (used[i].first == e.target) return std::max(e.use, 250 - 5 * int(i));
+  return e.use;
 }
 
 std::vector<Result> Search(std::wstring_view query, Chip chip, std::vector<Entry> const& apps, std::vector<Result> const& files,
@@ -376,41 +471,73 @@ std::vector<Result> Search(std::wstring_view query, Chip chip, std::vector<Entry
   }
   if (chip == ChipAll) {
     if (auto v = Calc(q)) out.push_back({Kind::Calc, Number(*v), L"Calculator \x2022 Enter copies the result", Number(*v)});
-    else if (commands && (IsLocation(q) || IsCommand(q))) out.push_back({Kind::Run, q, L"Run command", q});
+    else if (commands && IsLocation(q)) out.push_back({Kind::Run, q, L"Run command", q});
   }
+  // Apps: the whole name 1000, its start 600, a later word 450, the starts of several words 250, a typo 150, plus up to 300 for
+  // use. So an app in daily use passes an unused one that only matches better, and nothing passes the whole name.
+  // Settings sit a little below apps in each step. Files keep their own order below everything.
   struct Candidate {
-    int cls, kind;  // Match's class, -1 for the whole name; then apps before settings before files
+    int score;
     Result r;
-    int boost = 0;  // within a class: apps opened from NeonStart first
   };
   std::vector<Candidate> found;
+  const bool all = chip == ChipAll;
+  if (all && commands && out.empty())  // below an app whose name starts with it: "calc" is Calculator, "git" is Git Bash
+    if (const Cmd c = IsCommand(q); c != Cmd::None) found.push_back({c == Cmd::Program || q.find(L' ') != q.npos ? 590 : 100, {Kind::Run, q, L"Run command", q}});
   size_t at = 0;
-  auto rank = [&](std::wstring_view name, int m) { return m == 0 && name.size() == q.size() ? -1 : m; };
+  auto score = [&](std::wstring_view name, int m) { return m == 0 ? name.size() == q.size() ? 1000 : 600 : m == 1 ? 450 : 250; };
   auto marked = [&](int m) { return m == 0 || m == 1 ? q.size() : 0; };  // several word starts have no single span to highlight
   if (chip == ChipAll && actions)
     for (auto& w : kPower) {
-      const bool off = (w.p != Power::Lock && w.p != Power::SignOut && PowerRestricted()) || (w.p == Power::Hibernate && !CanHibernate());
-      const int m = off ? -1 : PowerMatch(w, lq);
+      const int m = PowerMatch(w, lq);
+      if (m < 0 || (w.p != Power::Lock && w.p != Power::SignOut && PowerRestricted()) || (w.p == Power::Hibernate && !CanHibernate())) continue;
       const bool named = Lower(w.name).starts_with(lq);
       Result r{Kind::Power, w.name, w.sub, std::to_wstring(int(w.p)), nullptr, 0, named ? q.size() : 0};
       if (m == 0) out.insert(out.begin(), std::move(r));  // first, above the run row for shutdown.exe or logoff.exe: Enter runs it
-      else if (m == 1) found.push_back({1, 1, std::move(r)});
+      else if (m == 1) found.push_back({50, std::move(r)});  // under every app and setting: Enter must not restart the PC by surprise
     }
   if (chip == ChipAll || chip == ChipApps)
     for (auto& e : apps)
       if (int m = Match(e.name, lq, &at); m >= 0 && !Hidden(e.name)) {
-        found.push_back({rank(e.name, m), 0, {Kind::App, e.name, L"Application", e.target, e.icon, at, marked(m)}, Boost(e, used)});
+        int base = score(e.name, m);
+        // Windows' own tools (Services, Component Services): under the apps the user installed
+        if (base < 1000 && (e.target.find(L"{1AC14E77-") != e.target.npos || e.target.find(L"{D65231B0-") != e.target.npos)) base -= 40;
+        found.push_back({base == 1000 ? base : std::max(60, base + Boost(e, used) - (Clutter(e, lq) ? 250 : 0)), {Kind::App, e.name, L"Application", e.target, e.icon, at, marked(m)}});
       }
   if ((chip == ChipAll || chip == ChipSettings) && withSettings)
     for (auto& s : kSettings) {
       int m = Match(s.name, lq, &at);
       Result r{Kind::Setting, s.name, std::wstring_view(s.uri).starts_with(L"ms-settings:") ? L"Settings" : L"Control Panel", s.uri, nullptr, at, marked(m)};
-      if (const int w = m == 0 || m == 1 ? m : Match(s.words, lq, &at); w == 0 || w == 1) m = std::max(m == 0 ? 0 : 1, w);
-      if (m >= 0 && !Hidden(s.name)) found.push_back({rank(s.name, m), 1, r});
+      int points = m < 0 ? 0 : score(s.name, m) - (m == 0 && !s.name[q.size()] ? 10 : 50);
+      if ((m < 0 || m == 2) && (!all || q.size() > 2))  // its other words: under All not for 1 or 2 letters, which match half the list
+        if (const int w = Match(s.words, lq, &at); w == 0 || w == 1) m = 1, points = 300;
+      if (m < 0 && lq.find(L' ') != lq.npos) {  // the words in any order, from its name and other words: "mouse speed"
+        bool every = true;
+        for (size_t i = 0; every && i < lq.size();) {
+          const size_t end = std::min(lq.find(L' ', i), lq.size());
+          size_t p;
+          auto hit = [&](wchar_t const* in) { const int c = Match(in, lq.substr(i, end - i), &p); return c == 0 || c == 1; };
+          every = end == i || hit(s.name) || hit(s.words);
+          i = end + 1;
+        }
+        if (every) m = 1, points = 300, r.hitLen = 0;
+      }
+      if (all && m == 1 && q.size() < 2) continue;
+      if (m >= 0 && !Hidden(s.name)) found.push_back({points, r});
     }
-  if ((chip == ChipAll || chip == ChipSettings) && withSettings)
-    for (auto& t : tasks)  // after the named pages above, which sort first among equals
-      if (int m = Match(t.name, lq, &at); (m == 0 || m == 1) && !Hidden(t.name)) found.push_back({m, 1, {Kind::Setting, t.name, L"Control Panel", t.target, nullptr, at, q.size()}});
+  if ((chip == ChipSettings || (all && q.size() > 2)) && withSettings)
+    for (auto& t : tasks)  // long sentences, so 1 or 2 letters say nothing about them; skipped when an app or page has the same name
+      if (int m = Match(t.name, lq, &at); (m == 0 || m == 1) && !Hidden(t.name) &&
+                                          std::ranges::none_of(found, [&](Candidate const& c) { return !_wcsicmp(c.r.name.c_str(), t.name.c_str()); }))
+        found.push_back({m == 0 ? 500 : 290, {Kind::Setting, t.name, L"Control Panel", t.target, nullptr, at, q.size()}});
+  if (std::ranges::none_of(found, [](Candidate const& c) { return c.r.kind == Kind::App || c.r.kind == Kind::Setting || c.r.kind == Kind::Run; })) {  // nothing fits: allow a typo
+    if (all || chip == ChipApps)
+      for (auto& e : apps)
+        if (!Hidden(e.name) && Typo(e.name, lq)) found.push_back({150 + Boost(e, used) - (Clutter(e, lq) ? 100 : 0), {Kind::App, e.name, L"Application", e.target, e.icon}});
+    if ((all || chip == ChipSettings) && withSettings)
+      for (auto& s : kSettings)
+        if (!Hidden(s.name) && Typo(s.name, lq)) found.push_back({140, {Kind::Setting, s.name, std::wstring_view(s.uri).starts_with(L"ms-settings:") ? L"Settings" : L"Control Panel", s.uri}});
+  }
   if (chip == ChipAll || chip == ChipFiles)
     for (auto& f : files) {
       if (Hidden(f.name) || (!folders && f.sub == L"Folder")) continue;
@@ -418,13 +545,18 @@ std::vector<Result> Search(std::wstring_view query, Chip chip, std::vector<Entry
       int m = Match(f.name, lq, &at);
       r.hit = at;
       r.hitLen = marked(m);
-      if (m >= 0 || chip == ChipFiles) found.push_back({m != 0, 2, r});  // index hits on folder or content only under Files
+      if (m >= 0 || chip == ChipFiles) found.push_back({m == 0, r});  // index hits on folder or content only under Files
     }
   // Files come from a slower worker and arrive after the apps are already on screen. They sort below every app and setting,
   // so a late arrival only appends rows and never moves the ones the user is looking at.
   std::stable_sort(found.begin(), found.end(), [](auto& x, auto& y) {
-    return std::make_tuple(x.kind == 2, x.cls, x.kind, y.boost) < std::make_tuple(y.kind == 2, y.cls, y.kind, x.boost);
+    const bool fx = x.r.kind == Kind::File, fy = y.r.kind == Kind::File;
+    return fx != fy ? fy : x.score > y.score;
   });
+  if (all) {  // the best 6 settings; the Settings filter lists the rest
+    int settings = 0;
+    std::erase_if(found, [&](Candidate const& c) { return c.r.kind == Kind::Setting && ++settings > 6; });
+  }
   const size_t cap = 60 - (chip == ChipAll);  // the list scrolls; the web row is the 60th
   for (size_t i = 0; i < found.size() && out.size() < cap; ++i) out.push_back(std::move(found[i].r));
   if (chip == ChipAll)
@@ -548,9 +680,11 @@ static Bitmap FileIcon(std::wstring const& path, IWICImagingFactory* wic, int px
   static std::map<std::wstring, Bitmap> byType;  // worker thread only; one small bitmap per extension seen
   const size_t dot = path.rfind(L'.'), slash = path.find_last_of(L"\\/");
   std::wstring type;
-  if (dot != path.npos && (slash == path.npos || dot > slash)) type = Lower(path.substr(dot));
   const DWORD attr = GetFileAttributesW(path.c_str());
-  const bool shared = !type.empty() && attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY) &&
+  const bool dir = attr != INVALID_FILE_ATTRIBUTES && attr & FILE_ATTRIBUTE_DIRECTORY;
+  if (dir) type = attr & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_SYSTEM) ? L"" : L"\\";  // those two mark a folder with its own icon
+  else if (dot != path.npos && (slash == path.npos || dot > slash)) type = Lower(path.substr(dot));
+  const bool shared = !type.empty() && attr != INVALID_FILE_ATTRIBUTES &&
                       !wcsstr(L" .exe .lnk .url .ico .cur .ani .scr .msc .appref-ms ", (L" " + type + L" ").c_str());
   if (shared)
     if (auto it = byType.find(type); it != byType.end()) return it->second;
@@ -562,14 +696,35 @@ static Bitmap FileIcon(std::wstring const& path, IWICImagingFactory* wic, int px
 }
 
 // Index-free search for PCs that turn the Windows Search service off to save memory.
-// Walks the user's folders breadth first on each query, so nothing stays in memory between searches.
+// Walks the user's folders breadth first. A word that only gets longer filters the hits of a finished walk, as each of its
+// matches also matched the shorter one. The hits go when the search box empties, so nothing stays in memory between searches.
+struct Hit {
+  int cls;
+  std::wstring name, dir;
+  uint64_t time;  // last write
+};
+static struct {
+  std::wstring lq;
+  std::vector<Hit> hits;
+  bool whole = false;  // the walk saw every folder
+  unsigned version = 0;
+} s_last;  // worker thread only
 static std::vector<Result> Walk(std::wstring const& lq, IWICImagingFactory* wic, int px) {
   std::vector<std::wstring> dirs;
   {
     std::lock_guard l(s_opt.lock);
     dirs = s_opt.dirs;
+    if (s_last.version != s_opt.version) s_last = {.version = s_opt.version};
   }
-  if (dirs.empty())
+  auto& hits = s_last.hits;
+  if (s_last.whole && lq.starts_with(s_last.lq)) {
+    std::erase_if(hits, [&](Hit& h) {
+      size_t at;
+      h.cls = Match(h.name, lq, &at);
+      return h.cls != 0 && h.cls != 1;
+    });
+    dirs.clear();
+  } else if (hits.clear(), s_last.whole = false; dirs.empty())
     for (auto id : {&FOLDERID_Desktop, &FOLDERID_Documents, &FOLDERID_Downloads, &FOLDERID_Pictures, &FOLDERID_Videos, &FOLDERID_Music}) {
       PWSTR p = nullptr;
       if (SUCCEEDED(SHGetKnownFolderPath(*id, 0, nullptr, &p))) dirs.push_back(p);
@@ -577,14 +732,10 @@ static std::vector<Result> Walk(std::wstring const& lq, IWICImagingFactory* wic,
     }
   for (auto& d : dirs)
     while (d.size() > 3 && d.back() == L'\\') d.pop_back();  // "D:\Videos\" walks as "D:\Videos"
-  struct Hit {
-    int cls;
-    std::wstring name, dir;
-  };
-  std::vector<Hit> hits;
   int starts = 0;
+  bool cut = false;
   const ULONGLONG deadline = GetTickCount64() + 400;  // shortcut: big folders get cut off after 400 ms, add a name cache if users miss files
-  for (size_t i = 0; i < dirs.size() && starts < 40 && GetTickCount64() < deadline && !Superseded(); ++i) {
+  for (size_t i = 0; i < dirs.size() && !cut; ++i) {
     WIN32_FIND_DATAW fd;
     HANDLE h = FindFirstFileExW((dirs[i] + L"\\*").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
     if (h == INVALID_HANDLE_VALUE) continue;
@@ -595,11 +746,15 @@ static std::vector<Result> Walk(std::wstring const& lq, IWICImagingFactory* wic,
         dirs.push_back(dirs[i] + L"\\" + fd.cFileName);  // junctions are skipped: they can loop
       size_t at;
       const int m = Match(fd.cFileName, lq, &at);
-      if ((m == 0 || m == 1) && !Hidden(fd.cFileName)) hits.push_back({m, fd.cFileName, dirs[i]}), starts += m == 0;  // "contains" matches flood the list
-    } while (FindNextFileW(h, &fd) && GetTickCount64() < deadline && !Superseded());  // one huge folder keeps to the budget too
+      if ((m == 0 || m == 1) && !Hidden(fd.cFileName)) hits.push_back({m, fd.cFileName, dirs[i], uint64_t(fd.ftLastWriteTime.dwHighDateTime) << 32 | fd.ftLastWriteTime.dwLowDateTime}), starts += m == 0;  // "contains" matches flood the list
+      cut = GetTickCount64() >= deadline || Superseded();  // one huge folder keeps to the budget too
+    } while (!cut && FindNextFileW(h, &fd));
     FindClose(h);
+    cut = cut || starts >= 40;
   }
-  std::stable_sort(hits.begin(), hits.end(), [](auto& a, auto& b) { return a.cls < b.cls; });
+  if (!dirs.empty()) s_last.whole = !cut;
+  s_last.lq = lq;
+  std::stable_sort(hits.begin(), hits.end(), [](auto& a, auto& b) { return std::tie(a.cls, b.time) < std::tie(b.cls, a.time); });  // newest first
   std::vector<Result> out;
   for (size_t i = 0; i < hits.size() && i < 40 && !Superseded(); ++i) {  // a newer query does not wait for old icons
     Result r{Kind::File, hits[i].name, L"", hits[i].dir + L"\\" + hits[i].name};
@@ -671,8 +826,11 @@ static bool Superseded() {  // a newer query is waiting
 }
 
 void FileSearch(HWND hwnd, UINT msg, std::wstring query, unsigned gen, int iconPx) {
+  query.erase(0, std::min(query.find_first_not_of(L' '), query.size()));  // "report " asks for the same as "report"
+  query.erase(query.find_last_not_of(L' ') + 1);
   {
     std::lock_guard l(s_files.lock);
+    if (query.empty() && !s_files.started) return;
     s_files.query = std::move(query);
     s_files.hwnd = hwnd;
     s_files.msg = msg;
@@ -686,6 +844,7 @@ void FileSearch(HWND hwnd, UINT msg, std::wstring query, unsigned gen, int iconP
     s_files.started = true;
   }
   std::thread([] {
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     winrt::init_apartment(winrt::apartment_type::single_threaded);
     auto wic = winrt::create_instance<IWICImagingFactory>(CLSID_WICImagingFactory);
     for (;;) {  // blocks while idle: no CPU use when nobody types
@@ -700,9 +859,14 @@ void FileSearch(HWND hwnd, UINT msg, std::wstring query, unsigned gen, int iconP
         s_files.pending = false;
         q = s_files.query, hwnd = s_files.hwnd, msg = s_files.msg, gen = s_files.gen, px = s_files.px;
       }
+      if (q.empty()) {
+        s_last = {};
+        continue;
+      }
       Sleep(60);  // lets fast typing replace the query before the index is asked
       if (Superseded()) continue;
-      auto results = std::make_unique<std::vector<Result>>(q.empty() ? std::vector<Result>{} : QueryIndex(q, wic.get(), px));
+      auto results = std::make_unique<std::vector<Result>>(QueryIndex(q, wic.get(), px));
+      if (Superseded()) continue;
       if (PostMessageW(hwnd, msg, gen, LPARAM(results.get()))) results.release();
     }
   }).detach();
@@ -712,7 +876,11 @@ void FileSearch(HWND hwnd, UINT msg, std::wstring query, unsigned gen, int iconP
 
 int SelfCheck() {
   int failed = 0;
-  auto check = [&](bool ok) { failed += !ok; };
+  int n = 0;
+  auto check = [&](bool ok) {
+    ++n;
+    if (!ok) ++failed, LOG(L"self-check %d failed", n);
+  };
   auto calc = [](wchar_t const* q) { return Calc(q).value_or(-12345); };
   check(calc(L"2+3*4") == 14);
   check(calc(L"(2+3)*4") == 20);
@@ -741,13 +909,39 @@ int SelfCheck() {
     r = Search(q, ChipApps, apps, {});
     check(r.size() == 1 && r[0].name == L"Visual Studio Code" && r[0].hitLen == 0);
   }
-  for (auto q : {L"vc", L"code visual", L"vi sual", L"isc", L"vscx"}) check(Search(q, ChipApps, apps, {}).empty());
+  for (auto q : {L"vc", L"code visual", L"isc", L"vscx"}) check(Search(q, ChipApps, apps, {}).empty());
   r = Search(L"display", ChipAll, apps, {}, {{L"", 0}});  // the whole name beats an app that only starts with it
   check(r.size() > 2 && r[0].name == L"Display" && r[0].kind == Kind::Setting && r[1].name == L"Display Fusion");
   r = Search(L"disp", ChipAll, apps, {});
   check(r.size() >= 3 && r[0].kind == Kind::App && r[1].kind == Kind::Setting && r.back().kind == Kind::Web);
+  s = {{L"Setup - Restore", L"a"}, {L"Steam", L"b"}, {L"Sunbird", L"c"}, {L"Uninstall Steam", L"d"}, {L"Calculator", L"e"}, {L"Git Bash", L"f"}, {L"Discord", L"g"}};
+  s[2].use = 200;
+  r = Search(L"s", ChipAll, s, {});  // used apps first, setup leftovers after the real ones
+  check(r.size() > 3 && r[0].name == L"Sunbird" && r[1].name == L"Steam" && r[2].kind == Kind::Setting);
+  r = Search(L"steam", ChipApps, s, {});
+  check(r.size() == 2 && r[0].name == L"Steam");
+  r = Search(L"uninst", ChipApps, s, {});
+  check(r.size() == 1 && r[0].name == L"Uninstall Steam");
+  r = Search(L"calc", ChipAll, s, {});  // the app before calc.exe
+  check(r.size() > 1 && r[0].name == L"Calculator");
+  r = Search(L"cmd", ChipAll, {{L"Git CMD", L"a"}}, {});
+  check(r.size() > 1 && r[0].kind == Kind::Run && r[1].name == L"Git CMD");
+  for (auto q : {L"discrod", L"dicord", L"discoord", L"disxord"}) {
+    r = Search(q, ChipAll, s, {});
+    check(r.size() == 2 && r[0].name == L"Discord" && r[0].hitLen == 0);
+  }
+  for (auto q : {L"disk", L"disx", L"discx"}) check(Search(q, ChipApps, {{L"Discord", L"a"}}, {}).empty());  // short, and only the last letter is off
+  check(Search(L"ping", ChipAll, {{L"Pinta", L"a"}}, {})[0].kind == Kind::Run && IsCommand(L"more.com") != Cmd::None);
+  Settings hidden;
+  hidden.hide = L"Disc*";
+  SetSearchOptions(hidden);
+  check(Search(L"disc", ChipApps, s, {}).empty());  // the hidden app is no typo match either
+  SetSearchOptions({});
+  check(Search(L"dxx", ChipApps, s, {}).empty() && Search(L"xiscord", ChipApps, s, {}).empty());
   r = Search(L"2*21", ChipAll, apps, {});
   check(!r.empty() && r[0].kind == Kind::Calc && r[0].name == L"42");
+  r = Search(L"speed mouse", ChipSettings, apps, {});  // words in any order
+  check(!r.empty() && r[0].name == L"Mouse");
   r = Search(L"wifi", ChipSettings, apps, {});
   check(r.size() == 1 && r[0].name == L"Wi-Fi" && r[0].hitLen == 0);
   std::vector<Entry> many(20, Entry{L"Code"});
@@ -766,6 +960,37 @@ int SelfCheck() {
   r = Search(L"appearance", ChipSettings, apps, {}, {}, true, tasks);
   check(r.size() >= 2 && r.back().name == tasks[0].name && r.back().sub == L"Control Panel" && r.back().hit == 11);
   check(Search(L"appearance", ChipSettings, apps, {}, {}, false, tasks).empty());
+  {  // file walk: newest first, a longer word filters the last walk's hits, a shorter one walks again
+    const bool com = SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED));
+    if (auto wic = winrt::try_create_instance<IWICImagingFactory>(CLSID_WICImagingFactory)) {
+      wchar_t temp[MAX_PATH];
+      GetTempPathW(MAX_PATH, temp);
+      const std::wstring dir = std::wstring(temp) + L"NeonStartCheck" + std::to_wstring(GetCurrentProcessId()), files[] = {L"\\report old.txt", L"\\report new.txt", L"\\repair.txt", L"\\sub\\report deep.txt"};
+      CreateDirectoryW(dir.c_str(), nullptr), CreateDirectoryW((dir + L"\\sub").c_str(), nullptr);
+      for (int i = 0; i < 4; ++i) {
+        HANDLE h = CreateFileW((dir + files[i]).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+        const FILETIME ft{0, DWORD(31'000'000 + (i == 1 ? 9 : i))};
+        SetFileTime(h, nullptr, nullptr, &ft);
+        CloseHandle(h);
+      }
+      Settings only;
+      only.locations = dir;
+      SetSearchOptions(only);
+      r = Walk(L"rep", wic.get(), 16);
+      check(r.size() == 4 && r[0].name == L"report new.txt" && r[1].name == L"report deep.txt" && r[3].name == L"report old.txt" && s_last.whole);
+      DeleteFileW((dir + files[0]).c_str());
+      check(Walk(L"repo", wic.get(), 16).size() == 3 && Walk(L"report d", wic.get(), 16).size() == 1);
+      check(Walk(L"rep", wic.get(), 16).size() == 3);
+      only.hide = L"*deep*";
+      SetSearchOptions(only);
+      check(Walk(L"repo", wic.get(), 16).size() == 1);  // changed options: walked again
+      for (auto& f : files) DeleteFileW((dir + f).c_str());
+      RemoveDirectoryW((dir + L"\\sub").c_str()), RemoveDirectoryW(dir.c_str());
+      SetSearchOptions({});
+      s_last = {};
+    }
+    if (com) CoUninitialize();
+  }
   if (!PowerRestricted()) {  // a whole command word comes first; a partial one never beats an app
     r = Search(L"Shutdown", ChipAll, apps, {});
     check(!r.empty() && r[0].kind == Kind::Power && r[0].target == std::to_wstring(int(Power::ShutDown)));

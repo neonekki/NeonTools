@@ -23,6 +23,12 @@ The Start and search menu of [NeonTools](../../README.md). It opens on the Win k
 3. The Start button: the DLL eats the left click and acts on release.
 4. The DLL posts `NeonStart.Toggle` to the menu window. With no menu window it posts `NeonTools.OpenStart` to Neond, which starts NeonStart as its child.
 
+## How search ranks
+
+The scores are in `Search()` in `search.cpp`: whole name, start of the name, start of a later word, initials, one typo. Apps opened from NeonStart (the last 40, in `state.json`) and apps Windows counts as often started get up to 300 points more. Uninstallers, manuals and setup shortcuts lose 250 until their own word is typed. Settings sit just below apps, at most 6 of them. Files come after, newest first, then the web row.
+
+Keys: Up, Down, Page Up and Page Down move, Tab changes the filter, Enter opens, Ctrl+Shift+Enter opens an app as administrator.
+
 ## Rules
 
 - Never wait inside explorer. The hook posts one message and returns.

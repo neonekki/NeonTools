@@ -11,8 +11,10 @@
 
 // Effect pixels of r: a w * h buffer, w = r width, owned by the cache. Valid until the next
 // EffectGet or EffectReset. Null when out of memory or r is empty. Pixelate blocks are
-// aligned to grid, the shape's own corner, so clipping r does not move them.
-const DWORD* EffectGet(const PixelSource* src, RECT r, POINT grid, int mode, int strength);
+// aligned to grid, the shape's own corner, so clipping r does not move them. owner names the
+// shape: a new rectangle for the same owner reuses its buffer, so a drag does not fill the cache.
+const DWORD* EffectGet(const PixelSource* src, RECT r, POINT grid, int mode, int strength,
+                       const void* owner = nullptr);
 
 // Frees every cached buffer. Call when the source changes or goes away.
 void EffectReset();

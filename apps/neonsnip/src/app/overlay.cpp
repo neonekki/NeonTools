@@ -354,10 +354,11 @@ static void ComposeRect(OverlayWindow* w, int index, HDC dc, RECT c)
         // Band coordinates = client coordinates shifted by the viewport origin.
         SetViewportOrgEx(g.bandDC, 0, 0, nullptr);
         BitBlt(g.bandDC, 0, 0, cw, bh, w->frameDC, b.left, b.top, SRCCOPY);
-        GdiAlphaBlend(g.bandDC, 0, 0, cw, bh, g.blackDC, 0, 0, 1, 1, dim);
-        SetViewportOrgEx(g.bandDC, -b.left, -b.top, nullptr);
         RECT part;
-        if (sel && IntersectRect(&part, &outer, &b)) {
+        bool inside = sel && IntersectRect(&part, &selLocal, &b) && EqualRect(&part, &b);   // nothing to dim
+        if (!inside) GdiAlphaBlend(g.bandDC, 0, 0, cw, bh, g.blackDC, 0, 0, 1, 1, dim);
+        SetViewportOrgEx(g.bandDC, -b.left, -b.top, nullptr);
+        if (sel && !inside && IntersectRect(&part, &outer, &b)) {
             FrameRect(g.bandDC, &outer, g.darkBrush);
             FrameRect(g.bandDC, &inner, g.lightBrush);
             if (IntersectRect(&part, &selLocal, &b))
@@ -625,14 +626,15 @@ static void PlaceBar(int monitor)
 
 // ---- annotation ----
 
-static void DirtyRect(const RECT& r)
+// from: index of the changed shape, g.doc.count for the live one. Blurs below it do not show it.
+static void DirtyRect(const RECT& r, int from = 0)
 {
     UnionRect(&g.dirty, &g.dirty, &r);
     // A blur shows the shapes under it, and its effect spreads past their edges. A change
     // that touches a blur repaints the whole blur.
     for (bool grew = true; grew;) {
         grew = false;
-        for (int i = 0; i <= g.doc.count; i++) {
+        for (int i = from; i <= g.doc.count; i++) {
             const Shape* s = i < g.doc.count ? &g.doc.shapes[i] : g.liveActive ? &g.live : nullptr;
             RECT t, u;
             if (!s || s->tool != TOOL_BLUR || !IntersectRect(&t, &s->bounds, &g.dirty)) continue;
@@ -650,7 +652,7 @@ static void DirtyShape(const Shape* s)
 {
     RECT r = s->bounds;
     InflateRect(&r, g.handleHalf + 3, g.handleHalf + 3);
-    DirtyRect(r);
+    DirtyRect(r, s == &g.live ? g.doc.count : (int)(s - g.doc.shapes));
 }
 
 static void Unpick()
@@ -1007,6 +1009,13 @@ static int ShapeHandleAt(POINT p)
     return -1;
 }
 
+// A blur reads only inside the selection, so its pixels near a moved edge change too.
+static void DirtyBlurs()
+{
+    for (int i = 0; i < g.doc.count; i++)
+        if (g.doc.shapes[i].tool == TOOL_BLUR) DirtyRect(g.doc.shapes[i].bounds);
+}
+
 // The new selection while handle g.handle is dragged to p. The opposite edges stay put; the
 // rectangle flips when the cursor crosses them.
 static void ResizeSelection(POINT p)
@@ -1025,10 +1034,27 @@ static void ResizeSelection(POINT p)
     RECT old = g.sel;
     SetRect(&g.sel, x0 < x1 ? x0 : x1, y0 < y1 ? y0 : y1, (x0 > x1 ? x0 : x1) + 1, (y0 > y1 ? y0 : y1) + 1);
     g.corner = p;
-    // A blur reads only inside the selection, so its pixels near a moved edge change too.
-    if (!EqualRect(&old, &g.sel))
-        for (int i = 0; i < g.doc.count; i++)
-            if (g.doc.shapes[i].tool == TOOL_BLUR) DirtyRect(g.doc.shapes[i].bounds);
+    if (!EqualRect(&old, &g.sel)) DirtyBlurs();
+}
+
+// Arrow keys: moves the selection, or with resize its right and bottom edges. Stops at the
+// desktop's edges and at one pixel.
+static void NudgeSelection(int dx, int dy, bool resize)
+{
+    RECT r = g.sel;
+    if (resize) {
+        r.right += dx;
+        r.bottom += dy;
+    } else {
+        OffsetRect(&r, dx, dy);
+    }
+    RECT t;
+    if (!IntersectRect(&t, &r, &g.bounds) || !EqualRect(&t, &r)) return;
+    Change(CH_BAR, [&] {
+        g.sel = r;
+        g.mode = MODE_REGION;   // as after a handle drag
+        DirtyBlurs();
+    });
 }
 
 // A press inside a finished selection: draw, type, or pick a shape.
@@ -1114,11 +1140,14 @@ static void GrabMove(POINT p)
     } else if (g.grab == GRAB_DRAW) {
         Change(0, [&] {
             const ITool* t = ToolById(g.live.tool);
+            bool square = g.live.tool == TOOL_RECTANGLE;
+            if ((square || g.live.tool == TOOL_ARROW) && GetKeyState(VK_SHIFT) < 0) p = SnapPoint(g.live.pts[0], p, square);
             if (g.live.tool == TOOL_PEN) {
                 // A pen stroke only grows at its end: repaint the new segment, not the whole stroke.
                 t->Drag(&g.live, p);
                 ShapeUpdate(&g.live);
-                if (g.live.count >= 2) DirtyRect(InflatedBox(&g.live.pts[g.live.count - 2], 2, g.live.width / 2 + 2));
+                if (g.live.count >= 2) DirtyRect(InflatedBox(&g.live.pts[g.live.count - 2], 2, g.live.width / 2 + 2),
+                                                  g.doc.count);
             } else {
                 DirtyShape(&g.live);
                 t->Drag(&g.live, p);
@@ -1433,6 +1462,8 @@ static void OnKey(WPARAM vk)
         Change(CH_TB, [] { DeletePicked(); });
     } else if (ctrl || g.pressed) {
         return;
+    } else if (vk >= VK_LEFT && vk <= VK_DOWN) {   // left, up, right, down
+        if (Finished()) NudgeSelection(vk == VK_LEFT ? -1 : vk == VK_RIGHT, vk == VK_UP ? -1 : vk == VK_DOWN, shift);
     } else if (vk >= '1' && vk <= (WPARAM)('1' + g.s->paletteCount)) {   // the last digit is the custom color
         Change(CH_TB, [&] {
             g.colorIndex = (int)(vk - '1');

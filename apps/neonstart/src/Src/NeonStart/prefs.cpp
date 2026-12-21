@@ -51,6 +51,7 @@ static std::wstring Folder(KNOWNFOLDERID const& id) {
 // Pins and the most used list.
 static void ReadState(json const& j, Settings& s) {
   if (j.contains("used"))
+    s.since = j.value("since", uint64_t{0});
     for (auto const& u : j.at("used")) s.used.push_back({Wide(u.at("app").get<std::string>()), u.at("at").get<uint64_t>()});
   if (j.contains("pins")) {
     s.hasPins = true;
@@ -141,6 +142,7 @@ static bool SaveIni(std::wstring const& file, Settings const& s) {
     if (r != INI_MISSING) MoveFileExW(file.c_str(), (file + L".bak").c_str(), MOVEFILE_REPLACE_EXISTING);
     IniLoadText(&d, kTemplate);
   }
+  const std::wstring before(d.text, d.len);
   bool ok = IniSetBool(&d, L"general", L"enabled", s.enabled);
   ok = IniSet(&d, L"look", L"theme", kThemes[std::clamp(s.theme, 0, 4)]) && ok;
   ok = IniSet(&d, L"look", L"backdrop", kBackdrops[std::clamp(s.backdrop, 0, 3)]) && ok;
@@ -171,7 +173,7 @@ static bool SaveIni(std::wstring const& file, Settings const& s) {
   ok = IniSetBool(&d, L"power", L"hibernate", s.pHibernate) && ok;
   ok = IniSetBool(&d, L"power", L"restart", s.pRestart) && ok;
   ok = IniSetBool(&d, L"power", L"shut_down", s.pShutDown) && ok;
-  ok = ok && IniSaveFile(&d, file.c_str());
+  ok = ok && ((r == INI_OK && before == std::wstring_view(d.text, d.len)) || IniSaveFile(&d, file.c_str()));  // unchanged: no write
   IniFree(&d);
   return ok;
 }
@@ -203,12 +205,16 @@ void SaveState(Settings const& s) {
   json used = json::array();
   for (auto const& [app, at] : s.used) used.push_back({{"app", Utf8(app)}, {"at", at}});
   j["used"] = used;
+  if (s.since) j["since"] = s.since;
   const std::wstring file = dir + L"\\state.json", tmp = file + L".tmp";
+  static std::string last;  // what this process wrote last; only NeonStart writes the file
+  std::string now = j.dump(2);
+  if (now == last && GetFileAttributesW(file.c_str()) != INVALID_FILE_ATTRIBUTES) return;
   {
     std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-    out << j.dump(2);
+    out << now;
     if (!out.flush()) return;
   }
   // Atomic replace: a crash mid-write leaves the old file intact.
-  MoveFileExW(tmp.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+  if (MoveFileExW(tmp.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) last = std::move(now);
 }

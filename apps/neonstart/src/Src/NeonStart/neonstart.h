@@ -52,8 +52,9 @@ struct Entry {
   std::wstring name, target, when;  // target goes to ShellExecuteEx
   Bitmap icon;
   uint64_t time = 0;  // FILETIME of the last use, for Recent
+  int use = 0;        // 0 to 300: how often and how lately Windows saw the app started, for search
 };
-std::vector<Entry> LoadApps(std::vector<Entry> const& old, int iconPx);  // reuses old icons by target
+std::vector<Entry> LoadApps(std::vector<Entry> const& old, int iconPx, uint64_t since);  // reuses old icons by target. since: see Settings::since
 std::vector<Entry> LoadRecent(size_t count, int iconPx);
 // Classic's first page, as in Windows 7: the Start menu's Programs folders (the user's and all users', merged), shortcuts
 // before folders, each A to Z, with Store apps (packaged `apps`) among the top-level shortcuts. Reuses old names and icons by target.
@@ -92,7 +93,7 @@ struct Result {
   size_t hit = 0, hitLen = 0;  // matched characters in name
 };
 enum Chip { ChipAll, ChipApps, ChipFiles, ChipSettings };
-// At most 6 rows: calculator or run row, then matches, then web. `files` come from FileSearch.
+// Calculator or path row, then matches by score, then files, then web. `files` come from FileSearch.
 std::vector<Result> Search(std::wstring_view query, Chip chip, std::vector<Entry> const& apps, std::vector<Result> const& files,
                            std::vector<std::pair<std::wstring, uint64_t>> const& used = {},
                            bool withSettings = true, std::vector<Entry> const& tasks = {});
@@ -103,6 +104,7 @@ std::vector<Entry> LoadTasks();
 // Queries the Windows Search index on a worker thread. Posts msg with wParam = gen, lParam = new std::vector<Result>.
 void FileSearch(HWND hwnd, UINT msg, std::wstring query, unsigned gen, int iconPx);
 void Run(Result const& r);
+void LoadCommands();  // any thread: lists the programs on PATH for the run row
 int SelfCheck();  // failed checks; `NeonStart.exe -selftest` returns it
 
 // prefs.cpp: %APPDATA%\NeonStart\settings.ini (schema version 1) and state.json (pins, most used).
@@ -133,6 +135,7 @@ struct Settings {
   bool enabled = false;  // NeonStart replaces the Windows Start menu; off until the user turns it on from the tray
   bool hasPins = false;  // false until the user's pins are saved once
   std::vector<Pin> pins;
+  uint64_t since = 0;      // FILETIME of the last Ranking reset: search ignores Windows' run counts of apps not started after it
   std::vector<std::pair<std::wstring, uint64_t>> used;  // apps opened from NeonStart, newest first: target, FILETIME
 };
 Settings LoadSettings();  // defaults when missing

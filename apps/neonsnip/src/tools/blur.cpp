@@ -54,7 +54,7 @@ public:
             if (!IntersectRect(&r, &box, &b)) return;   // nothing of it is in the image
         }
         if (!IntersectRect(&u, &r, &c->clip)) return;
-        const DWORD* e = EffectGet(c->source, r, POINT{ box.left, box.top }, s->effect, s->width);
+        const DWORD* e = EffectGet(c->source, r, POINT{ box.left, box.top }, s->effect, s->width, s->pts);
         if (!e) {
             // No source, or out of memory: cover the area so nothing under it shows.
             CanvasRoundRect(c, (float)u.left, (float)u.top, (float)u.right, (float)u.bottom, 0.0f);

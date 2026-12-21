@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(NeonSnip VERSION 0.6.2 LANGUAGES CXX RC)
+project(NeonSnip VERSION 0.7.0 LANGUAGES CXX RC)
 
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "NeonSnip builds for x64 only.")
@@ -91,6 +91,10 @@ add_library(neonsnip_tools STATIC
     src/tools/effect.cpp
 )
 target_link_libraries(neonsnip_tools PUBLIC neonsnip_core)
+
+# Speed over size for the per-pixel loops only.
+set_source_files_properties(src/core/capture.cpp src/core/export.cpp src/tools/canvas.cpp src/tools/effect.cpp
+    src/tools/render.cpp PROPERTIES COMPILE_OPTIONS "$<$<CONFIG:Release>:/O2>")
 
 # Capture process. The overlay draws with GDI. WIC is delay-loaded: it maps only when a
 # capture is encoded.

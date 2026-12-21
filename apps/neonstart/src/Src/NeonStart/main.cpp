@@ -26,6 +26,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <format>
 #include <thread>
 #include <tuple>
 
@@ -164,6 +165,7 @@ static struct {
   wuc::ContainerVisual content{nullptr}, resClip{nullptr};
   wuc::SpriteVisual divider{nullptr};  // hairline under the search row while results or settings show
   std::vector<wuc::SpriteVisual> resRows;  // one surface per result row, reused between searches; resLive shows it
+  std::vector<std::wstring> resSig;        // what each of those surfaces shows, so an unchanged row is not painted again
   std::vector<Live> resLive;
   std::vector<Live> prefLive;                      // settings rows
   std::vector<std::pair<Node*, Live>> treeLive;    // Classic's folder tree rows, top to bottom
@@ -197,6 +199,8 @@ static struct {
   bool selecting = false, pressed = false, dragging = false, merge = false, squeezed = false;  // squeezed: press feedback shown
   bool showOnLoad = false, hc = false;  // hc: Windows high contrast is on
   bool child = false;  // -child: run by Neond, which owns the tray icon, startup and on/off
+  bool saveUsed = false;   // set.used changed and is not on disk yet
+  ULONGLONG loadedAt = 0;  // tick count of the last app list load
   bool closing = false, hoverOn = false;  // close animation running; the window is still on screen
   int closeGen = 0;
   SIZE panelPx{};  // window region: the panel in pixels and its corner radius
@@ -227,7 +231,7 @@ static float ScaleFor(HMONITOR mon) {
 static int Room() { return int(std::lround(ROOM * g.scale)); }  // window pixels left and above the panel
 static void Build();
 static void UpdateResults();
-static void UpdateSearchBar();
+static void UpdateSearchBar(bool typed = false);
 static void UpdatePill();
 static void PaintLens(DC* dc);
 static Page Visible() { return g.query.empty() ? g.page : Find; }
@@ -414,9 +418,10 @@ void Used(std::wstring const& target) {
   auto& used = g.set.used;
   std::erase_if(used, [&](auto const& u) { return u.first == target; });
   used.insert(used.begin(), {target, uint64_t(now.dwHighDateTime) << 32 | now.dwLowDateTime});
-  if (used.size() > 8) used.resize(8);
-  SaveState(g.set);
-  g.dirty = true;  // rebuilt while hidden, see WM_TIMER
+  if (used.size() > 40) used.resize(40);  // search ranks by it
+  if (g.shown || g.closing) g.saveUsed = true;  // written once the menu has closed, so the disk never delays a launch
+  else SaveState(g.set);
+  if (!Bar()) g.dirty = true;     // rebuilt while hidden, see WM_TIMER; Bar shows no list of these
 }
 
 static std::vector<Entry> RecentItems() {  // used apps and Windows' recent files, newest first, 4 at most
@@ -675,6 +680,7 @@ static bool FocusRect(D2D1_RECT_F& r, float& radius) {
 }
 
 static void SetRing(bool on) {
+  if (!on && !g.ring) return;  // every mouse move asks
   D2D1_RECT_F r;
   float radius;
   const bool was = g.ring;
@@ -790,7 +796,7 @@ static int ResultAt(float x, float y) {  // search row under a panel point, or -
   return i < int(g.results.size()) && t - i * (RROW + 2) < RROW ? i : -1;
 }
 
-static void PaintRow(DC* dc, size_t i);
+static void PaintResRow(size_t i);
 static void Select(int i) {  // moves the accent pill to search row i
   if (i == g.sel || i < 0 || i >= int(g.results.size())) return;
   const int old = g.sel;
@@ -800,7 +806,7 @@ static void Select(int i) {  // moves the accent pill to search row i
   UpdatePill();
   if (Bar())  // the kind label makes room for the buttons on the new row and goes back on the old one
     for (int k : {old, i})
-      if (size_t(k) < g.resPainted) Repaint(g.resRows[k], g.scale, [k](DC* dc) { PaintRow(dc, size_t(k)); });
+      if (size_t(k) < g.resPainted) PaintResRow(k);
   const float3 to = Snap(0, i * (RROW + 2));
   if (g.motion)
     Go(g.pill, L"Offset", std::nullopt, to, For(Look().move.zeta ? Look().move : Look().page, 100, 160));
@@ -1061,10 +1067,11 @@ static void FolderMenu(size_t pin, bool keyboard) {
 
 // ---- actions
 
-static void RunResult(size_t i) {
+static void RunResult(size_t i, bool admin = false) {
   const Result r = g.results[i];  // Hide() clears the query and the results
   if (i < g.resLive.size()) g.launched = g.resLive[i].icon;
-  Run(r);
+  if (admin && r.kind == Kind::App && !IsPackaged(r.target)) Launch(r.target, true);
+  else Run(r);
   Hide();
   g.launched = nullptr;
 }
@@ -1312,13 +1319,13 @@ static size_t Caret() {  // caret position: the end of the selection the user is
   return g.selecting && b == g.selAnchor ? a : b;
 }
 
-static void UpdateSearchBar() {
+static void UpdateSearchBar(bool typed) {  // typed: the caret keeps up with the text instead of gliding after it
   const size_t caret = std::min(Caret(), Field().size());
   const float box = SBW - 18 - TagW() - 45 - 2, caretX = TextWidth(std::wstring_view(Field()).substr(0, caret), QS(), Font::Text);
   g.queryShift = std::min(0.f, box - caretX);
   Repaint(g.searchBar, g.scale, PaintSearchBar);
   const float3 at = Snap(PAD + 45 + g.queryShift + caretX, SearchY() + BAR / 2 - 10);
-  if (g.motion && g.shown) Animate(g.caret, L"Offset", std::nullopt, at, 60ms, Ease(.2f, .8f, .3f, 1));
+  if (g.motion && g.shown && !typed) Animate(g.caret, L"Offset", std::nullopt, at, 60ms, Ease(.2f, .8f, .3f, 1));
   else g.caret.StopAnimation(L"Offset"), g.caret.Offset(at);
   Blink();
 }
@@ -1368,19 +1375,38 @@ static void PaintRow(DC* dc, size_t i) {  // one result, at 0
   }
 }
 
+// Paints row i into its surface unless it shows the same already: most of a keystroke's time is painting rows.
+static void PaintResRow(size_t i) {
+  std::wstring sig;
+  if (i < g.results.size()) {
+    Result const& r = g.results[i];
+    sig = std::format(L"{}\n{}\n{}\n{} {} {} {} {} {} {}", r.name, r.sub, r.target, int(r.kind), r.hitLen ? r.hit : 0, r.hitLen,
+                      static_cast<void const*>(r.icon.get()), T().text, T().sub, T().accent) +
+          (Bar() && int(i) == g.sel ? L"*" : L"");
+  }
+  const Draw draw = [i](DC* dc) { PaintRow(dc, i); };
+  if (i == g.resRows.size()) {
+    g.resRows.push_back(Paint(CW, RROW, g.scale, draw));
+    g.resSig.resize(i);  // a rebuild dropped the surfaces: their texts go too
+    g.resSig.push_back(std::move(sig));
+  } else if (g.resSig[i] != sig) {
+    Repaint(g.resRows[i], g.scale, draw);
+    g.resSig[i] = std::move(sig);
+  }
+}
+
 // A keystroke paints the rows in view, not all 60; scrolling paints the next ones as they come up.
 static void PaintRows() {
   const size_t n = g.results.empty() ? 1 : std::min(g.results.size(), size_t((g.resScroll + RES_H) / (RROW + 2)) + 1);
   for (; g.resPainted < n; ++g.resPainted) {
     const size_t i = g.resPainted;
-    const Draw draw = [i](DC* dc) { PaintRow(dc, i); };
-    if (i == g.resRows.size()) {
-      g.resRows.push_back(Paint(CW, RROW, g.scale, draw));
+    const bool fresh = i == g.resRows.size();
+    PaintResRow(i);
+    if (fresh) {
       g.resLive.push_back(Lift(g.resRows[i], g.resultsView, {0, 0, CW, RROW}, 14, 46));
       g.resLive[i].base = Snap(0, i * (RROW + 2));
       g.resLive[i].body.Offset(g.resLive[i].base);
     } else {
-      Repaint(g.resRows[i], g.scale, draw);
       g.resLive[i].body.IsVisible(true);
     }
   }
@@ -1479,13 +1505,13 @@ static void UpdateResults() {
     g.chipShape.StopAnimation(L"Offset"), g.chipShape.StopAnimation(L"Size");
     if (g.motion && g.shown) Go(g.chipShape, L"Offset", std::nullopt, at, Look().page), Go(g.chipShape, L"Size", std::nullopt, size, Look().page);
     else g.chipShape.Offset(at), g.chipShape.Size(size);
-  } else UpdateSearchBar();  // Bar: the filter tag in the search row
+  }
   UpdatePill();
   g.pill.StopAnimation(L"Offset");
   g.pill.Offset(Snap(0, g.sel * (RROW + 2)));
   ResScroll(g.resScroll, false);  // fewer rows than before: back in range
   const bool move = g.motion && g.shown;
-  for (size_t i = 0, fresh = 0; i < g.resPainted; ++i) {  // rows that stay glide to their new place, new ones slide in
+  for (size_t i = 0, fresh = 0; i < g.resPainted; ++i) {  // rows that stay glide to their new place, a filter change slides the others in
     Live const& l = g.resLive[i];
     if (!move) l.body.StopAnimation(L"Offset"), l.body.StopAnimation(L"Opacity"), l.body.Offset(l.base), l.body.Opacity(1);
     const float k = move && int(i) == g.sel ? Look().pop : 1;
@@ -1496,8 +1522,12 @@ static void UpdateResults() {
       if (const size_t old = it - before.begin(); old != i) Go(l.body, L"Offset", Snap(0, old * (RROW + 2)), l.base, Look().page);
       continue;
     }
+    if (!slide) {  // typing: a new row is readable at once, as a fade here reads as lag
+      l.body.StopAnimation(L"Offset"), l.body.StopAnimation(L"Opacity"), l.body.Offset(l.base), l.body.Opacity(1);
+      continue;
+    }
     const ms at = ms(std::min<size_t>(fresh++, 8) * 9);
-    Go(l.body, L"Offset", l.base + (slide ? float3{slide, 0, 0} : float3{0, 12, 0}), l.base, Look().page, at);
+    Go(l.body, L"Offset", l.base + float3{slide, 0, 0}, l.base, Look().page, at);
     Animate(l.body, L"Opacity", 0.f, 1.f, 100ms, Ease(0, 0, .2f, 1), at);
   }
 }
@@ -1518,9 +1548,9 @@ static void OnQuery() {  // EN_CHANGE from the edit control
   // File rows stay while the new search runs, so the list does not jump; those that no longer match go at once.
   std::erase_if(g.files, [](Result const& f) { return g.query.empty() || !NameMatches(f.name, g.query); });
   ++g.gen;  // file results for older text are dropped
-  if (!g.query.empty() && g.set.files) FileSearch(g.hwnd, WM_APP_FILES, g.query, g.gen, g.iconPx);
+  FileSearch(g.hwnd, WM_APP_FILES, g.set.files ? g.query : L"", g.gen, g.iconPx);  // empty: stops a search still running
   UpdateResults();
-  UpdateSearchBar();
+  UpdateSearchBar(true);
   if (g.shown) Pop(g.lens, 1.22f);
   if (g.shown && !g.query.empty() && g.results.empty()) Shake(g.lens, g.lens.Offset());
 }
@@ -1550,7 +1580,7 @@ static bool OnKey(UINT vk) {
       return true;
     case VK_RETURN:
       if (g.renaming >= 0 && !g.popup) EndRename(true);
-      else if (searching && !g.popup && !g.results.empty() && g.hot < 0) RunResult(g.sel);
+      else if (searching && !g.popup && !g.results.empty() && g.hot < 0) RunResult(g.sel, ctrl && shift);  // Ctrl+Shift+Enter: as administrator
       else if (searching && !g.popup && g.results.empty() && g.hot < 0) Shake(g.lens, g.lens.Offset());
       else Activate();
       return true;
@@ -1571,6 +1601,13 @@ static bool OnKey(UINT vk) {
         NotifyWinEvent(EVENT_OBJECT_FOCUS, g.hwnd, OBJID_CLIENT, LONG(g.hots.size() + g.rows.size() + g.sel + 1));
       }
       else Navigate(0, vk == VK_DOWN ? 1.f : -1.f);
+      return true;
+    case VK_PRIOR:
+    case VK_NEXT:
+      if (!searching || g.popup || g.hot >= 0) return false;
+      Select(std::clamp(g.sel + (vk == VK_NEXT ? 1 : -1) * std::max(1, int(RES_H / (RROW + 2))), 0, std::max(0, int(g.results.size()) - 1)));
+      ResIntoView(g.sel);
+      NotifyWinEvent(EVENT_OBJECT_FOCUS, g.hwnd, OBJID_CLIENT, LONG(g.hots.size() + g.rows.size() + g.sel + 1));
       return true;
     case VK_LEFT:
     case VK_RIGHT:
@@ -1604,9 +1641,14 @@ static LRESULT CALLBACK EditProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   }
   if (msg == WM_CHAR && wcschr(L"\r\n\x1b\t\x01\x7f", wchar_t(wp))) return 0;  // keys handled above; the edit would beep or type them
   const unsigned gen = g.gen;
+  DWORD a = 0, b = 0, c = 0, d = 0;
+  CallWindowProcW(g.editProc, hwnd, EM_GETSEL, WPARAM(&a), LPARAM(&b));
   LRESULT r = CallWindowProcW(g.editProc, hwnd, msg, wp, lp);
   // The caret or selection may have moved. A changed query already repainted the bar (OnQuery).
-  if ((msg == WM_KEYDOWN || msg == WM_CHAR) && gen == g.gen) UpdateSearchBar();
+  if ((msg == WM_KEYDOWN || msg == WM_CHAR) && gen == g.gen) {
+    CallWindowProcW(g.editProc, hwnd, EM_GETSEL, WPARAM(&c), LPARAM(&d));
+    if (a != c || b != d) UpdateSearchBar();
+  }
   return r;
 }
 
@@ -1869,10 +1911,10 @@ static std::vector<int> MostUsed() {
       runs += u.count, last = std::max(last, u.time);
     }
   }
-  for (size_t k = 0; k < g.set.used.size(); ++k)
+  for (size_t k = 0; k < std::min<size_t>(g.set.used.size(), 8); ++k)
     if (int i = AppIndex(g.set.used[k].first); i >= 0) {
       auto& [runs, last] = score[i];
-      runs += uint32_t(g.set.used.size() - k), last = std::max(last, g.set.used[k].second);
+      runs += uint32_t(8 - k), last = std::max(last, g.set.used[k].second);
     }
   std::vector<int> out;
   for (auto& [i, s] : score) out.push_back(i);
@@ -2147,7 +2189,10 @@ static void BuildPrefs(wuc::ContainerVisual const& page) {
                Changed();
              }),
       {Button, L"\xE81C", L"Ranking", L"What you open often comes first", nullptr, L"Reset", [] {
-         g.set.used.clear();
+         FILETIME now;
+         GetSystemTimeAsFileTime(&now);
+         g.set.used.clear(), g.set.since = uint64_t(now.dwHighDateTime) << 32 | now.dwLowDateTime;
+         for (auto& e : g.apps) e.use = 0;
          Changed();
        }},
       {Heading, nullptr, L"Power"},
@@ -2595,7 +2640,8 @@ static void Build() {
       auto blur = winrt::make_self<Blur>();
       blur->sigma = 10;
       blur->source = wuc::CompositionEffectSourceParameter(L"backdrop");
-      auto brush = c.CreateEffectFactory(blur.as<winrt::Windows::Graphics::Effects::IGraphicsEffect>()).CreateBrush();
+      static const auto factory = c.CreateEffectFactory(blur.as<winrt::Windows::Graphics::Effects::IGraphicsEffect>());  // one compositor, one blur: made once
+      auto brush = factory.CreateBrush();
       brush.SetSourceParameter(L"backdrop", c.CreateHostBackdropBrush());
       layer(brush);
       alpha = T().alpha;
@@ -3002,21 +3048,26 @@ static void Enter(bool reopening) {
 static void StartLoad() {
   if (g.loading) return;
   g.loading = true;
-  std::thread([old = g.apps, tasks = g.tasks, oldTree = Classic() ? g.tree : std::vector<Node>{}, classic = Classic(), px = g.iconPx, hwnd = g.hwnd,
+  std::thread([old = g.apps, tasks = g.tasks, oldTree = Classic() ? g.tree : std::vector<Node>{}, classic = Classic(), px = g.iconPx, hwnd = g.hwnd, since = g.set.since,
                recent = g.set.recent && g.set.layout == 0, urgent = g.showOnLoad]() mutable {
-    if (!urgent) SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);  // a reload while closed never competes with apps
+    if (!urgent && !old.empty()) {  // a reload while closed runs slowly on an efficient core; idle priority could starve it while it holds the heap's lock
+      SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
+      THREAD_POWER_THROTTLING_STATE slow{THREAD_POWER_THROTTLING_CURRENT_VERSION, THREAD_POWER_THROTTLING_EXECUTION_SPEED, THREAD_POWER_THROTTLING_EXECUTION_SPEED};
+      SetThreadInformation(GetCurrentThread(), ThreadPowerThrottling, &slow, sizeof slow);
+    }
     winrt::init_apartment(winrt::apartment_type::single_threaded);
     std::unique_ptr<Loaded> loaded;
     try {
       auto prev = std::move(old);  // released before the apartment closes
       auto prevTree = std::move(oldTree);
-      loaded.reset(new Loaded{LoadApps(prev, px), recent && !classic ? LoadRecent(4, px) : std::vector<Entry>{}});
+      loaded.reset(new Loaded{LoadApps(prev, px, since), recent && !classic ? LoadRecent(4, px) : std::vector<Entry>{}});
       if (classic) loaded->tree = LoadPrograms(prevTree, loaded->apps, px), loaded->usage = LoadUsage();
       loaded->tasks = tasks.empty() ? LoadTasks() : std::move(tasks);  // Windows' list does not change
     } catch (...) {
     }
     if (PostMessageW(hwnd, WM_APP_LOADED, 0, LPARAM(loaded.get()))) loaded.release();
     loaded.reset();
+    LoadCommands();  // last: a dead network folder on PATH must not hold up the app list
     winrt::uninit_apartment();
   }).detach();
 }
@@ -3041,7 +3092,10 @@ static void Hide(bool back) {
     FullRate(false);
     Unlaunch();
     Reset();
-    SetTimer(g.hwnd, 7, 5000, nullptr);   // reload apps once the Win key spam stops
+    if (std::exchange(g.saveUsed, false)) SaveState(g.set);
+    // Reloads apps once the Win key spam stops, at most once a minute unless something is known to have changed.
+    const ULONGLONG age = GetTickCount64() - g.loadedAt;
+    SetTimer(g.hwnd, 7, g.dirty || age > 55'000 ? 5000 : UINT(60'000 - age), nullptr);
     SetTimer(g.hwnd, 8, kTrimAfter, nullptr);
     if (g.dirty) SetTimer(g.hwnd, 14, 200, nullptr);  // after a launch: rebuild now, so the next open does not have to
   };
@@ -3250,9 +3304,10 @@ struct Access : IAccessible {
 // From NeonHook.dll. wParam bit 1: the menu was open when the Start button was pressed. That press took focus and closed
 // it, so the click must not open it again.
 static void Toggle(HMONITOR mon, WPARAM how) {
-  LOG(L"toggle %llu from the hook, menu %s", static_cast<unsigned long long>(how), g.shown ? L"open" : L"closed");
-  if (g.shown || (how & 2)) return Hide(true);
-  Show(mon);
+  const bool open = g.shown;
+  if (open || (how & 2)) Hide(true);
+  else Show(mon);
+  LOG(L"toggle %llu from the hook, menu was %s", static_cast<unsigned long long>(how), open ? L"open" : L"closed");  // after: the disk never delays the menu
 }
 
 static void Inject() {  // loads NeonHook.dll into explorer's taskbar thread
@@ -3388,6 +3443,8 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       if (wp == 8 && (KillTimer(hwnd, 8), !g.shown && !g.closing)) {
         if (Collapse(g.tree) | g.built[All] | g.built[Find] | g.built[Prefs]) g.page = Home, Build();  // only Home stays drawn while closed
         GfxTrim();
+        HEAP_OPTIMIZE_RESOURCES_INFORMATION all{HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION, 0};  // every heap gives its unused pages back
+        HeapSetInformation(nullptr, HeapOptimizeResources, &all, sizeof all);
         HeapCompact(GetProcessHeap(), 0);
         Trim();
       }
@@ -3512,7 +3569,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       Scroll(-GET_WHEEL_DELTA_WPARAM(wp) / 120.f * 120);  // 3 rows per notch
       return 0;
     case WM_KEYDOWN:
-      OnKey(UINT(wp));
+      if (OnKey(UINT(wp))) UpdateSearchBar();
       return 0;
     case WM_GETOBJECT:
       if (LONG(lp) == OBJID_CLIENT) {
@@ -3543,6 +3600,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       if (wp == 1) return StartLoad(), 0;  // Recent was turned on: load it
       g.loading = false;
       if (!loaded) return 0;
+      g.loadedAt = GetTickCount64();
       // Busy with a drag, popup, rename or search: keep the lists the rows point into; the reload after closing brings the news.
       const bool searching = g.shown && !g.query.empty() && !g.apps.empty();  // no apps yet: the first load must land
       if (!g.showOnLoad && (g.dragging || g.popup || g.renaming >= 0 || searching)) return g.dirty = true, 0;
@@ -3560,6 +3618,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       const bool changed = g.dirty || !same(g.apps, loaded->apps) || !same(g.recent, loaded->recent) || !sameTree(g.tree, loaded->tree) || !sameUse;
       g.usage = std::move(loaded->usage);  // kept fresh for when the most used list is turned on
       if (!changed && !g.showOnLoad) {  // All apps rows point into the current lists
+        for (size_t i = 0; i < g.apps.size(); ++i) g.apps[i].use = loaded->apps[i].use;
         if (!g.shown) SetTimer(hwnd, 8, kTrimAfter, nullptr);  // the reload touched pages all the same
         return 0;
       }
@@ -3585,7 +3644,11 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_CLOSE:
       DestroyWindow(hwnd);
       return 0;
+    case WM_ENDSESSION:
+      if (wp && std::exchange(g.saveUsed, false)) SaveState(g.set);
+      return 0;
     case WM_DESTROY:
+      if (std::exchange(g.saveUsed, false)) SaveState(g.set);
       Tray(NIM_DELETE);
       PostQuitMessage(0);
       return 0;
@@ -3695,7 +3758,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
           best = std::max(best, dx / 96.f);
           return TRUE;
         }, LPARAM(&maxScale));
-    g.iconPx = int(std::ceil(48 * maxScale));  // above draw size: high quality downscale stays sharp
+    // The largest icon drawn is 30 DIPs, at Menu size 125% at most. Above 48 px the shell keeps its 256 px icon list in this process: 23 MB for 134 apps.
+    g.iconPx = 30 * 1.25f * maxScale <= 48 ? 48 : int(std::ceil(48 * maxScale));
     g.scale = ScaleFor(MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY));
     Build();
     StartLoad();

@@ -18,6 +18,7 @@
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <tlhelp32.h>
 #include <new>
 #include <stdarg.h>
 #include <stdio.h>
@@ -84,6 +85,16 @@ static Settings ReadSettings()
     if (IniReadDword(&d, L"MenuColor", &v)) s.menuRgb = v & 0xFFFFFF;
     if (IniReadDword(&d, L"MenuOpacity", &v)) s.menuOpacity = v > 100 ? 100 : v;
     IniFree(&d);
+    return s;
+}
+
+// A flyout adds several styled elements at once; within a second they share one read of the file.
+static Settings CachedSettings(bool reload = false)
+{
+    static Settings s;
+    static ULONGLONG at = 0;
+    const ULONGLONG now = GetTickCount64();
+    if (reload || !at || now - at > 1000) { s = ReadSettings(); at = now; }
     return s;
 }
 
@@ -179,7 +190,7 @@ static void Remember(IXamlDiagnostics* diag, HandleList& list, InstanceHandle h)
 
     ComPtr<IInspectable> probe;
     for (int i = 0; i < list.n; i++)
-        if (FAILED(diag->GetIInspectableFromHandle(list.h[i], probe.GetAddressOf())))
+        if (FAILED(diag->GetIInspectableFromHandle(list.h[i], probe.ReleaseAndGetAddressOf())))
         {
             list.h[i] = h;              // a closed flyout's slot: reuse it
             return;
@@ -558,7 +569,7 @@ public:
     // effect without an explorer restart.
     void RefreshStyles()
     {
-        const Settings s = ReadSettings();
+        const Settings s = CachedSettings(true);
 
         for (int i = 0; i < g_taskbarControls.n; i++) StyleTaskbarControl(g_taskbarControls.h[i], s);
         for (int i = 0; i < g_taskbarFills.n; i++) StyleTaskbarFill(g_taskbarFills.h[i], s);
@@ -607,7 +618,7 @@ public:
         // Outside explorer only menus are styled: other shell surfaces reuse the taskbar's names.
         if (!g_isExplorer && !isMenu && !isJumpList) return S_OK;
 
-        const Settings s = ReadSettings();
+        const Settings s = CachedSettings();
 
         // The taskbar's right-click menu and the Start button's (Win+X); both are XAML
         // MenuFlyouts in explorer. Menus are rebuilt on every open, so nothing is remembered.
@@ -628,8 +639,6 @@ public:
         {
             Remember(m_diag.Get(), g_previewBorders, el.Handle);
             StylePreviewBorder(el.Handle, s);
-            TapLog("[tap] preview border seen (%s)",
-                   s.previewMode == kPreviewColor ? "colour" : "plain");
             return S_OK;
         }
         const bool taskbar = isControl || UnderTaskbarBackground(el.Handle);
@@ -724,12 +733,28 @@ static bool IsShellExperienceHost(DWORD pid)
     return name && _wcsicmp(name + 1, L"ShellExperienceHost.exe") == 0;
 }
 
+// True when the process holds the TAP, or when that cannot be told.
+static bool HasTap(DWORD pid)
+{
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, pid);
+    if (snap == INVALID_HANDLE_VALUE) return true;
+    MODULEENTRY32W me = { sizeof(me) };
+    bool found = false;
+    for (BOOL more = Module32FirstW(snap, &me); more && !found; more = Module32NextW(snap, &me))
+        found = _wcsicmp(me.szModule, L"TaskbarLiteTap.dll") == 0;
+    CloseHandle(snap);
+    return found;
+}
+
 static void CALLBACK OnForeground(HWINEVENTHOOK, DWORD, HWND hwnd, LONG idObject, LONG, DWORD, DWORD)
 {
     if (!hwnd || idObject != OBJID_WINDOW) return;
     DWORD pid = 0;
     const DWORD tid = GetWindowThreadProcessId(hwnd, &pid);
     if (!tid || !IsShellExperienceHost(pid)) return;
+    // Menus at Windows' look need no TAP there. One already attached may have painted a cached
+    // menu (also before an Explorer restart), so it is still pinged to put the acrylic back.
+    if (!ReadSettings().menuColor && !HasTap(pid)) return;
 
     HHOOK hook = SetWindowsHookExW(WH_CALLWNDPROC, TapHookProc, g_hinst, tid);
     if (!hook) { TapLog("[tap] could not hook ShellExperienceHost (%lu)", GetLastError()); return; }

@@ -44,7 +44,8 @@ static const HubApp kApps[] = {
     { L"neonbar", L"NeonBar", IDR_SCHEMA_NEONBAR, L"NeonBar\\NeonTools.exe", NEOND_CMD_TASKBAR_ON, NEOND_CMD_TASKBAR_OFF, NEOND_CMD_TASKBAR_APPLY, 0 },
 };
 
-static const wchar_t kLatestRelease[] = L"https://api.github.com/repos/neonekki/NeonTools-releases/releases/latest";
+// The list, as releases/latest leaves out pre-releases and every alpha is one.
+static const wchar_t kReleases[] = L"https://api.github.com/repos/neonekki/NeonTools/releases?per_page=10";
 static const wchar_t kVersion[] = L"" NEONTOOLS_VERSION_STR;
 
 // The Hub sits in <install>\Hub with its Windows App SDK files; the apps sit in <install>.
@@ -170,6 +171,30 @@ static bool Newer(std::wstring const& tag, std::wstring const& have)
     return std::lexicographical_compare(b, b + 3, a, a + 3);
 }
 
+static Windows::Web::Http::HttpClient GitHub()
+{
+    Windows::Web::Http::HttpClient client;
+    client.DefaultRequestHeaders().UserAgent().ParseAdd(hstring(L"NeonHub/") + kVersion);
+    client.DefaultRequestHeaders().Accept().ParseAdd(L"application/vnd.github+json");
+    return client;
+}
+
+// The newest release above this version, or null when there is none.
+static Windows::Foundation::IAsyncOperation<json::JsonObject> FindUpdate(Windows::Web::Http::HttpClient client)
+{
+    const auto releases = json::JsonArray::Parse(co_await client.GetStringAsync(Windows::Foundation::Uri{ kReleases }));
+    json::JsonObject best{ nullptr };
+    std::wstring top = kVersion;
+    for (auto const& r : releases) {
+        const auto release = r.GetObject();
+        const std::wstring tag = release.GetNamedString(L"tag_name").c_str();
+        if (!Newer(tag, top)) continue;
+        best = release;
+        top = tag.substr(tag.starts_with(L"v") ? 1 : 0);
+    }
+    co_return best;
+}
+
 static std::wstring ListedHash(std::wstring const& sums, std::wstring const& name)
 {
     size_t at = 0;
@@ -274,7 +299,7 @@ namespace winrt::NeonHub::implementation
         // The window raises Activated and Changed while it closes; its XAML must not be touched then.
         Closed([this](IInspectable const&, WindowEventArgs const&) { m_closed = true; });
         SizeChanged([this](IInspectable const&, WindowSizeChangedEventArgs const&) {
-            if (m_page != L"home" || m_refreshing || HomeColumns() == m_homeColumns) return;
+            if (m_page != L"home" || HomeColumns() == m_homeColumns) return;
             QueueShowPage(false);   // no entrance animation on a relayout
         });
         RootGrid().ActualThemeChanged([this](FrameworkElement const&, IInspectable const&) { UpdateTitleBarVisuals(); });
@@ -291,6 +316,7 @@ namespace winrt::NeonHub::implementation
         };
         if (!pickStartPage(Nav().MenuItems())) pickStartPage(Nav().FooterMenuItems());
         if (!Nav().SelectedItem()) Nav().SelectedItem(HomeNavItem());
+        AnnounceUpdate();
     }
 
     void MainWindow::InitializeTitleBar()
@@ -410,35 +436,14 @@ namespace winrt::NeonHub::implementation
             StackPanel content;
             content.Orientation(Orientation::Horizontal);
             content.Spacing(8);
-            if (m_refreshing) {
-                ProgressRing ring;
-                ring.IsActive(true);
-                ring.Width(14);
-                ring.Height(14);
-                content.Children().Append(ring);
-            } else {
-                FontIcon icon;
-                icon.Glyph(L"\uE72C");
-                icon.FontSize(14);
-                content.Children().Append(icon);
-            }
-            content.Children().Append(MakeText(m_refreshing ? L"Refreshing..." : L"Refresh", 13));
+            FontIcon icon;
+            icon.Glyph(L"\uE72C");
+            icon.FontSize(14);
+            content.Children().Append(icon);
+            content.Children().Append(MakeText(L"Refresh", 13));
             refresh.Content(content);
-            refresh.IsEnabled(!m_refreshing);
             refresh.Style(Application::Current().Resources().Lookup(box_value(L"CardSecondaryButtonStyle")).as<Style>());
-            refresh.Click([this](IInspectable const&, RoutedEventArgs const&) {
-                if (m_refreshing) return;
-                m_refreshing = true;
-                ShowPage(m_page);
-                auto weak = get_weak();
-                auto d = DispatcherQueue();
-                d.TryEnqueue([weak]() {
-                    if (auto self = weak.get()) {
-                        self->m_refreshing = false;
-                        self->ShowPage(self->m_page);
-                    }
-                });
-            });
+            refresh.Click([this](IInspectable const&, RoutedEventArgs const&) { QueueShowPage(false); });
             Grid::SetColumn(refresh, 1);
             refresh.VerticalAlignment(VerticalAlignment::Top);
             header.Children().Append(refresh);
@@ -504,14 +509,14 @@ namespace winrt::NeonHub::implementation
         sb.Begin();
     }
 
-    void MainWindow::ShowInfoBar(InfoBarSeverity severity, std::wstring const& text, std::function<void()> retry)
+    void MainWindow::ShowInfoBar(InfoBarSeverity severity, std::wstring const& text, std::function<void()> retry, std::wstring const& label)
     {
         m_infoBarRetry = std::move(retry);
         GlobalInfoBar().Severity(severity);
         GlobalInfoBar().Message(text);
         if (m_infoBarRetry) {
             Button action;
-            action.Content(box_value(L"Retry"));
+            action.Content(box_value(label));
             action.Click([this](IInspectable const&, RoutedEventArgs const&) {
                 if (!m_infoBarRetry) return;
                 auto retry = m_infoBarRetry;
@@ -531,7 +536,7 @@ namespace winrt::NeonHub::implementation
         const LRESULT status = Neond(NEONSNIP_CMD_GET_STATUS);
         UpdateNavigationIndicators(status);
         TitleBarStateText().Text(status ? L"Connected" : L"Not connected");
-        if (id == L"home") return ShowHome();
+        if (id == L"home") return ShowHome(status);
         if (id == L"about") return ShowAbout();
         for (auto const& app : kApps)
             if (id == app.id) return ShowApp(app);
@@ -565,10 +570,9 @@ namespace winrt::NeonHub::implementation
         return ts;
     }
 
-    void MainWindow::ShowHome()
+    void MainWindow::ShowHome(LRESULT status)
     {
         auto body = Body().Children();
-        const LRESULT status = Neond(NEONSNIP_CMD_GET_STATUS);
         int active = 0;
         for (auto const& app : kApps) if (AppEnabled(app)) active++;
         std::wstring headerText = !status ? L"NeonTools is not running. Turning an app on starts it."
@@ -712,7 +716,8 @@ namespace winrt::NeonHub::implementation
         ToolTipService::SetToolTip(restart, box_value(L"Restart taskbar, desktop and File Explorer windows."));
         Microsoft::UI::Xaml::Automation::AutomationProperties::SetName(restart, L"Restart Windows Explorer");
         SetRestartButtonVisualState(restart, false);
-        restart.Click([this, restart](IInspectable const&, RoutedEventArgs const&) { RestartExplorerAsync(restart); });
+        // The button comes from the sender: a handler that captures its own button keeps it alive forever.
+        restart.Click([this](IInspectable const& s, RoutedEventArgs const&) { RestartExplorerAsync(s.as<Button>()); });
         content.Children().Append(restart);
         card.Child(content);
         body.Children().Append(card);
@@ -957,26 +962,41 @@ namespace winrt::NeonHub::implementation
         Button check = LinkButton(L"Check for updates", [this, status] { CheckUpdates(status); });
         info.Children().Append(check);
         info.Children().Append(status);
+        m_updateStatus = status;
         card.Child(info);
         body.Append(card);
+    }
+
+    // Once each time the Hub opens. Quiet when there is nothing new or no network.
+    fire_and_forget MainWindow::AnnounceUpdate()
+    {
+        auto lifetime = get_strong();
+        try {
+            const auto release = co_await FindUpdate(GitHub());
+            if (!release || m_closed) co_return;
+            ShowInfoBar(InfoBarSeverity::Informational, L"NeonTools " + std::wstring(release.GetNamedString(L"tag_name").c_str()) + L" is available.", [this] {
+                GlobalInfoBar().IsOpen(false);
+                Nav().SelectedItem(AboutNavItem());
+                CheckUpdates(m_updateStatus);
+            }, L"Update");
+        } catch (hresult_error const& e) {
+            LogHub(L"update check: " + std::wstring(e.message().c_str()));
+        }
     }
 
     fire_and_forget MainWindow::CheckUpdates(TextBlock status)
     {
         auto lifetime = get_strong();
-        namespace http = Windows::Web::Http;
         using Windows::Foundation::Uri;
         status.Text(L"Checking...");
         try {
-            http::HttpClient client;
-            client.DefaultRequestHeaders().UserAgent().ParseAdd(hstring(L"NeonHub/") + kVersion);
-            client.DefaultRequestHeaders().Accept().ParseAdd(L"application/vnd.github+json");
-            const auto release = json::JsonObject::Parse(co_await client.GetStringAsync(Uri{ kLatestRelease }));
-            const std::wstring tag = release.GetNamedString(L"tag_name").c_str();
-            if (!Newer(tag, kVersion)) {
+            const auto client = GitHub();
+            const auto release = co_await FindUpdate(client);
+            if (!release) {
                 status.Text(L"NeonTools " + std::wstring(kVersion) + L" is the latest version.");
                 co_return;
             }
+            const std::wstring tag = release.GetNamedString(L"tag_name").c_str();
             hstring exeUrl, sumsUrl;
             for (auto const& a : release.GetNamedArray(L"assets")) {
                 const auto asset = a.GetObject();

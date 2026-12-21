@@ -4,6 +4,8 @@
 #include <windows.h>
 #include <stdio.h>
 #include <string.h>
+#include <math.h>
+#include <initializer_list>
 #include "common/hotkey_spec.h"
 #include "ini.h"
 #include "common/settings.h"
@@ -495,6 +497,11 @@ static void TestEffects()
     CHECK(a[0] == (DWORD)((sum + 8) / 16));
     const DWORD* c = EffectGet(&src, r, POINT{ 100, 50 }, BLUR_PIXELATE, 2);
     CHECK(c && src.reads == 2);
+    // A new rectangle for the same owner reuses its buffer; another owner gets its own.
+    const DWORD* d = EffectGet(&src, r, POINT{ 100, 50 }, BLUR_PIXELATE, 3, &src);
+    RECT smaller = { 100, 50, 107, 54 };
+    CHECK(d && EffectGet(&src, smaller, POINT{ 100, 50 }, BLUR_PIXELATE, 3, &src) == d);
+    CHECK(EffectGet(&src, r, POINT{ 100, 50 }, BLUR_PIXELATE, 3, &r) != d);
     EffectReset();
     CHECK(EffectGet(nullptr, r, POINT{ 0, 0 }, BLUR_PIXELATE, 4) == nullptr);
 }
@@ -533,6 +540,86 @@ static void TestCanvas()
     CHECK((half & 0xFF) >= 126 && (half & 0xFF) <= 129);
     CHECK(px[(60 - 50) * W + 15] == 0);   // outline only
     CHECK(!CanvasInit(&d, px, W, 100, 50, clip, nullptr, mask, W * H - 1));   // mask too small
+}
+
+static float Unit(float v) { return v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v; }
+
+// The coverage builders skip pixels that cannot be covered. The masks must equal those of
+// plain loops over every pixel, and CanvasFill must clear all of them.
+static void TestCanvasMasks()
+{
+    const int W = 97, H = 71, OX = -20, OY = 30;
+    static DWORD px[W * H];
+    static BYTE mask[W * H], want[W * H];
+    Canvas c;
+    RECT clip = { OX, OY, OX + W, OY + H };
+    auto check = [&] {
+        CHECK(memcmp(mask, want, sizeof(mask)) == 0);
+        for (DWORD& v : px) v = 0;
+        CanvasFill(&c, 0xFFFFFF);
+        bool painted = true, clean = true;
+        for (int i = 0; i < W * H; i++) {
+            painted = painted && (px[i] & 0xFF) == want[i];
+            clean = clean && !mask[i];
+        }
+        CHECK(painted);
+        CHECK(clean);
+    };
+    CHECK(CanvasInit(&c, px, W, OX, OY, clip, nullptr, mask, W * H));
+
+    static const float segs[][4] = {
+        { -10.5f, 40.5f, 60.5f, 95.5f }, { 60.5f, 40.5f, -10.5f, 95.5f },   // diagonal, both ways
+        { 20.5f, 35.5f, 24.5f, 98.5f },                                     // steep
+        { -15.5f, 60.5f, 70.5f, 63.5f }, { -15.5f, 60.0f, 70.5f, 60.02f },  // nearly horizontal
+        { -15.5f, 60.5f, 70.5f, 60.5f }, { 30.5f, 35.5f, 30.5f, 95.5f },    // horizontal, vertical
+        { 30.5f, 60.5f, 30.5f, 60.5f },                                     // zero length
+        { -400.0f, -300.0f, 500.0f, 420.0f }, { -90.0f, 0.0f, -60.0f, 200.0f },   // across the clip, outside it
+    };
+    for (const float* s : segs)
+        for (float hw : { 0.5f, 1.0f, 4.5f, 20.0f }) {
+            CanvasSegment(&c, s[0], s[1], s[2], s[3], hw);
+            float dx = s[2] - s[0], dy = s[3] - s[1], len2 = dx * dx + dy * dy, inv = len2 > 0.0f ? 1.0f / len2 : 0.0f;
+            for (int y = 0; y < H; y++)
+                for (int x = 0; x < W; x++) {
+                    float qx = x + OX + 0.5f - s[0], qy = y + OY + 0.5f - s[1];
+                    float t = Unit((qx * dx + qy * dy) * inv), ex = qx - t * dx, ey = qy - t * dy;
+                    want[y * W + x] = (BYTE)(Unit(hw + 0.5f - sqrtf(ex * ex + ey * ey)) * 255.0f + 0.5f);
+                }
+            check();
+        }
+
+    static const float rects[][4] = {
+        { -10.5f, 40.5f, 60.5f, 90.5f }, { -10.25f, 40.75f, 60.25f, 90.25f }, { 60.0f, 90.0f, -10.0f, 40.0f },
+        { -100.0f, 0.0f, 200.0f, 200.0f }, { -100.0f, 40.5f, 20.5f, 60.5f }, { 10.5f, 50.5f, 13.5f, 53.5f },
+    };
+    for (const float* q : rects)
+        for (float hw : { 0.5f, 1.0f, 3.25f }) {
+            CanvasRectStroke(&c, q[0], q[1], q[2], q[3], hw);
+            float l = fminf(q[0], q[2]), r = fmaxf(q[0], q[2]), t = fminf(q[1], q[3]), b = fmaxf(q[1], q[3]);
+            auto span = [](int v, float lo, float hi) { return Unit(fminf(v + 1.0f, hi) - fmaxf((float)v, lo)); };
+            bool hollow = r - hw > l + hw && b - hw > t + hw;
+            for (int y = 0; y < H; y++)
+                for (int x = 0; x < W; x++) {
+                    float cov = span(x + OX, l - hw, r + hw) * span(y + OY, t - hw, b + hw);
+                    if (hollow) cov -= span(x + OX, l + hw, r - hw) * span(y + OY, t + hw, b - hw);
+                    want[y * W + x] = (BYTE)(Unit(cov) * 255.0f + 0.5f);
+                }
+            check();
+        }
+}
+
+static void TestSnap()
+{
+    auto is = [](POINT p, int x, int y) { return p.x == x && p.y == y; };
+    POINT o = { 100, 100 };
+    CHECK(is(SnapPoint(o, POINT{ 150, 110 }, false), 150, 100));   // 11 degrees: horizontal
+    CHECK(is(SnapPoint(o, POINT{ 90, 40 }, false), 100, 40));      // vertical
+    CHECK(is(SnapPoint(o, POINT{ 150, 130 }, false), 140, 140));   // 31 degrees: diagonal
+    CHECK(is(SnapPoint(o, POINT{ 60, 120 }, false), 70, 130));
+    CHECK(is(SnapPoint(o, o, false), 100, 100));
+    CHECK(is(SnapPoint(o, POINT{ 150, 110 }, true), 150, 150));    // the longer side wins
+    CHECK(is(SnapPoint(o, POINT{ 90, 40 }, true), 40, 40));
+    CHECK(is(SnapPoint(o, POINT{ 130, 60 }, true), 140, 60));
 }
 
 static Shape MakeRect(int x0, int y0, int x1, int y1, DWORD color)
@@ -644,6 +731,8 @@ int main()
     TestPrefix();
     TestEffects();
     TestCanvas();
+    TestCanvasMasks();
+    TestSnap();
     TestDocUndo();
     TestRenderShapes();
     TestBlurOverShapes();

@@ -45,6 +45,5 @@ Everything waits on events. Nothing polls while idle, except NeonStart's memory 
 
 ## Still open
 
-- The Hub's update check reads the `neonekki/NeonTools-releases` repo, which does not exist, so it never finds an update.
 - Neond's idle memory and CPU are not measured yet.
 - No code signing: SmartScreen warns on install.

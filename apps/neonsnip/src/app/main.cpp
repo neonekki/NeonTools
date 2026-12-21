@@ -417,6 +417,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
         NameTokens tokens = { now, ModeName(res.mode), best };
         RECT monRc = frames[best - 1].rc;
         UINT monDpi = frames[best - 1].dpi;
+        for (int i = 0; i < count; i++) {   // freed before the crop exists, so they do not add to the peak
+            RECT t;
+            if (!IntersectRect(&t, &frames[i].rc, &sel)) ImageFree(&frames[i].img);
+        }
         Image img;
         bool cropped = FramesCrop(frames, count, sel, &img);
         FramesFree(frames, count);   // the crop is all that is needed from here on
