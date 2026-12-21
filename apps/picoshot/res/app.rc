@@ -1,9 +1,0 @@
-#include <windows.h>
-#include "version.h"
-#include "resource_ids.h"
-
-IDI_APP ICON "Pico-small.ico"
-
-#define PICOSHOT_FILE_DESC "PicoShot"   // Task Manager name
-#define PICOSHOT_ORIG_NAME "Pico.exe"
-#include "version_block.rc"

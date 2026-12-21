@@ -2,7 +2,7 @@
 
 #include "App.xaml.g.h"
 
-namespace winrt::PicoHub::implementation
+namespace winrt::NeonHub::implementation
 {
     struct App : AppT<App>
     {

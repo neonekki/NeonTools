@@ -1,10 +1,10 @@
 # Third-party notices
 
-Pico includes or descends from the work below. Each keeps its own license.
+NeonTools includes or descends from the work below. Each keeps its own license.
 
-## Open-Shell (PicoStart's origin)
+## Open-Shell (NeonStart's origin)
 
-PicoStart began as a fork of Open-Shell (https://github.com/Open-Shell/Open-Shell-Menu), itself the continuation of Classic Shell by Ivo Beltchev. The early commits of `apps/picostart` carry that code. The Start hook (`PicoHook.dll`) first used Open-Shell's `StartMenuDLL.dll` and was later rewritten. Open-Shell's license:
+NeonStart began as a fork of Open-Shell (https://github.com/Open-Shell/Open-Shell-Menu), itself the continuation of Classic Shell by Ivo Beltchev. The early commits of `apps/neonstart` carry that code. The Start hook (`NeonHook.dll`) first used Open-Shell's `StartMenuDLL.dll` and was later rewritten. Open-Shell's license:
 
 ```
 =============================================================================
@@ -36,8 +36,8 @@ THE SOFTWARE.
 
 ## nlohmann/json
 
-`apps/picostart/src/Src/PicoStart/third_party/nlohmann/json.hpp`, MIT license, Copyright (c) 2013-2022 Niels Lohmann. The license text is in that file's header.
+`apps/neonstart/src/Src/NeonStart/third_party/nlohmann/json.hpp`, MIT license, Copyright (c) 2013-2022 Niels Lohmann. The license text is in that file's header.
 
 ## TaskbarLite
 
-PicoBar descends from TaskbarLite, also written by neonekki. TaskbarLite's public repository stays GPLv3. This copy is relicensed by its author under Pico's license, PolyForm Noncommercial 1.0.0.
+NeonBar descends from TaskbarLite, also written by neonekki. TaskbarLite's public repository stays GPLv3. This copy is relicensed by its author under NeonTools's license, PolyForm Noncommercial 1.0.0.

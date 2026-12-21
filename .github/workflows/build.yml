@@ -1,8 +1,16 @@
 name: Build
 
+# Tags do not build: a release ships a NeonToolsSetup.exe built from main (AGENTS.md).
 on:
   push:
+    branches: [main]
+    paths-ignore: ['**.md', 'docs/**', '**/LICENSE']
+  pull_request:
+    paths-ignore: ['**.md', 'docs/**', '**/LICENSE']
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -12,9 +20,11 @@ jobs:
   build:
     name: Build and package
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       # The installer needs Inno Setup 6.7+. Install the current one and put it on PATH:
       # installer/build.ps1 takes ISCC.exe from PATH before any preinstalled copy.
@@ -24,20 +34,22 @@ jobs:
           $setup = "$env:RUNNER_TEMP\innosetup.exe"
           $dir = "$env:RUNNER_TEMP\InnoSetup"
           Invoke-WebRequest https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe -OutFile $setup
+          $sha = 'a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c'
+          if ((Get-FileHash $setup -Algorithm SHA256).Hash -ne $sha) { throw "innosetup.exe does not match its pinned SHA256" }
           Start-Process $setup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR=`"$dir`"" -Wait
           if (-not (Test-Path "$dir\ISCC.exe")) { throw "Inno Setup install failed" }
           $dir | Out-File -FilePath $env:GITHUB_PATH -Append
 
-      # Runs every app's build, PicoShot's unit tests, and the installer (out\PicoSetup.exe).
+      # Every app, NeonStart's self-check, NeonSnip's unit tests, and the installer (out\NeonToolsSetup.exe).
       - name: Build
         shell: cmd
         run: build.cmd
 
       - name: Upload installer
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: PicoSetup-${{ github.run_number }}
+          name: NeonToolsSetup-${{ github.run_number }}
           path: |
-            out/PicoSetup.exe
+            out/NeonToolsSetup.exe
             out/SHA256SUMS.txt
           if-no-files-found: error

@@ -1,7 +1,0 @@
-{
-  "id": "picostart",
-  "name": "PicoStart",
-  "description": "Start and search menu for the Win key and the Start button. Its settings are in the menu itself.",
-  "file": "%APPDATA%\\PicoStart\\settings.ini",
-  "groups": []
-}

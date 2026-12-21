@@ -1,0 +1,7 @@
+{
+  "id": "neonstart",
+  "name": "NeonStart",
+  "description": "Start and search menu for the Win key and the Start button. Its settings are in the menu itself.",
+  "file": "%APPDATA%\\NeonStart\\settings.ini",
+  "groups": []
+}

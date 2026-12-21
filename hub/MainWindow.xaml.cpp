@@ -1,6 +1,6 @@
 // The Hub's one window: Home (each app on or off, and its status), a settings page per app built
 // from its settings.schema.json, and About. It edits each app's settings.ini in place (comments
-// and unknown keys survive) and tells Picod, which passes the change on to the running app.
+// and unknown keys survive) and tells Neond, which passes the change on to the running app.
 #include "pch.h"
 #include "MainWindow.xaml.h"
 #if __has_include("MainWindow.g.cpp")
@@ -17,7 +17,7 @@
 #include "resource.h"
 #include "../installer/version.h"
 #include "ini.h"
-#include "../apps/picoshot/src/common/protocol.h"
+#include "../apps/neonsnip/src/common/protocol.h"
 
 using namespace winrt;
 using namespace Microsoft::UI::Xaml;
@@ -34,18 +34,18 @@ struct HubApp {
     const wchar_t* name;
     int schema;               // RCDATA id
     const wchar_t* exe;       // in the install folder, for About
-    WPARAM on, off, reload;   // Picod commands
-    WPARAM settings;          // nonzero: the app shows its own settings, and this Picod command opens them
+    WPARAM on, off, reload;   // Neond commands
+    WPARAM settings;          // nonzero: the app shows its own settings, and this Neond command opens them
 };
 
 static const HubApp kApps[] = {
-    { L"picostart", L"PicoStart", IDR_SCHEMA_PICOSTART, L"PicoStart\\Pico.exe", PICOD_CMD_START_ON, PICOD_CMD_START_OFF, 0, PICOD_CMD_START_SETTINGS },
-    { L"picoshot", L"PicoShot", IDR_SCHEMA_PICOSHOT, L"PicoShot\\Pico.exe", PICOSHOT_CMD_ENABLE, PICOSHOT_CMD_DISABLE, PICOSHOT_CMD_RELOAD, 0 },
-    { L"picobar", L"PicoBar", IDR_SCHEMA_PICOBAR, L"PicoBar\\Pico.exe", PICOD_CMD_TASKBAR_ON, PICOD_CMD_TASKBAR_OFF, PICOD_CMD_TASKBAR_APPLY, 0 },
+    { L"neonstart", L"NeonStart", IDR_SCHEMA_NEONSTART, L"NeonStart\\NeonTools.exe", NEOND_CMD_START_ON, NEOND_CMD_START_OFF, 0, NEOND_CMD_START_SETTINGS },
+    { L"neonsnip", L"NeonSnip", IDR_SCHEMA_NEONSNIP, L"NeonSnip\\NeonTools.exe", NEONSNIP_CMD_ENABLE, NEONSNIP_CMD_DISABLE, NEONSNIP_CMD_RELOAD, 0 },
+    { L"neonbar", L"NeonBar", IDR_SCHEMA_NEONBAR, L"NeonBar\\NeonTools.exe", NEOND_CMD_TASKBAR_ON, NEOND_CMD_TASKBAR_OFF, NEOND_CMD_TASKBAR_APPLY, 0 },
 };
 
 static const wchar_t kLatestRelease[] = L"https://api.github.com/repos/neonekki/Pico-releases/releases/latest";
-static const wchar_t kVersion[] = L"" PICO_VERSION_STR;
+static const wchar_t kVersion[] = L"" NEONTOOLS_VERSION_STR;
 
 // The Hub sits in <install>\Hub with its Windows App SDK files; the apps sit in <install>.
 static std::wstring InstallDir()
@@ -60,7 +60,7 @@ static std::wstring InstallDir()
 static void LogHub(std::wstring const& text)
 {
     wchar_t path[MAX_PATH] = {};
-    if (!GetTempPathW(MAX_PATH, path) || wcscat_s(path, L"PicoHub.log") != 0) return;
+    if (!GetTempPathW(MAX_PATH, path) || wcscat_s(path, L"NeonHub.log") != 0) return;
     HANDLE f = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
                            OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) return;
@@ -93,21 +93,21 @@ static std::wstring SettingsFile(HubApp const& app)
     return path;
 }
 
-static HWND PicodWindow() { return FindWindowW(PICOSHOT_DAEMON_WINDOW_CLASS, nullptr); }
+static HWND NeondWindow() { return FindWindowW(NEONSNIP_DAEMON_WINDOW_CLASS, nullptr); }
 
-static LRESULT Picod(WPARAM cmd)
+static LRESULT Neond(WPARAM cmd)
 {
-    HWND h = PicodWindow();
+    HWND h = NeondWindow();
     DWORD_PTR r = 0;
-    if (!h || !SendMessageTimeoutW(h, RegisterWindowMessageW(PICOSHOT_COMMAND_MESSAGE), cmd, 0, SMTO_ABORTIFHUNG, 3000, &r))
+    if (!h || !SendMessageTimeoutW(h, RegisterWindowMessageW(NEONSNIP_COMMAND_MESSAGE), cmd, 0, SMTO_ABORTIFHUNG, 3000, &r))
         return 0;
     return static_cast<LRESULT>(r);
 }
 
-static bool StartPicod()
+static bool StartNeond()
 {
-    if (PicodWindow()) return true;
-    const std::wstring dir = InstallDir(), exe = dir + L"\\Pico.exe";
+    if (NeondWindow()) return true;
+    const std::wstring dir = InstallDir(), exe = dir + L"\\NeonTools.exe";
     std::wstring cmd = L"\"" + exe + L"\"";
     STARTUPINFOW si{ sizeof(si) };
     PROCESS_INFORMATION pi{};
@@ -115,7 +115,7 @@ static bool StartPicod()
     WaitForInputIdle(pi.hProcess, 5000);
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
-    return PicodWindow() != nullptr;
+    return NeondWindow() != nullptr;
 }
 
 static bool ReadIni(HubApp const& app, IniDoc* doc)
@@ -127,7 +127,7 @@ static bool ReadIni(HubApp const& app, IniDoc* doc)
 
 static std::wstring IniValue(IniDoc const& doc, std::wstring const& section, std::wstring const& key, std::wstring const& def)
 {
-    wchar_t buf[2048];  // PicoStart's [search] lists read up to 2047; a shorter buffer cut them and saved them cut
+    wchar_t buf[2048];  // NeonStart's [search] lists read up to 2047; a shorter buffer cut them and saved them cut
     return IniGet(&doc, section.c_str(), key.c_str(), buf, _countof(buf)) ? buf : def;
 }
 
@@ -150,7 +150,7 @@ static bool SaveValue(HubApp const& app, std::wstring const& section, std::wstri
         ok = IniSet(&doc, section.c_str(), key.c_str(), value.c_str()) && IniSaveFile(&doc, file.c_str());
     }
     IniFree(&doc);
-    if (ok && app.reload) Picod(app.reload);
+    if (ok && app.reload) Neond(app.reload);
     return ok;
 }
 
@@ -254,7 +254,7 @@ static Windows::Foundation::TimeSpan Ms(int ms)
     return std::chrono::milliseconds(ms);
 }
 
-namespace winrt::PicoHub::implementation
+namespace winrt::NeonHub::implementation
 {
     MainWindow::MainWindow()
     {
@@ -264,9 +264,9 @@ namespace winrt::PicoHub::implementation
         try { m_reduceMotion = !Windows::UI::ViewManagement::UISettings().AnimationsEnabled(); } catch (...) {}
 
         InitializeTitleBar();
-        PicoStartNavItem().Content(BuildNavLabel(L"PicoStart", &m_picoStartDot));
-        PicoShotNavItem().Content(BuildNavLabel(L"PicoShot", &m_picoShotDot));
-        PicoBarNavItem().Content(BuildNavLabel(L"PicoBar", &m_picoBarDot));
+        NeonStartNavItem().Content(BuildNavLabel(L"NeonStart", &m_neonStartDot));
+        NeonSnipNavItem().Content(BuildNavLabel(L"NeonSnip", &m_neonSnipDot));
+        NeonBarNavItem().Content(BuildNavLabel(L"NeonBar", &m_neonBarDot));
 
         Nav().SelectionChanged([this](NavigationView const&, NavigationViewSelectionChangedEventArgs const& e) {
             if (auto item = e.SelectedItem().try_as<NavigationViewItem>()) ShowPage(unbox_value<hstring>(item.Tag()).c_str());
@@ -352,17 +352,17 @@ namespace winrt::PicoHub::implementation
             state.statusText = L"On, but not running.";
             return state;
         }
-        if (app.on == PICOD_CMD_START_ON) {
-            if (!(status & PICOD_STATUS_START_RUNNING)) {
+        if (app.on == NEOND_CMD_START_ON) {
+            if (!(status & NEOND_STATUS_START_RUNNING)) {
                 state.kind = StatusKind::Warning;
                 state.statusText = L"On, but not running.";
             }
-        } else if (app.on == PICOSHOT_CMD_ENABLE) {
-            if (status & PICOSHOT_STATUS_HOTKEY_ACTIVE) {
+        } else if (app.on == NEONSNIP_CMD_ENABLE) {
+            if (status & NEONSNIP_STATUS_HOTKEY_ACTIVE) {
                 state.statusText = L"Ready: the capture hotkey is armed.";
             } else {
                 state.kind = StatusKind::Warning;
-                state.statusText = L"On, but the hotkey is not armed (error " + std::to_wstring(PICOSHOT_STATUS_ERROR(status)) + L").";
+                state.statusText = L"On, but the hotkey is not armed (error " + std::to_wstring(NEONSNIP_STATUS_ERROR(status)) + L").";
             }
         }
         return state;
@@ -377,9 +377,9 @@ namespace winrt::PicoHub::implementation
                                                               : L"TextFillColorDisabledBrush";
             dot.Fill(SolidColorBrush{ ColorFromBrushResource(key, Windows::UI::Colors::Gray()) });
         };
-        setDot(m_picoStartDot, GetToolRuntimeState(kApps[0], status).kind);
-        setDot(m_picoShotDot, GetToolRuntimeState(kApps[1], status).kind);
-        setDot(m_picoBarDot, GetToolRuntimeState(kApps[2], status).kind);
+        setDot(m_neonStartDot, GetToolRuntimeState(kApps[0], status).kind);
+        setDot(m_neonSnipDot, GetToolRuntimeState(kApps[1], status).kind);
+        setDot(m_neonBarDot, GetToolRuntimeState(kApps[2], status).kind);
     }
 
     Grid MainWindow::BuildPageHeader(std::wstring const& title, std::wstring const& subtitle, bool withRefreshButton)
@@ -528,7 +528,7 @@ namespace winrt::PicoHub::implementation
     {
         m_page = id;
         Body().Children().Clear();
-        const LRESULT status = Picod(PICOSHOT_CMD_GET_STATUS);
+        const LRESULT status = Neond(NEONSNIP_CMD_GET_STATUS);
         UpdateNavigationIndicators(status);
         TitleBarStateText().Text(status ? L"Connected" : L"Not connected");
         if (id == L"home") return ShowHome();
@@ -541,7 +541,7 @@ namespace winrt::PicoHub::implementation
     {
         ToggleSwitch ts;
         if (GetFileAttributesW((InstallDir() + L"\\" + app.exe).c_str()) == INVALID_FILE_ATTRIBUTES) {
-            ts.OffContent(box_value(L"Not installed. Run PicoSetup.exe again to add it."));
+            ts.OffContent(box_value(L"Not installed. Run NeonToolsSetup.exe again to add it."));
             ts.IsEnabled(false);
             return ts;
         }
@@ -553,11 +553,11 @@ namespace winrt::PicoHub::implementation
         ts.Toggled([this, &app, reverting = std::make_shared<bool>(false)](IInspectable const& s, RoutedEventArgs const&) {
             if (*reverting) return;   // IsOn below fires Toggled again
             const bool on = s.as<ToggleSwitch>().IsOn();
-            if (!StartPicod() || !Picod(on ? app.on : app.off)) {
+            if (!StartNeond() || !Neond(on ? app.on : app.off)) {
                 *reverting = true;
                 s.as<ToggleSwitch>().IsOn(!on);
                 *reverting = false;
-                ShowInfoBar(InfoBarSeverity::Error, L"Pico is not running. Pico.exe could not be started from " + InstallDir() + L".");
+                ShowInfoBar(InfoBarSeverity::Error, L"NeonTools is not running. NeonTools.exe could not be started from " + InstallDir() + L".");
             } else {
                 QueueShowPage(true);
             }
@@ -568,17 +568,17 @@ namespace winrt::PicoHub::implementation
     void MainWindow::ShowHome()
     {
         auto body = Body().Children();
-        const LRESULT status = Picod(PICOSHOT_CMD_GET_STATUS);
+        const LRESULT status = Neond(NEONSNIP_CMD_GET_STATUS);
         int active = 0;
         for (auto const& app : kApps) if (AppEnabled(app)) active++;
-        std::wstring headerText = !status ? L"Pico is not running. Turning an app on starts it."
+        std::wstring headerText = !status ? L"NeonTools is not running. Turning an app on starts it."
                                   : active == 3 ? L"All systems running"
                                                 : std::to_wstring(active) + L" of 3 tools active";
-        body.Append(BuildPageHeader(L"Pico", headerText, true));
+        body.Append(BuildPageHeader(L"NeonTools", headerText, true));
 
         if (!status) {
-            Button start = LinkButton(L"Start Pico", [this] {
-                StartPicod();
+            Button start = LinkButton(L"Start NeonTools", [this] {
+                StartNeond();
                 ShowPage(m_page);
             });
             body.Append(start);
@@ -627,7 +627,7 @@ namespace winrt::PicoHub::implementation
             icon.FontSize(16);
             icon.HorizontalAlignment(HorizontalAlignment::Center);
             icon.VerticalAlignment(VerticalAlignment::Center);
-            icon.Glyph(app.id == std::wstring(L"picostart") ? L"\uE8D6" : app.id == std::wstring(L"picoshot") ? L"\uE7A8" : L"\uE792");
+            icon.Glyph(app.id == std::wstring(L"neonstart") ? L"\uE8D6" : app.id == std::wstring(L"neonsnip") ? L"\uE7A8" : L"\uE792");
             iconTile.Child(icon);
             top.Children().Append(iconTile);
             auto toggle = EnabledSwitch(app).as<ToggleSwitch>();
@@ -642,7 +642,7 @@ namespace winrt::PicoHub::implementation
             name.Text(app.name);
             name.Style(Application::Current().Resources().Lookup(box_value(L"CardTitleTextStyle")).as<Style>());
             std::wstring description = schema.GetNamedString(L"description").c_str();
-            if (app.id == std::wstring(L"picoshot")) {
+            if (app.id == std::wstring(L"neonsnip")) {
                 const size_t p = description.find(L" Every key: docs/SETTINGS.md.");
                 if (p != std::wstring::npos) description.erase(p);
             }
@@ -662,14 +662,14 @@ namespace winrt::PicoHub::implementation
             bottom.Spacing(8);
             bottom.Children().Append(BuildStatusLine(runtime.statusText, runtime.kind, std::wstring(app.name) + L" status"));
 
-            if (app.id == std::wstring(L"picoshot")) {
+            if (app.id == std::wstring(L"neonsnip")) {
                 HyperlinkButton viewSettings;
                 viewSettings.Content(box_value(L"View all settings"));
                 viewSettings.Click([](IInspectable const&, RoutedEventArgs const&) {
-                    const std::wstring doc = InstallDir() + L"\\docs\\SETTINGS.md";
-                    ShellExecuteW(nullptr, L"open", doc.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                    ShellExecuteW(nullptr, L"open", L"https://github.com/neonekki/Pico/blob/main/apps/neonsnip/docs/SETTINGS.md",
+                                  nullptr, nullptr, SW_SHOWNORMAL);
                 });
-                Microsoft::UI::Xaml::Automation::AutomationProperties::SetName(viewSettings, L"View all PicoShot settings");
+                Microsoft::UI::Xaml::Automation::AutomationProperties::SetName(viewSettings, L"View all NeonSnip settings");
                 bottom.Children().Append(viewSettings);
             }
 
@@ -795,8 +795,8 @@ namespace winrt::PicoHub::implementation
 
         if (app.settings) {
             const HubApp* p = &app;
-            Button open = LinkButton(L"Open " + std::wstring(app.name) + L" settings", [p] { Picod(p->settings); });
-            open.IsEnabled(AppEnabled(app) && PicodWindow());
+            Button open = LinkButton(L"Open " + std::wstring(app.name) + L" settings", [p] { Neond(p->settings); });
+            open.IsEnabled(AppEnabled(app) && NeondWindow());
             body.Append(open);
             if (!open.IsEnabled()) body.Append(MakeText(L"Turn it on to open its settings."));
             return;
@@ -833,7 +833,7 @@ namespace winrt::PicoHub::implementation
         }
         IniFree(&doc);
 
-        if (std::wstring(app.id) == L"picobar") AddExplorerCard(Body());
+        if (std::wstring(app.id) == L"neonbar") AddExplorerCard(Body());
 
         const std::wstring file = SettingsFile(app);
         body.Append(LinkButton(L"Open settings.ini", [file] {
@@ -950,8 +950,8 @@ namespace winrt::PicoHub::implementation
         info.Children().Append(MakeText(L"Installed in " + dir));
         wchar_t hub[MAX_PATH];
         GetModuleFileNameW(nullptr, hub, MAX_PATH);
-        info.Children().Append(MakeText(L"Pico Hub " + FileVersion(hub)));
-        info.Children().Append(MakeText(L"Picod " + FileVersion(dir + L"\\Pico.exe")));
+        info.Children().Append(MakeText(L"NeonTools Hub " + FileVersion(hub)));
+        info.Children().Append(MakeText(L"Neond " + FileVersion(dir + L"\\NeonTools.exe")));
         for (auto const& app : kApps) info.Children().Append(MakeText(std::wstring(app.name) + L" " + FileVersion(dir + L"\\" + app.exe)));
         TextBlock status = MakeText(L"");
         Button check = LinkButton(L"Check for updates", [this, status] { CheckUpdates(status); });
@@ -969,28 +969,28 @@ namespace winrt::PicoHub::implementation
         status.Text(L"Checking...");
         try {
             http::HttpClient client;
-            client.DefaultRequestHeaders().UserAgent().ParseAdd(hstring(L"PicoHub/") + kVersion);
+            client.DefaultRequestHeaders().UserAgent().ParseAdd(hstring(L"NeonHub/") + kVersion);
             client.DefaultRequestHeaders().Accept().ParseAdd(L"application/vnd.github+json");
             const auto release = json::JsonObject::Parse(co_await client.GetStringAsync(Uri{ kLatestRelease }));
             const std::wstring tag = release.GetNamedString(L"tag_name").c_str();
             if (!Newer(tag, kVersion)) {
-                status.Text(L"Pico " + std::wstring(kVersion) + L" is the latest version.");
+                status.Text(L"NeonTools " + std::wstring(kVersion) + L" is the latest version.");
                 co_return;
             }
             hstring exeUrl, sumsUrl;
             for (auto const& a : release.GetNamedArray(L"assets")) {
                 const auto asset = a.GetObject();
-                if (asset.GetNamedString(L"name") == L"PicoSetup.exe") exeUrl = asset.GetNamedString(L"browser_download_url");
+                if (asset.GetNamedString(L"name") == L"NeonToolsSetup.exe") exeUrl = asset.GetNamedString(L"browser_download_url");
                 if (asset.GetNamedString(L"name") == L"SHA256SUMS.txt") sumsUrl = asset.GetNamedString(L"browser_download_url");
             }
             if (exeUrl.empty() || sumsUrl.empty()) {
-                status.Text(L"Release " + tag + L" has no PicoSetup.exe or SHA256SUMS.txt.");
+                status.Text(L"Release " + tag + L" has no NeonToolsSetup.exe or SHA256SUMS.txt.");
                 co_return;
             }
 
             ContentDialog ask;
             ask.XamlRoot(Content().XamlRoot());
-            ask.Title(box_value(L"Pico " + tag + L" is available"));
+            ask.Title(box_value(L"NeonTools " + tag + L" is available"));
             ScrollViewer notes;
             notes.MaxHeight(320);
             notes.Content(MakeText(release.GetNamedString(L"body", L"").c_str()));
@@ -1009,7 +1009,7 @@ namespace winrt::PicoHub::implementation
             namespace crypto = Windows::Security::Cryptography;
             const auto sha = crypto::Core::HashAlgorithmProvider::OpenAlgorithm(crypto::Core::HashAlgorithmNames::Sha256());
             const std::wstring got = crypto::CryptographicBuffer::EncodeToHexString(sha.HashData(exe)).c_str();
-            const std::wstring want = ListedHash(sums, L"PicoSetup.exe");
+            const std::wstring want = ListedHash(sums, L"NeonToolsSetup.exe");
             if (want.empty() || _wcsicmp(got.c_str(), want.c_str())) {
                 status.Text(L"The download does not match its SHA256 in SHA256SUMS.txt. Nothing was installed.");
                 co_return;
@@ -1017,7 +1017,7 @@ namespace winrt::PicoHub::implementation
 
             wchar_t temp[MAX_PATH];
             GetTempPathW(MAX_PATH, temp);
-            const std::wstring dir = std::wstring(temp) + L"PicoUpdate", path = dir + L"\\PicoSetup.exe";
+            const std::wstring dir = std::wstring(temp) + L"NeonToolsUpdate", path = dir + L"\\NeonToolsSetup.exe";
             CreateDirectoryW(dir.c_str(), nullptr);
             com_array<uint8_t> bytes;
             crypto::CryptographicBuffer::CopyToByteArray(exe, bytes);

@@ -3,7 +3,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
-    <!-- The look follows PicoStart's menu (main.cpp): acrylic, white layers at 5.5%, rims at 11%,
+    <!-- The look follows NeonStart's menu (main.cpp): acrylic, white layers at 5.5%, rims at 11%,
          rounded 20 cards and 14 controls, its blue accent. -->
     <Color x:Key="SystemAccentColor">#3DC4FF</Color>
     <Color x:Key="SystemAccentColorLight1">#3DC4FF</Color>

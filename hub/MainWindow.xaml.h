@@ -5,7 +5,7 @@
 struct HubApp;
 struct ExplorerRestartResult;
 
-namespace winrt::PicoHub::implementation
+namespace winrt::NeonHub::implementation
 {
     struct MainWindow : MainWindowT<MainWindow>
     {
@@ -58,13 +58,13 @@ namespace winrt::PicoHub::implementation
         bool m_closed{ false };
         int m_homeColumns{ 0 };
         std::function<void()> m_infoBarRetry;
-        winrt::Microsoft::UI::Xaml::Shapes::Ellipse m_picoStartDot{ nullptr };
-        winrt::Microsoft::UI::Xaml::Shapes::Ellipse m_picoShotDot{ nullptr };
-        winrt::Microsoft::UI::Xaml::Shapes::Ellipse m_picoBarDot{ nullptr };
+        winrt::Microsoft::UI::Xaml::Shapes::Ellipse m_neonStartDot{ nullptr };
+        winrt::Microsoft::UI::Xaml::Shapes::Ellipse m_neonSnipDot{ nullptr };
+        winrt::Microsoft::UI::Xaml::Shapes::Ellipse m_neonBarDot{ nullptr };
     };
 }
 
-namespace winrt::PicoHub::factory_implementation
+namespace winrt::NeonHub::factory_implementation
 {
     struct MainWindow : MainWindowT<MainWindow, implementation::MainWindow>
     {

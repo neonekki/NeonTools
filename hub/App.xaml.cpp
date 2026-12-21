@@ -13,12 +13,12 @@
 using namespace winrt;
 using namespace Microsoft::UI::Xaml;
 
-std::wstring g_startPage = L"home";   // --page <app id>, from Picod's tray menu
+std::wstring g_startPage = L"home";   // --page <app id>, from Neond's tray menu
 
 static void LogLine(const char* text)
 {
     wchar_t path[MAX_PATH] = {};
-    if (!GetTempPathW(MAX_PATH, path) || wcscat_s(path, L"PicoHub.log") != 0) return;
+    if (!GetTempPathW(MAX_PATH, path) || wcscat_s(path, L"NeonHub.log") != 0) return;
     HANDLE f = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
                            OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) return;
@@ -43,11 +43,11 @@ static LONG WINAPI LogCrash(EXCEPTION_POINTERS* p)
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
-namespace winrt::PicoHub::implementation
+namespace winrt::NeonHub::implementation
 {
     App::App()
     {
-        PicoSetAppId();   // one Task Manager group with the other Pico processes
+        NeonSetAppId();   // one Task Manager group with the other NeonTools processes
         SetUnhandledExceptionFilter(LogCrash);
         // An error in an event handler is logged and the Hub stays open.
         UnhandledException([](IInspectable const&, UnhandledExceptionEventArgs const& e)
@@ -63,9 +63,9 @@ namespace winrt::PicoHub::implementation
     {
         // One Hub: a second start brings the first one forward.
         // shortcut: the second start's --page is dropped; pass it over if the tray menu needs it
-        CreateMutexW(nullptr, FALSE, L"Local\\PicoHub");
+        CreateMutexW(nullptr, FALSE, L"Local\\NeonHub");
         if (GetLastError() == ERROR_ALREADY_EXISTS) {
-            if (HWND w = FindWindowW(L"WinUIDesktopWin32WindowClass", L"Pico Hub")) {
+            if (HWND w = FindWindowW(L"WinUIDesktopWin32WindowClass", L"NeonTools Hub")) {
                 ShowWindow(w, SW_RESTORE);
                 SetForegroundWindow(w);
             }

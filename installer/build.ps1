@@ -1,4 +1,4 @@
-# Builds out\PicoSetup.exe with Inno Setup from the staged folder -Dist, stamped with the suite version
+# Builds out\NeonToolsSetup.exe with Inno Setup from the staged folder -Dist, stamped with the suite version
 # from version.h, plus out\SHA256SUMS.txt for the release. build.cmd builds the helper first and calls this.
 param(
     [Parameter(Mandatory = $true)][string]$Dist,
@@ -7,10 +7,10 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path   # $PSScriptRoot is empty in Windows PowerShell 5.1 param defaults
-if (-not $Helper) { $Helper = Join-Path $here 'build\PicoSetupHelper.exe' }
+if (-not $Helper) { $Helper = Join-Path $here 'build\NeonToolsSetupHelper.exe' }
 if (-not $OutDir) { $OutDir = Join-Path $here '..\out' }
 
-$version = (Select-String -Path (Join-Path $here 'version.h') -Pattern 'PICO_VERSION_STR "([^"]+)"').Matches[0].Groups[1].Value
+$version = (Select-String -Path (Join-Path $here 'version.h') -Pattern 'NEONTOOLS_VERSION_STR "([^"]+)"').Matches[0].Groups[1].Value
 
 # ISCC.exe: on PATH, or where the Inno Setup 6 installer put it (per user or for all users).
 $iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
@@ -32,10 +32,10 @@ function Hash([string]$rel) {
 $dist = (Resolve-Path $Dist).Path
 $out = [IO.Path]::GetFullPath($OutDir)
 & $iscc /Qp "/DAppVersion=$version" "/DSourceDir=$dist" "/DHelperExe=$((Resolve-Path $Helper).Path)" "/DOutputDir=$out" `
-    "/DHookHash=$(Hash 'PicoStart\PicoHook.dll')" "/DTapHash=$(Hash 'PicoBar\TaskbarLiteTap.dll')" (Join-Path $here 'Pico.iss')
+    "/DHookHash=$(Hash 'NeonStart\NeonHook.dll')" "/DTapHash=$(Hash 'NeonBar\TaskbarLiteTap.dll')" (Join-Path $here 'NeonTools.iss')
 if ($LASTEXITCODE) { throw "ISCC failed with exit code $LASTEXITCODE" }
 
-$setup = Join-Path $out 'PicoSetup.exe'
+$setup = Join-Path $out 'NeonToolsSetup.exe'
 $sha = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
-Set-Content (Join-Path $out 'SHA256SUMS.txt') "$sha  PicoSetup.exe" -Encoding ascii
-Write-Host "PicoSetup.exe $version, $((Get-Item $setup).Length) bytes"
+Set-Content (Join-Path $out 'SHA256SUMS.txt') "$sha  NeonToolsSetup.exe" -Encoding ascii
+Write-Host "NeonToolsSetup.exe $version, $((Get-Item $setup).Length) bytes"

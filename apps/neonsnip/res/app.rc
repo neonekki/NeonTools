@@ -1,0 +1,9 @@
+#include <windows.h>
+#include "version.h"
+#include "resource_ids.h"
+
+IDI_APP ICON "NeonTools-small.ico"
+
+#define NEONSNIP_FILE_DESC "NeonSnip"   // Task Manager name
+#define NEONSNIP_ORIG_NAME "NeonTools.exe"
+#include "version_block.rc"

@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Window
-    x:Class="PicoHub.MainWindow"
+    x:Class="NeonHub.MainWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    Title="Pico Hub">
-    <!-- The tint over the acrylic: PicoStart's black theme (black at 60%). -->
+    Title="NeonTools Hub">
+    <!-- The tint over the acrylic: NeonStart's black theme (black at 60%). -->
     <Grid x:Name="RootGrid" Background="#99000000">
         <Grid.RowDefinitions>
             <RowDefinition Height="32" /><!-- TitleBarHeight: a Double resource cannot set a GridLength -->
@@ -27,7 +27,7 @@
             </Grid.ColumnDefinitions>
 
             <TextBlock Grid.Column="3"
-                       Text="Pico Hub"
+                       Text="NeonTools Hub"
                        Style="{StaticResource BodySecondaryTextStyle}"
                        FontSize="12"
                        VerticalAlignment="Center" />
@@ -57,17 +57,17 @@
                             <FontIcon Glyph="&#xE80F;" />
                         </NavigationViewItem.Icon>
                     </NavigationViewItem>
-                    <NavigationViewItem x:Name="PicoStartNavItem" Content="PicoStart" Tag="picostart">
+                    <NavigationViewItem x:Name="NeonStartNavItem" Content="NeonStart" Tag="neonstart">
                         <NavigationViewItem.Icon>
                             <FontIcon Glyph="&#xE8D6;" />
                         </NavigationViewItem.Icon>
                     </NavigationViewItem>
-                    <NavigationViewItem x:Name="PicoShotNavItem" Content="PicoShot" Tag="picoshot">
+                    <NavigationViewItem x:Name="NeonSnipNavItem" Content="NeonSnip" Tag="neonsnip">
                         <NavigationViewItem.Icon>
                             <FontIcon Glyph="&#xE7A8;" />
                         </NavigationViewItem.Icon>
                     </NavigationViewItem>
-                    <NavigationViewItem x:Name="PicoBarNavItem" Content="PicoBar" Tag="picobar">
+                    <NavigationViewItem x:Name="NeonBarNavItem" Content="NeonBar" Tag="neonbar">
                         <NavigationViewItem.Icon>
                             <FontIcon Glyph="&#xE792;" />
                         </NavigationViewItem.Icon>

@@ -1,4 +1,4 @@
-namespace PicoHub
+namespace NeonHub
 {
     [default_interface]
     runtimeclass MainWindow : Microsoft.UI.Xaml.Window

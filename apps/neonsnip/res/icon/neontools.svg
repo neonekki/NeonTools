@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<defs>
+<linearGradient id="g" gradientUnits="userSpaceOnUse" x1="322" y1="0" x2="702" y2="0"><stop stop-color="#00e5ff"/><stop offset="1" stop-color="#ff2ec4"/></linearGradient>
+<filter id="b" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024"><feGaussianBlur stdDeviation="40"/></filter>
+</defs>
+<rect x="37" y="37" width="950" height="950" rx="215" fill="#000" stroke="#2c2c32" stroke-width="10"/>
+<path d="M322 724L322 300L702 724L702 300" stroke="url(#g)" stroke-width="84" opacity=".8" filter="url(#b)"/>
+<path d="M322 724L322 300L702 724L702 300" stroke="url(#g)" stroke-width="84"/>
+<path d="M322 724L322 300L702 724L702 300" stroke="#fff" stroke-width="22"/>
+</svg>
