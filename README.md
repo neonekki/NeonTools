@@ -20,7 +20,7 @@ A Start and search menu, a screenshot tool and a taskbar styler, all managed fro
 
 ## NeonStart layouts
 
-Three layouts, picked on NeonStart's own settings page (`layout=modern|classic|bar` in `settings.ini`).
+Three layouts, picked on NeonStart's own settings page (`layout=modern|classic|bar` in `settings.ini`). Classic is the default.
 
 | Modern | Classic |
 |---|---|
@@ -29,6 +29,8 @@ Three layouts, picked on NeonStart's own settings page (`layout=modern|classic|b
 **Bar**: a search bar in mid screen that grows to fit its results.
 
 <p align="center"><img src="docs/images/neonstart-bar.png" alt="NeonStart Bar layout" width="520"></p>
+
+**Animations**: 14 styles (Instant, Snappy, Springy, Cascade, their "2" remakes on springs, Fluid, Jelly, Zoom, Unfold, Wave, Flip, Bounce) and a speed setting. They run in the Windows compositor, at the refresh rate of the display.
 
 ## How it works
 

@@ -110,12 +110,14 @@ struct Pin {
   std::wstring folder;             // empty: a single app
   std::vector<std::wstring> apps;  // app targets, as in Entry
 };
+constexpr int kMotionCount = 14;
 struct Settings {
   int theme = 0;     // 0 black, 1 gray, 2 light, 3 custom color, 4 Windows mode (gray or light)
   int backdrop = 0;  // 0 acrylic, 1 Mica, 2 Mica Alt, 3 solid
-  int anim = 1;      // animation style, Motion in main.cpp: 0 instant, 1 snappy, 2 springy, 3 cascade
+  int anim = 1;      // animation style, an index into kStyles in motion.h
+  int speed = 100;   // animation speed in percent, 25 to 400
   int zoom = 100;    // menu size in percent of the Windows scale, one of kZooms in main.cpp
-  int layout = 0;    // 0 Modern (pinned grid), 1 Classic (two-column list, like Windows 7), 2 Bar (search bar in mid screen)
+  int layout = 1;    // 0 Modern (pinned grid), 1 Classic (two-column list, like Windows 7), 2 Bar (search bar in mid screen)
   int rows = 8;      // Bar: result rows shown before the list scrolls, 4 to 12
   uint32_t accent = 0x3dc4ff, custom = 0x808080;
   bool winAccent = false;  // the accent follows Windows' accent color

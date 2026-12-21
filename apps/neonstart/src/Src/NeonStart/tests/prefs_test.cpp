@@ -23,7 +23,7 @@ static int g_fail = 0;
 static bool Same(Settings const& a, Settings const& b) {
   bool pins = a.pins.size() == b.pins.size();
   for (size_t i = 0; pins && i < a.pins.size(); i++) pins = a.pins[i].folder == b.pins[i].folder && a.pins[i].apps == b.pins[i].apps;
-  return pins && a.used == b.used && a.hasPins == b.hasPins && a.theme == b.theme && a.backdrop == b.backdrop && a.anim == b.anim &&
+  return pins && a.used == b.used && a.hasPins == b.hasPins && a.theme == b.theme && a.backdrop == b.backdrop && a.anim == b.anim && a.speed == b.speed &&
          a.zoom == b.zoom && a.layout == b.layout && a.accent == b.accent && a.custom == b.custom && a.winAccent == b.winAccent &&
          a.compact == b.compact && a.underline == b.underline && a.recent == b.recent && a.top == b.top && a.files == b.files &&
          a.settings == b.settings && a.mostUsed == b.mostUsed && a.pLock == b.pLock && a.pSignOut == b.pSignOut &&
@@ -47,7 +47,8 @@ int wmain(int argc, wchar_t** argv) {
   CHECK(Same(LoadSettings(), Settings{}));
   Settings first;
   first.enabled = first.hasPins = true;
-  first.layout = 1;
+  first.layout = 2;
+  first.anim = kMotionCount - 1, first.speed = 150;
   first.pins = {{L"", {L"C:\\Windows\\notepad.exe"}}, {L"Tools", {L"a", L"b"}}};
   first.used = {{L"calc", 42}};
   SaveSettings(first);

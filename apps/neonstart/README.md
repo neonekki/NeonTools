@@ -5,6 +5,7 @@ The Start and search menu of [NeonTools](../../README.md). It opens on the Win k
 | File | What |
 |---|---|
 | `main.cpp` | Window, layouts (Modern, Classic, Bar), input, settings page, idle memory (`Trim()`), injecting the hook |
+| `motion.h` | The animation styles as data: curves, springs, distances |
 | `gfx.cpp` | Direct2D, DirectWrite and Composition |
 | `search.cpp` | Ranking, calculator, commands, file search, `-selftest` |
 | `shell.cpp` | Installed apps, icons, jump lists, launching |
