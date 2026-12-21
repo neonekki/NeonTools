@@ -283,7 +283,7 @@ static bool ApplyLook(const Config& cfg, bool waitForTaskbar)
     if (!tray) { Log("taskbar not found"); return false; }
 
     HWND bars[16];
-    const int barCount = CollectTaskbars(bars, 16);
+    int barCount = CollectTaskbars(bars, 16);
     Log("taskbars: %d", barCount);
     ApplyWindowLevel(bars, barCount, cfg.removeSeparator);
 
@@ -307,13 +307,15 @@ static bool ApplyLook(const Config& cfg, bool waitForTaskbar)
         return false;
     }
 
-    // A sent message makes explorer run the hook, which loads the DLL and attaches there.
+    // A sent message makes explorer run the hook, which loads the DLL and attaches there. Each ping
+    // may attach anew (see TryStart), so they get further apart: 12 in about 28 seconds.
     bool ok = false;
-    for (int i = 0; i < 40 && !ok; i++)
+    for (int i = 0; i < 12 && !ok; i++)
     {
         DWORD_PTR res = 0;
-        SendMessageTimeoutW(tray, WM_NULL, kTapPing, 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, 2000, &res);
-        if (WaitForSingleObject(ready, 700) == WAIT_OBJECT_0) ok = true;
+        barCount = CollectTaskbars(bars, 16);   // a new explorer adds the other monitors' taskbars late
+        SendMessageTimeoutW(tray, WM_NULL, kTapPing, barCount, SMTO_ABORTIFHUNG | SMTO_BLOCK, 2000, &res);
+        if (WaitForSingleObject(ready, 700 + 300 * i) == WAIT_OBJECT_0) ok = true;
     }
 
     // The TAP pins the DLL in explorer; the hook has done its job either way.

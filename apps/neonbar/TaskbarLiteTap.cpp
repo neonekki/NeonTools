@@ -535,6 +535,9 @@ public:
             return S_OK;
         }
         g_instance = this;
+        // The replay below lists everything again, with this instance's handles.
+        g_taskbarControls.n = g_taskbarFills.n = g_taskbarStrokes.n = 0;
+        g_previewFills.n = g_previewBorders.n = g_jumpBorders.n = 0;
 
         HRESULT hr = site->QueryInterface(IID_PPV_ARGS(m_diag.GetAddressOf()));
         if (FAILED(hr)) { TapLog("[tap] no IXamlDiagnostics hr=0x%08X", (unsigned)hr); return hr; }
@@ -557,7 +560,6 @@ public:
                s.previewMode == kPreviewClear ? "clear"
                    : (s.previewMode == kPreviewColor ? "colour" : "windows default"),
                m_controls + m_fills + m_strokes + m_preview);
-        SignalReady();
         return hr;
     }
     STDMETHODIMP GetSite(REFIID riid, void** ppv) override
@@ -589,7 +591,7 @@ public:
     // IVisualTreeServiceCallback
     STDMETHODIMP OnVisualTreeChange(ParentChildRelation rel, VisualElement el, VisualMutationType type) override
     {
-        if ((int)type != 0) return S_OK;              // 0 == Add
+        if ((int)type != 0 || g_instance != this) return S_OK;   // 0 == Add; an older attach is done
         if (!el.Handle || !el.Name || !el.Type) return S_OK;
 
         // Links are kept for every element (the ancestry of the ones we style runs through
@@ -768,9 +770,13 @@ static void CALLBACK OnForeground(HWINEVENTHOOK, DWORD, HWND hwnd, LONG idObject
     g_shellTid = tid;
 }
 
-static void TryStart()
+// taskbars: how many the exe sees. It is told "ready" once that many are styled, and pings again
+// until then. Attached before explorer has built the taskbar, a TAP finds nothing and may hear of
+// nothing later, and advising it again hangs. So each of those pings attaches a new one.
+static void TryStart(int taskbars)
 {
-    if (InterlockedCompareExchange(&g_attached, 0, 0) != 0)
+    const bool first = InterlockedCompareExchange(&g_attached, 0, 0) == 0;
+    if (!first && g_taskbarControls.n >= taskbars)
     {
         // Already attached in this explorer session (the exe was run again).
         if (g_instance) g_instance->RefreshStyles();
@@ -814,11 +820,10 @@ static void TryStart()
     if (SUCCEEDED(hr))
     {
         InterlockedExchange(&g_attached, 1);
-        if (g_isExplorer &&
+        if (g_isExplorer && first &&
             !SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr, OnForeground,
                              0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS))
             TapLog("[tap] foreground hook failed (%lu)", GetLastError());
-        SignalReady();
     }
 }
 
@@ -829,7 +834,7 @@ extern "C" __declspec(dllexport) LRESULT CALLBACK TapHookProc(int nCode, WPARAM 
     // through, so each run attaches or refreshes once, however long explorer has been up.
     const CWPSTRUCT* cwp = reinterpret_cast<const CWPSTRUCT*>(lParam);
     if (nCode >= 0 && cwp && cwp->message == WM_NULL && cwp->wParam == kTapPing)
-        TryStart();
+        TryStart((int)cwp->lParam);
     return CallNextHookEx(nullptr, nCode, wParam, lParam);
 }
 

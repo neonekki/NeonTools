@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(NeonSnip VERSION 0.7.0 LANGUAGES CXX RC)
+project(NeonSnip VERSION 0.7.1 LANGUAGES CXX RC)
 
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "NeonSnip builds for x64 only.")
