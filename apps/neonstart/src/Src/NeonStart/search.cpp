@@ -285,12 +285,30 @@ static std::wstring Lower(std::wstring_view s) {
   return out;
 }
 
-// 0: name starts with the query, 1: a later word starts with it, -1: no match. Mid-word hits ("s" in "Discord") don't count.
+// The query is the starts of n's words in order: "vsc" and "vs code" find "Visual Studio Code". Only a space skips words.
+static bool WordStarts(std::wstring_view n, std::wstring_view q) {
+  if (q.empty()) return true;
+  const bool skip = q[0] == L' ';
+  while (q.starts_with(L' ')) q.remove_prefix(1);
+  for (size_t i = 0; i < n.size(); ++i) {
+    if (!iswalnum(n[i]) || (i && iswalnum(n[i - 1]))) continue;  // not a word start
+    size_t end = i;
+    while (end < n.size() && iswalnum(n[end])) ++end;
+    for (size_t k = 0; k < q.size() && i + k < end && n[i + k] == q[k];)
+      if (++k; WordStarts(n.substr(end), q.substr(k))) return true;
+    if (!skip) return false;
+  }
+  return false;
+}
+
+// 0: name starts with the query, 1: a later word starts with it, 2: it is the starts of several words (at stays 0), -1: no match.
+// Mid-word hits ("s" in "Discord") don't count.
 static int Match(std::wstring_view name, std::wstring const& lowerQuery, size_t* at) {
   const std::wstring n = Lower(name);
   for (size_t pos = n.find(lowerQuery); pos != n.npos; pos = n.find(lowerQuery, pos + 1))
     if (pos == 0 || !iswalnum(n[pos - 1])) return *at = pos, pos == 0 ? 0 : 1;
-  return -1;
+  *at = 0;
+  return lowerQuery.size() > 1 && WordStarts(n, lowerQuery) ? 2 : -1;
 }
 
 bool NameMatches(std::wstring_view name, std::wstring_view query) {
@@ -338,20 +356,10 @@ static std::wstring UrlEncode(std::wstring_view s) {
   return out;
 }
 
-// Apps most people open, best first; a match ranks by this when the user has not opened it from NeonStart yet.
-static constexpr std::wstring_view kPopular[] = {
-    L"google chrome", L"file explorer", L"visual studio code", L"discord", L"spotify", L"microsoft edge", L"firefox", L"steam",
-    L"settings", L"terminal", L"thorium", L"brave", L"opera", L"whatsapp", L"telegram", L"notepad", L"calculator", L"task manager",
-    L"obs studio", L"word", L"excel", L"powerpoint", L"outlook", L"teams", L"zoom", L"slack", L"epic games launcher", L"battle.net",
-    L"paint", L"photos", L"snipping tool", L"command prompt", L"windows powershell", L"control panel", L"vlc media player"};
-
-// Higher is better: opened from NeonStart (newest highest), then popular, then 0.
+// Higher is better: opened from NeonStart (newest highest), else 0.
 static int Boost(Entry const& e, std::vector<std::pair<std::wstring, uint64_t>> const& used) {
   for (size_t i = 0; i < used.size(); ++i)
-    if (used[i].first == e.target) return 1000 - int(i);
-  const std::wstring n = Lower(e.name);
-  for (size_t i = 0; i < std::size(kPopular); ++i)
-    if (n == kPopular[i] || (n.starts_with(kPopular[i]) && n[kPopular[i].size()] == L' ')) return int(std::size(kPopular) - i);
+    if (used[i].first == e.target) return int(used.size() - i);
   return 0;
 }
 
@@ -371,12 +379,14 @@ std::vector<Result> Search(std::wstring_view query, Chip chip, std::vector<Entry
     else if (commands && (IsLocation(q) || IsCommand(q))) out.push_back({Kind::Run, q, L"Run command", q});
   }
   struct Candidate {
-    int cls, kind;  // name starts with the query first, then apps before settings before files
+    int cls, kind;  // Match's class, -1 for the whole name; then apps before settings before files
     Result r;
-    int boost = 0;  // within a class: often used and popular apps first
+    int boost = 0;  // within a class: apps opened from NeonStart first
   };
   std::vector<Candidate> found;
   size_t at = 0;
+  auto rank = [&](std::wstring_view name, int m) { return m == 0 && name.size() == q.size() ? -1 : m; };
+  auto marked = [&](int m) { return m == 0 || m == 1 ? q.size() : 0; };  // several word starts have no single span to highlight
   if (chip == ChipAll && actions)
     for (auto& w : kPower) {
       const bool off = (w.p != Power::Lock && w.p != Power::SignOut && PowerRestricted()) || (w.p == Power::Hibernate && !CanHibernate());
@@ -389,24 +399,25 @@ std::vector<Result> Search(std::wstring_view query, Chip chip, std::vector<Entry
   if (chip == ChipAll || chip == ChipApps)
     for (auto& e : apps)
       if (int m = Match(e.name, lq, &at); m >= 0 && !Hidden(e.name)) {
-        found.push_back({m, 0, {Kind::App, e.name, L"Application", e.target, e.icon, at, q.size()}, Boost(e, used)});
+        found.push_back({rank(e.name, m), 0, {Kind::App, e.name, L"Application", e.target, e.icon, at, marked(m)}, Boost(e, used)});
       }
   if ((chip == ChipAll || chip == ChipSettings) && withSettings)
     for (auto& s : kSettings) {
       int m = Match(s.name, lq, &at);
-      Result r{Kind::Setting, s.name, std::wstring_view(s.uri).starts_with(L"ms-settings:") ? L"Settings" : L"Control Panel", s.uri, nullptr, m >= 0 ? at : 0, m >= 0 ? q.size() : 0};
-      if ((m >= 0 || Match(s.words, lq, &at) >= 0) && !Hidden(s.name)) found.push_back({m != 0, 1, r});
+      Result r{Kind::Setting, s.name, std::wstring_view(s.uri).starts_with(L"ms-settings:") ? L"Settings" : L"Control Panel", s.uri, nullptr, at, marked(m)};
+      if (const int w = m == 0 || m == 1 ? m : Match(s.words, lq, &at); w == 0 || w == 1) m = std::max(m == 0 ? 0 : 1, w);
+      if (m >= 0 && !Hidden(s.name)) found.push_back({rank(s.name, m), 1, r});
     }
   if ((chip == ChipAll || chip == ChipSettings) && withSettings)
     for (auto& t : tasks)  // after the named pages above, which sort first among equals
-      if (int m = Match(t.name, lq, &at); m >= 0 && !Hidden(t.name)) found.push_back({m, 1, {Kind::Setting, t.name, L"Control Panel", t.target, nullptr, at, q.size()}});
+      if (int m = Match(t.name, lq, &at); (m == 0 || m == 1) && !Hidden(t.name)) found.push_back({m, 1, {Kind::Setting, t.name, L"Control Panel", t.target, nullptr, at, q.size()}});
   if (chip == ChipAll || chip == ChipFiles)
     for (auto& f : files) {
       if (Hidden(f.name) || (!folders && f.sub == L"Folder")) continue;
       Result r = f;
       int m = Match(f.name, lq, &at);
-      r.hit = m >= 0 ? at : 0;
-      r.hitLen = m >= 0 ? q.size() : 0;
+      r.hit = at;
+      r.hitLen = marked(m);
       if (m >= 0 || chip == ChipFiles) found.push_back({m != 0, 2, r});  // index hits on folder or content only under Files
     }
   // Files come from a slower worker and arrive after the apps are already on screen. They sort below every app and setting,
@@ -414,17 +425,8 @@ std::vector<Result> Search(std::wstring_view query, Chip chip, std::vector<Entry
   std::stable_sort(found.begin(), found.end(), [](auto& x, auto& y) {
     return std::make_tuple(x.kind == 2, x.cls, x.kind, y.boost) < std::make_tuple(y.kind == 2, y.cls, y.kind, x.boost);
   });
-  // The list scrolls, so it holds up to 60 rows. All leads with up to 3 apps and 1 setting, then everything else in rank order.
-  const size_t cap = 60 - (chip == ChipAll);
-  std::vector<bool> lead(found.size());
-  if (chip == ChipAll) {
-    int left[3] = {3, 1, 0};
-    for (size_t i = 0; i < found.size(); ++i)
-      if (left[found[i].kind] > 0) --left[found[i].kind], lead[i] = true;
-  }
-  for (bool pass : {true, false})
-    for (size_t i = 0; i < found.size() && out.size() < cap; ++i)
-      if (lead[i] == pass) out.push_back(std::move(found[i].r));
+  const size_t cap = 60 - (chip == ChipAll);  // the list scrolls; the web row is the 60th
+  for (size_t i = 0; i < found.size() && out.size() < cap; ++i) out.push_back(std::move(found[i].r));
   if (chip == ChipAll)
     out.push_back({Kind::Web, L"Search the web for \"" + q + L"\"", L"Opens your browser", q});
   return out;
@@ -594,7 +596,7 @@ static std::vector<Result> Walk(std::wstring const& lq, IWICImagingFactory* wic,
       size_t at;
       const int m = Match(fd.cFileName, lq, &at);
       if ((m == 0 || m == 1) && !Hidden(fd.cFileName)) hits.push_back({m, fd.cFileName, dirs[i]}), starts += m == 0;  // "contains" matches flood the list
-    } while (FindNextFileW(h, &fd));
+    } while (FindNextFileW(h, &fd) && GetTickCount64() < deadline && !Superseded());  // one huge folder keeps to the budget too
     FindClose(h);
   }
   std::stable_sort(hits.begin(), hits.end(), [](auto& a, auto& b) { return a.cls < b.cls; });
@@ -732,9 +734,16 @@ int SelfCheck() {
   check(r.size() == 2 && r[1].hit == 14 && r[1].hitLen == 4 && r[0].sub == L"Application");
   std::vector<Entry> s{{L"Samples Viewer", L"a"}, {L"Spotify", L"b"}, {L"Steam", L"c"}, {L"Sticky Notes", L"d"}};
   r = Search(L"s", ChipApps, s, {});
-  check(r.size() == 4 && r[0].name == L"Spotify" && r[1].name == L"Steam");
-  r = Search(L"s", ChipApps, s, {}, {{L"d", 0}});  // opened from NeonStart beats popular
-  check(r.size() == 4 && r[0].name == L"Sticky Notes" && r[1].name == L"Spotify");
+  check(r.size() == 4 && r[0].name == L"Samples Viewer" && r[1].name == L"Spotify");  // equal matches keep the A to Z order of the list
+  r = Search(L"s", ChipApps, s, {}, {{L"d", 0}, {L"c", 0}});  // opened from NeonStart first, newest on top
+  check(r.size() == 4 && r[0].name == L"Sticky Notes" && r[1].name == L"Steam" && r[2].name == L"Samples Viewer");
+  for (auto q : {L"vsc", L"vs code", L"visual code", L"viscode"}) {
+    r = Search(q, ChipApps, apps, {});
+    check(r.size() == 1 && r[0].name == L"Visual Studio Code" && r[0].hitLen == 0);
+  }
+  for (auto q : {L"vc", L"code visual", L"vi sual", L"isc", L"vscx"}) check(Search(q, ChipApps, apps, {}).empty());
+  r = Search(L"display", ChipAll, apps, {}, {{L"", 0}});  // the whole name beats an app that only starts with it
+  check(r.size() > 2 && r[0].name == L"Display" && r[0].kind == Kind::Setting && r[1].name == L"Display Fusion");
   r = Search(L"disp", ChipAll, apps, {});
   check(r.size() >= 3 && r[0].kind == Kind::App && r[1].kind == Kind::Setting && r.back().kind == Kind::Web);
   r = Search(L"2*21", ChipAll, apps, {});
@@ -751,8 +760,8 @@ int SelfCheck() {
   check(TypeOf(L"x\\a.c") == L"Code" && TypeOf(L"x\\a.cs") == L"Code" && TypeOf(L"C:\\Windows") == L"Folder");
   std::vector<Result> fs(3, Result{Kind::File, L"Shot.png", L"Image", L"x"});
   r = Search(L"s", ChipAll, std::vector<Entry>(5, Entry{L"Steam"}), fs);
-  check(r.size() > 9 && r[3].kind == Kind::Setting && r[4].kind == Kind::App && r[5].kind == Kind::App && r[r.size() - 4].kind == Kind::File &&
-        r[r.size() - 2].kind == Kind::File && r.back().kind == Kind::Web);  // 3 apps, "Sound", the rest, files last, then web
+  check(r.size() > 9 && r[4].kind == Kind::App && r[5].kind == Kind::Setting && r[r.size() - 4].kind == Kind::File &&
+        r[r.size() - 2].kind == Kind::File && r.back().kind == Kind::Web);  // apps, settings, files, then web
   std::vector<Entry> tasks{{L"Adjust the appearance and performance of Windows", L"::t"}};
   r = Search(L"appearance", ChipSettings, apps, {}, {}, true, tasks);
   check(r.size() >= 2 && r.back().name == tasks[0].name && r.back().sub == L"Control Panel" && r.back().hit == 11);

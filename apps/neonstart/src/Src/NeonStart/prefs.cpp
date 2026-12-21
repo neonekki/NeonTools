@@ -176,7 +176,13 @@ void SaveSettings(Settings const& s) {
   if (dir.empty()) return;
   CreateDirectoryW(dir.c_str(), nullptr);
   SaveIni(dir + L"\\settings.ini", s);
+  SaveState(s);
+}
 
+void SaveState(Settings const& s) {
+  const std::wstring dir = Folder(FOLDERID_RoamingAppData);
+  if (dir.empty()) return;
+  CreateDirectoryW(dir.c_str(), nullptr);
   json j{{"version", 1}};
   if (s.hasPins) {  // no "pins" key: the first start adds the first-run pins (the installer saves before that)
     json pins = json::array();

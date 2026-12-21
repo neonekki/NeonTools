@@ -69,6 +69,14 @@ int wmain(int argc, wchar_t** argv) {
   CHECK(text.find("theme=light") != std::string::npos);
   CHECK(Same(changed, LoadSettings()));
 
+  // a launch saves the used list and leaves a settings.ini edited meanwhile alone
+  changed.used = {{L"new", 7}, {L"calc", 42}};
+  Settings stale = changed;
+  stale.theme = 0;
+  SaveState(stale);
+  CHECK(ReadAll(roam + L"\\settings.ini") == text);
+  CHECK(Same(changed, LoadSettings()));
+
   // 4. a hand edit with a bad value keeps the default for that key only
   {
     std::string t = ReadAll(roam + L"\\settings.ini");

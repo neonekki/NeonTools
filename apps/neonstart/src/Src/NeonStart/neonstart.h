@@ -135,6 +135,7 @@ struct Settings {
 };
 Settings LoadSettings();  // defaults when missing
 void SaveSettings(Settings const& s);
+void SaveState(Settings const& s);  // state.json alone: pins and most used
 void SetSearchOptions(Settings const& s);  // search.cpp: what Search and FileSearch read from the settings; call after each change
 
 // install.cpp

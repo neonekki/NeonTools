@@ -386,7 +386,7 @@ void Used(std::wstring const& target) {
   std::erase_if(used, [&](auto const& u) { return u.first == target; });
   used.insert(used.begin(), {target, uint64_t(now.dwHighDateTime) << 32 | now.dwLowDateTime});
   if (used.size() > 8) used.resize(8);
-  SaveSettings(g.set);
+  SaveState(g.set);
   g.dirty = true;  // rebuilt while hidden, see WM_TIMER
 }
 
@@ -1201,11 +1201,15 @@ static void SideFor(Page p) {  // Classic: the right column shows on Home and Al
 }
 
 static void UpdateResults() {
+  // Files or apps can arrive after the user moved the selection: it stays on its row's item. A new query sets g.sel to 0 first.
+  Result chosen{};
+  if (g.sel > 0 && g.sel < int(g.results.size())) chosen = g.results[g.sel];
   g.results = Search(g.query, g.chip, g.apps, g.files, g.set.used, g.set.settings, g.tasks);
-  // The web row comes last, below up to 59 matches, so it only showed once few matched. It takes the last row in view.
-  const size_t inView = Bar() ? size_t(g.set.rows) : size_t(std::max(1.f, std::floor((RES_H + 2) / (RROW + 2))));
-  if (const size_t last = inView - 1; g.results.size() > inView && g.results.back().kind == Kind::Web)
-    std::rotate(g.results.begin() + last, g.results.end() - 1, g.results.end());
+  if (!chosen.name.empty()) {
+    const auto it = std::ranges::find_if(g.results, [&](Result const& r) { return r.kind == chosen.kind && r.target == chosen.target; });
+    if (it != g.results.end()) g.sel = int(it - g.results.begin());
+    else g.sel = 0, g.resScroll = 0;
+  }
   g.sel = std::clamp(g.sel, 0, std::max(0, int(g.results.size()) - 1));
   Refit();
   Need(Visible());
@@ -3025,8 +3029,9 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       if (wp == 1) return StartLoad(), 0;  // Recent was turned on: load it
       g.loading = false;
       if (!loaded) return 0;
-      // Busy with a drag, popup or rename: keep the lists the rows point into; the reload after closing brings the news.
-      if (!g.showOnLoad && (g.dragging || g.popup || g.renaming >= 0)) return g.dirty = true, 0;
+      // Busy with a drag, popup, rename or search: keep the lists the rows point into; the reload after closing brings the news.
+      const bool searching = g.shown && !g.query.empty() && !g.apps.empty();  // no apps yet: the first load must land
+      if (!g.showOnLoad && (g.dragging || g.popup || g.renaming >= 0 || searching)) return g.dirty = true, 0;
       auto same = [](std::vector<Entry> const& a, std::vector<Entry> const& b) {
         return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](Entry const& x, Entry const& y) { return x.name == y.name && x.target == y.target && x.when == y.when; });
       };
