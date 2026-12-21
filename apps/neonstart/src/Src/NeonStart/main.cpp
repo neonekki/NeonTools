@@ -468,7 +468,8 @@ static wuc::CompositionEasingFunction Ease(float x1, float y1, float x2, float y
 static ms Paced(ms t) { return t > 0ms ? std::max(1ms, t * 100 / std::clamp(g.set.speed, 25, 400)) : t; }  // Animation speed
 template <class A>
 static void Start(wuc::CompositionObject const& v, wchar_t const* prop, A const& a, ms dur, ms delay) {
-  if constexpr (requires { a.Period(dur); }) a.Period(Paced(dur));
+  // Windows' spring Period is 1/omega, not a full oscillation (measured: 300 ms at damping 1 took 3.6 s), so divide by 2 pi.
+  if constexpr (requires { a.Period(dur); }) a.Period(std::chrono::duration_cast<winrt::Windows::Foundation::TimeSpan>(Paced(dur) / 6.2832));
   else a.Duration(Paced(dur));
   delay = Paced(delay);
   if (delay > 0ms) {
