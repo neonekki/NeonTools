@@ -2397,6 +2397,20 @@ static void Fit(HMONITOR mon, bool gap) {
              std::lround((SBW - 63) * g.scale), std::lround(20 * g.scale), FALSE);
 }
 
+// The display changed under the open menu: taking focus from an exclusive fullscreen game restores the desktop resolution
+// after Show() has placed the window for the game's.
+static void Reposition() {
+  if (!g.shown) return;
+  EndDrag(false);
+  ClosePopup();
+  const HMONITOR mon = MonitorFromWindow(g.hwnd, MONITOR_DEFAULTTOPRIMARY);
+  if (const float scale = ScaleFor(mon); scale != g.scale) {
+    g.scale = scale;
+    Build();
+  }
+  Fit(mon, false);
+}
+
 // Cascade: the pinned tiles pop up one by one, then Recent; Classic's columns land one after the other.
 static void Ripple() {
   ms at = 70ms;
@@ -3011,10 +3025,13 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return r;
       }
       break;
+    case WM_DISPLAYCHANGE:
     case WM_DPICHANGED:
-      return 0;  // Show() sizes the window for its monitor
+      Reposition();
+      return 0;  // while closed, nothing: Show() sizes the window for its monitor
     case WM_SYSCOLORCHANGE:
     case WM_SETTINGCHANGE: {  // sent often; redraws only when the contrast theme, colors or transparency changed
+      if (wp == SPI_SETWORKAREA) Reposition();  // the taskbar moves after WM_DISPLAYCHANGE
       const bool wasHc = g.hc;
       g.hc = HighContrast();
       const bool glass = WantGlass();
