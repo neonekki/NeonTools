@@ -16,7 +16,7 @@ One suite of three apps (NeonStart, NeonSnip, NeonBar), run by Neond and managed
 | Explorer DLLs | Two: `NeonHook.dll` (Start, loaded by NeonStart) and `TaskbarLiteTap.dll` (taskbar, loaded by NeonBar), each on its own |
 | Settings | `settings.ini` per app, written by the rules in NeonSnip's `docs/INTEGRATION.md`. NeonStart's pins and most used list are in `state.json` beside it |
 | Versions | Per app, plus a suite version for the Hub and the installer |
-| Repo | One public monorepo, `neonekki/Pico`, with the history of the three former repos |
+| Repo | One public monorepo, `neonekki/NeonTools`, with the history of the three former repos |
 | License | PolyForm Noncommercial 1.0.0 (decided 2026-12-21; earlier versions were MIT with a credit line) |
 | Windows | Windows 11 x64 is the target. Windows 10 22H2 is experimental: built to work, untested, NeonStart and NeonBar marked unsupported there |
 
@@ -45,6 +45,6 @@ Everything waits on events. Nothing polls while idle, except NeonStart's memory 
 
 ## Still open
 
-- The Hub's update check reads the `neonekki/Pico-releases` repo, which does not exist, so it never finds an update.
+- The Hub's update check reads the `neonekki/NeonTools-releases` repo, which does not exist, so it never finds an update.
 - Neond's idle memory and CPU are not measured yet.
 - No code signing: SmartScreen warns on install.

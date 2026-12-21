@@ -44,7 +44,7 @@ static const HubApp kApps[] = {
     { L"neonbar", L"NeonBar", IDR_SCHEMA_NEONBAR, L"NeonBar\\NeonTools.exe", NEOND_CMD_TASKBAR_ON, NEOND_CMD_TASKBAR_OFF, NEOND_CMD_TASKBAR_APPLY, 0 },
 };
 
-static const wchar_t kLatestRelease[] = L"https://api.github.com/repos/neonekki/Pico-releases/releases/latest";
+static const wchar_t kLatestRelease[] = L"https://api.github.com/repos/neonekki/NeonTools-releases/releases/latest";
 static const wchar_t kVersion[] = L"" NEONTOOLS_VERSION_STR;
 
 // The Hub sits in <install>\Hub with its Windows App SDK files; the apps sit in <install>.
@@ -666,7 +666,7 @@ namespace winrt::NeonHub::implementation
                 HyperlinkButton viewSettings;
                 viewSettings.Content(box_value(L"View all settings"));
                 viewSettings.Click([](IInspectable const&, RoutedEventArgs const&) {
-                    ShellExecuteW(nullptr, L"open", L"https://github.com/neonekki/Pico/blob/main/apps/neonsnip/docs/SETTINGS.md",
+                    ShellExecuteW(nullptr, L"open", L"https://github.com/neonekki/NeonTools/blob/main/apps/neonsnip/docs/SETTINGS.md",
                                   nullptr, nullptr, SW_SHOWNORMAL);
                 });
                 Microsoft::UI::Xaml::Automation::AutomationProperties::SetName(viewSettings, L"View all NeonSnip settings");

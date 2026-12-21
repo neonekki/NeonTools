@@ -46,8 +46,8 @@ Tests outside the root build: `apps/neonbar/tests/settings_test.cpp` and `apps/n
 - Never run two hotkey owners or two copies of an explorer hook at once.
 - NeonStart must not depend on WSearch or StartMenuExperienceHost.
 - Versions: suite and Hub in `installer/version.h`; NeonSnip and Neond in `apps/neonsnip/CMakeLists.txt`; NeonStart in both `NeonStart.rc` and `neonlog.h`; NeonBar in `TaskbarLite.rc`.
-- A release (mark it as a pre-release while alpha): bump `installer/version.h` and each changed app's version, run `build.cmd`, publish `out\NeonToolsSetup.exe` and `out\SHA256SUMS.txt` as release `v<version>` of the `neonekki/Pico` repo. The Hub's update check reads `neonekki/Pico-releases`, which does not exist yet, so it reports no update.
-- Source is public at `github.com/neonekki/Pico`.
+- A release (mark it as a pre-release while alpha): bump `installer/version.h` and each changed app's version, run `build.cmd`, publish `out\NeonToolsSetup.exe` and `out\SHA256SUMS.txt` as release `v<version>` of the `neonekki/NeonTools` repo. The Hub's update check reads `neonekki/NeonTools-releases`, which does not exist yet, so it reports no update.
+- Source is public at `github.com/neonekki/NeonTools`.
 - A new setting needs a line in the app's `settings.schema.json`, or the Hub does not show it.
 - Each app's on/off switch is `[general] enabled` in its own settings.ini. Neond reads those; it keeps no list of its own.
 - NeonStart under Neond runs with `-child`: no tray icon, no Ctrl+Alt+Z, and turning it off exits it. NeonHook.dll asks Neond (`NeonTools.OpenStart`) to start a missing NeonStart, so it stays Neond's child.

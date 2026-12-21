@@ -54,7 +54,7 @@ The full design is in [docs/PLAN.md](docs/PLAN.md).
 
 ## Install
 
-1. Download `NeonToolsSetup.exe` and `SHA256SUMS.txt` from the newest [release](https://github.com/neonekki/Pico/releases) and compare the hash.
+1. Download `NeonToolsSetup.exe` and `SHA256SUMS.txt` from the newest [release](https://github.com/neonekki/NeonTools/releases) and compare the hash.
 2. Run it. The installer is **not code-signed**, so SmartScreen shows "Windows protected your PC": choose More info, then Run anyway.
 3. Pick the apps you want. Open the Hub from the tray icon.
 
