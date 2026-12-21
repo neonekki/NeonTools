@@ -93,15 +93,16 @@ static bool Less(std::wstring const& a, std::wstring const& b) {
          CSTR_LESS_THAN;
 }
 
-static void Icons(std::vector<Node> const& nodes, std::map<std::wstring, Bitmap>& out) {
-  for (auto& n : nodes) out[n.e.target] = n.e.icon, Icons(n.kids, out);
+static void Index(std::vector<Node> const& nodes, std::map<std::wstring, Entry const*>& out) {
+  for (auto& n : nodes) out[n.e.target] = &n.e, Index(n.kids, out);
 }
 
 // Adds dir's shortcuts and folders to `into`. A folder already there from the other Programs folder takes the contents of both.
-static void Walk(std::wstring const& dir, std::vector<Node>& into, IWICImagingFactory* wic, int px, std::map<std::wstring, Bitmap> const& known) {
+static void Walk(std::wstring const& dir, std::vector<Node>& into, IWICImagingFactory* wic, int px, std::map<std::wstring, Entry const*> const& known) {
   WIN32_FIND_DATAW fd;
   HANDLE find = FindFirstFileW((dir + L"\\*").c_str(), &fd);
   if (find == INVALID_HANDLE_VALUE) return;
+  com_ptr<IShellItem> parent;  // made for the first new path
   do {
     const std::wstring_view file = fd.cFileName;
     const bool folder = fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY;
@@ -113,20 +114,28 @@ static void Walk(std::wstring const& dir, std::vector<Node>& into, IWICImagingFa
       continue;  // desktop.ini, and web links as in LoadApps
     const std::wstring path = dir + L"\\" + fd.cFileName;
     com_ptr<IShellItem> item;
-    PWSTR name = nullptr;  // the shell's name: localized, no .lnk
-    if (FAILED(SHCreateItemFromParsingName(path.c_str(), nullptr, IID_PPV_ARGS(item.put()))) || FAILED(item->GetDisplayName(SIGDN_NORMALDISPLAY, &name)))
-      continue;
-    const std::wstring label = name;
-    CoTaskMemFree(name);
+    std::wstring label;
+    const auto k = known.find(path);
+    const bool cached = k != known.end() && k->second->icon;
+    if (cached) {  // a reload asks the shell only about new paths: parsing them all took 0.4 s
+      label = k->second->name;
+    } else {
+      PWSTR name = nullptr;  // the shell's name: localized, no .lnk
+      if (!parent) SHCreateItemFromParsingName(dir.c_str(), nullptr, IID_PPV_ARGS(parent.put()));
+      if (!parent || FAILED(SHCreateItemFromRelativeName(parent.get(), fd.cFileName, nullptr, IID_PPV_ARGS(item.put()))) ||  // 4x faster than the full path
+          FAILED(item->GetDisplayName(SIGDN_NORMALDISPLAY, &name)))
+        continue;
+      label = name;
+      CoTaskMemFree(name);
+    }
     auto same = std::find_if(into.begin(), into.end(), [&](Node const& n) {
       return n.folder == folder && CompareStringOrdinal(n.e.name.c_str(), -1, label.c_str(), -1, TRUE) == CSTR_EQUAL;
     });
     if (same != into.end() && !folder) continue;  // the same shortcut in both Programs folders
     Node* node = same != into.end() ? &*same : nullptr;
     if (!node) {
-      auto k = known.find(path);
       node = &into.emplace_back(Node{{label, path}, {}, folder});
-      node->e.icon = k != known.end() && k->second ? k->second : IconOf(wic, item.get(), px);
+      node->e.icon = cached ? k->second->icon : IconOf(wic, item.get(), px);
     }
     if (folder) Walk(path, node->kids, wic, px, known);
   } while (FindNextFileW(find, &fd));
@@ -141,8 +150,8 @@ static void Order(std::vector<Node>& nodes) {  // empty folders out; shortcuts f
 
 std::vector<Node> LoadPrograms(std::vector<Node> const& old, std::vector<Entry> const& apps, int iconPx) {
   auto wic = create_instance<IWICImagingFactory>(CLSID_WICImagingFactory);
-  std::map<std::wstring, Bitmap> known;
-  Icons(old, known);
+  std::map<std::wstring, Entry const*> known;
+  Index(old, known);
   std::vector<Node> tree;
   for (auto id : {&FOLDERID_Programs, &FOLDERID_CommonPrograms}) {
     PWSTR dir = nullptr;

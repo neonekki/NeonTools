@@ -3554,9 +3554,11 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
           return x.e.name == y.e.name && x.e.target == y.e.target && sameTree(x.kids, y.kids);
         });
       };
-      const bool sameUse = std::equal(g.usage.begin(), g.usage.end(), loaded->usage.begin(), loaded->usage.end(),
+      // Run counts change with every program started; only the most used list shows them.
+      const bool sameUse = !g.set.mostUsed || std::equal(g.usage.begin(), g.usage.end(), loaded->usage.begin(), loaded->usage.end(),
                                       [](Usage const& x, Usage const& y) { return x.id == y.id && x.count == y.count; });
       const bool changed = g.dirty || !same(g.apps, loaded->apps) || !same(g.recent, loaded->recent) || !sameTree(g.tree, loaded->tree) || !sameUse;
+      g.usage = std::move(loaded->usage);  // kept fresh for when the most used list is turned on
       if (!changed && !g.showOnLoad) {  // All apps rows point into the current lists
         if (!g.shown) SetTimer(hwnd, 8, kTrimAfter, nullptr);  // the reload touched pages all the same
         return 0;
@@ -3564,7 +3566,6 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       g.apps = std::move(loaded->apps);
       g.recent = std::move(loaded->recent);
       g.tree = std::move(loaded->tree);
-      g.usage = std::move(loaded->usage);
       g.tasks = std::move(loaded->tasks);
       if (!g.set.hasPins) FirstRunPins();
       if (g.showOnLoad) {

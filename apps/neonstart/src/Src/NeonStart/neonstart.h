@@ -56,7 +56,7 @@ struct Entry {
 std::vector<Entry> LoadApps(std::vector<Entry> const& old, int iconPx);  // reuses old icons by target
 std::vector<Entry> LoadRecent(size_t count, int iconPx);
 // Classic's first page, as in Windows 7: the Start menu's Programs folders (the user's and all users', merged), shortcuts
-// before folders, each A to Z, with Store apps (packaged `apps`) among the top-level shortcuts. Reuses old icons by target.
+// before folders, each A to Z, with Store apps (packaged `apps`) among the top-level shortcuts. Reuses old names and icons by target.
 struct Node {
   Entry e;  // a folder's target is its path
   std::vector<Node> kids;
