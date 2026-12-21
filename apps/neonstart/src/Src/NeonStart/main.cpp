@@ -184,7 +184,7 @@ static struct {
   D2D1_POINT_2F press{};
 } g;
 
-static void Hide(bool back = false);  // back: return focus to the window that had it before the menu
+static void Hide(bool back = false);  // back: closed by a key or the Start button (focus is left alone either way)
 static void ShowPage(Page p, bool animate = true);
 static void Need(Page p);
 static void Fit(HMONITOR mon, bool gap);
@@ -2543,11 +2543,9 @@ static void Hide(bool back) {
   if (!g.shown) return;
   g.shown = false;
   RemovePropW(g.hwnd, L"NeonStart.Open");
-  // Closed with a key or the Start button: hand focus back. Not after a launch, where the new app takes it.
-  if (back && GetForegroundWindow() == g.hwnd && IsWindowVisible(g.prev)) {
-    if (IsIconic(g.prev)) ShowWindow(g.prev, SW_RESTORE);  // an exclusive fullscreen app minimizes when it loses focus
-    SetForegroundWindow(g.prev);
-  }
+  // Closing never touches focus: an exclusive fullscreen game that lost focus when the menu opened stays minimized until the
+  // user switches back (forcing it back flipped the resolution and took ~12 s to settle). `back` is kept for the callers.
+  (void)back;
   g.openTime = 0;
   if (GetCapture() == g.hwnd) ReleaseCapture();
   g.selecting = g.pressed = g.squeezed = false;
