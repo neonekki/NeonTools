@@ -88,6 +88,19 @@ int wmain(int argc, wchar_t** argv) {
   const Settings bad = LoadSettings();
   CHECK(bad.zoom == Settings{}.zoom && bad.theme == 2);
 
+  // 5. a removed animation style reads as the closest one left
+  {
+    std::string t = ReadAll(roam + L"\\settings.ini");
+    const size_t at = t.find("motion=");
+    t.replace(at, t.find_first_of("\r\n", at) - at, "motion=jelly");
+    std::ofstream(roam + L"\\settings.ini", std::ios::binary | std::ios::trunc) << t;
+  }
+  CHECK(LoadSettings().anim == 2);
+
+  // 6. a state.json without the used list keeps its pins
+  std::ofstream(roam + L"\\state.json", std::ios::trunc) << R"({"version":1,"pins":[{"apps":["a"]}]})";
+  CHECK(LoadSettings().pins.size() == 1);
+
   printf(g_fail ? "%d FAILED\n" : "ALL PASSED\n", g_fail);
   return g_fail;
 }

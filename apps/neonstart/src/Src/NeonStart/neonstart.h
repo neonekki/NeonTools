@@ -112,7 +112,7 @@ struct Pin {
   std::wstring folder;             // empty: a single app
   std::vector<std::wstring> apps;  // app targets, as in Entry
 };
-constexpr int kMotionCount = 14;
+constexpr int kMotionCount = 6;
 struct Settings {
   int theme = 0;     // 0 black, 1 gray, 2 light, 3 custom color, 4 Windows mode (gray or light)
   int backdrop = 0;  // 0 acrylic, 1 Mica, 2 Mica Alt, 3 solid

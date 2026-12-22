@@ -30,7 +30,7 @@ Three layouts, picked on NeonStart's own settings page (`layout=modern|classic|b
 
 <p align="center"><img src="docs/images/neonstart-bar.png" alt="NeonStart Bar layout" width="520"></p>
 
-**Animations**: 14 styles (Instant, Snappy, Springy, Cascade, their "2" remakes on springs, Fluid, Jelly, Zoom, Unfold, Wave, Flip, Bounce) and a speed setting. They run in the Windows compositor, at the refresh rate of the display.
+**Animations**: 6 styles (Instant, Snappy, Springy, Cascade, Fluid, Unfold) and a speed setting. They run in the Windows compositor, at the refresh rate of the display.
 
 ## How it works
 

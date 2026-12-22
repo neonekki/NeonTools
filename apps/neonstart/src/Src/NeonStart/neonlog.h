@@ -7,7 +7,7 @@
 #include <stdio.h>
 #include <wchar.h>
 
-#define NEONSTART_VERSION L"0.7.1"  // keep in step with NeonStart.rc
+#define NEONSTART_VERSION L"0.8.0"  // keep in step with NeonStart.rc
 
 inline void NeonLog(wchar_t const* who, _Printf_format_string_ wchar_t const* fmt, ...) {
   const DWORD keep = GetLastError();  // callers log GetLastError() after this

@@ -11,9 +11,11 @@ using json = nlohmann::json;
 
 static const wchar_t* const kThemes[] = {L"black", L"gray", L"light", L"custom", L"windows"};
 static const wchar_t* const kBackdrops[] = {L"acrylic", L"mica", L"mica_alt", L"solid"};
-static constexpr const wchar_t* kMotions[kMotionCount] = {L"instant", L"snappy", L"springy", L"cascade", L"snappy2", L"springy2", L"cascade2",
-                                                         L"fluid", L"jelly", L"zoom", L"unfold", L"wave", L"flip", L"bounce"};
-static_assert(kMotions[kMotionCount - 1] != nullptr);
+// The styles, then the ones removed after 0.7.1, which read as the style closest to them.
+static constexpr const wchar_t* kMotions[] = {L"instant", L"snappy", L"springy", L"cascade", L"fluid", L"unfold",
+                                              L"snappy2", L"springy2", L"jelly", L"bounce", L"cascade2", L"wave", L"zoom", L"flip"};
+static constexpr int kMotionNow[] = {0, 1, 2, 3, 4, 5, 1, 2, 2, 2, 3, 3, 4, 4};
+static_assert(std::size(kMotions) == std::size(kMotionNow) && kMotionNow[kMotionCount - 1] == kMotionCount - 1);
 static const wchar_t* const kLayouts[] = {L"modern", L"classic", L"bar"};
 static const wchar_t* const kWebs[] = {L"browser", L"google", L"bing", L"duckduckgo", L"brave", L"ecosia"};
 
@@ -22,7 +24,7 @@ static const wchar_t kTemplate[] =
     L"; Every key is optional. A missing or invalid value falls back to the default.\r\n"
     L"; Pins and the most used list are in state.json beside this file.\r\n"
     L"; theme: black|gray|light|custom|windows. backdrop: acrylic|mica|mica_alt|solid.\r\n"
-    L"; motion: instant|snappy|springy|cascade|snappy2|springy2|cascade2|fluid|jelly|zoom|unfold|wave|flip|bounce. motion_speed: 25 to 400.\r\n"
+    L"; motion: instant|snappy|springy|cascade|fluid|unfold. motion_speed: 25 to 400.\r\n"
     L"; layout: modern|classic|bar. menu_size: 80 to 125. bar_rows: 4 to 12.\r\n"
     L"; [search] web_engine: browser|google|bing|duckduckgo|brave|ecosia. hide: name patterns to leave out, ';' between them (*.log;temp*).\r\n"
     L"; [search] locations: folders to search for files, ';' between them. Empty: Desktop, Documents, Downloads, Pictures, Videos, Music.\r\n"
@@ -50,8 +52,8 @@ static std::wstring Folder(KNOWNFOLDERID const& id) {
 
 // Pins and the most used list.
 static void ReadState(json const& j, Settings& s) {
+  s.since = j.value("since", uint64_t{0});
   if (j.contains("used"))
-    s.since = j.value("since", uint64_t{0});
     for (auto const& u : j.at("used")) s.used.push_back({Wide(u.at("app").get<std::string>()), u.at("at").get<uint64_t>()});
   if (j.contains("pins")) {
     s.hasPins = true;
@@ -92,7 +94,8 @@ Settings LoadSettings() {
   // An unreadable settings.ini (bad encoding, too big) reads as defaults; SaveSettings keeps a copy of it.
   Choice(&d, L"look", L"theme", kThemes, 5, s.theme);
   Choice(&d, L"look", L"backdrop", kBackdrops, 4, s.backdrop);
-  Choice(&d, L"look", L"motion", kMotions, kMotionCount, s.anim);
+  Choice(&d, L"look", L"motion", kMotions, int(std::size(kMotions)), s.anim);
+  s.anim = kMotionNow[s.anim];
   IniGetInt(&d, L"look", L"motion_speed", 25, 400, &s.speed);
   Choice(&d, L"look", L"layout", kLayouts, 3, s.layout);
   IniGetInt(&d, L"look", L"bar_rows", 4, 12, &s.rows);
