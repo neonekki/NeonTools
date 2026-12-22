@@ -138,15 +138,9 @@ ClipResult ClipboardPutImage(HWND owner, const Image* img, int formats, const En
         } else if (SUCCEEDED(EncodeImage(img, FORMAT_PNG, 0, &own))) {
             hPng = own.mem;
         }
-        if (!hPng) return CLIP_FAILED;
     }
-    if (formats & CLIP_DIB) {
-        hDib = MakeDibV5(img);
-        if (!hDib) {
-            if (hPng) GlobalFree(hPng);
-            return CLIP_FAILED;
-        }
-    }
+    if (formats & CLIP_DIB) hDib = MakeDibV5(img);
+    if (!hPng && !hDib) return CLIP_FAILED;   // one format is enough to paste
 
     // Another program can hold the clipboard open for a moment. Retry for about half a second.
     bool open = false;
@@ -157,15 +151,17 @@ ClipResult ClipboardPutImage(HWND owner, const Image* img, int formats, const En
         return CLIP_BUSY;
     }
     EmptyClipboard();
-    bool ok = true;
+    bool ok = false;
     if (hPng) {
         UINT cf = RegisterClipboardFormatW(L"PNG");
-        if (cf && SetClipboardData(cf, hPng)) hPng = nullptr;   // the clipboard owns it now
-        else ok = false;
+        if (cf && SetClipboardData(cf, hPng)) {
+            hPng = nullptr;   // the clipboard owns it now
+            ok = true;
+        }
     }
-    if (hDib) {
-        if (SetClipboardData(CF_DIBV5, hDib)) hDib = nullptr;
-        else ok = false;
+    if (hDib && SetClipboardData(CF_DIBV5, hDib)) {
+        hDib = nullptr;
+        ok = true;
     }
     CloseClipboard();
     if (hPng) GlobalFree(hPng);

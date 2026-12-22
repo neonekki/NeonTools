@@ -7,7 +7,7 @@
 // - catches touch, pen and keyboard presses of the button where Windows opens the stock menu: a message the button posts to
 //   Progman (kStartClick, build 26300), and the immersive launcher's ShowStartView (older builds).
 // Explorer never waits on NeonStart: it posts one message, or starts NeonStart.exe when the menu window is missing.
-// Everything it does goes to %LOCALAPPDATA%\NeonStart\neonstart.log (neonlog.h).
+// What it sets up and what fails goes to %LOCALAPPDATA%\NeonStart\neonstart.log (neonlog.h).
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <objbase.h>
@@ -84,7 +84,7 @@ static void Toggle(HWND taskbar, WPARAM how) {
     GetWindowThreadProcessId(menu, &pid);
     AllowSetForegroundWindow(pid);  // explorer owns the input, so it can let the menu take focus
     const BOOL ok = PostMessageW(menu, g_toggleMsg, how, LPARAM(taskbar));
-    LOG(L"toggle %llu posted to NeonStart (pid %lu): %d, error %lu", static_cast<unsigned long long>(how), pid, ok, ok ? 0 : GetLastError());
+    if (!ok) LOG(L"toggle %llu not posted to NeonStart (pid %lu), error %lu", static_cast<unsigned long long>(how), pid, GetLastError());  // NeonStart logs the others
     return;
   }
   // Under NeonTools, Neond starts it, so NeonStart stays Neond's child (one group in Task Manager).
@@ -130,7 +130,6 @@ static void StartPressed(wchar_t const* via) {
   if (now - g_downAt > 1000) g_down = nullptr;  // an older taskbar press says nothing about this one
   const bool open = g_down ? g_openAtDown : MenuOpen();
   Toggle(g_down ? g_down : FindWindowW(L"Shell_TrayWnd", nullptr), open ? 2 : 0);
-  LOG(L"Start button via %s, menu was %s", via, open ? L"open" : L"closed");
   g_down = nullptr;
 }
 
@@ -214,7 +213,6 @@ static LRESULT CALLBACK ProgmanHook(int code, WPARAM wp, LPARAM lp) {
     if (m->message == WM_SYSCOMMAND && (m->wParam & 0xfff0) == SC_TASKLIST) {  // the Win key or Ctrl+Esc
       m->message = WM_NULL;
       Toggle(FindWindowW(L"Shell_TrayWnd", nullptr), 1);
-      LOG(L"Win key");
     } else if (m->message == kStartClick && m->hwnd == GetShellWindow()) {  // the Start button, by mouse, touch, pen or keyboard
       m->message = WM_NULL;
       StartPressed(L"Progman message");

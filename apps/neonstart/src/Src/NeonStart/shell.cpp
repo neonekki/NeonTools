@@ -28,7 +28,13 @@ static void Weigh(std::vector<Entry>& apps, uint64_t since) {
     }
 }
 
-std::vector<Entry> LoadApps(std::vector<Entry> const& old, int iconPx, uint64_t since) {
+std::vector<Entry> LoadApps(std::vector<Entry> const& old, int iconPx, uint64_t since, bool full) {
+  if (!full) {
+    std::vector<Entry> same = old;
+    for (auto& e : same) e.use = 0;
+    Weigh(same, since);
+    return same;
+  }
   auto wic = create_instance<IWICImagingFactory>(CLSID_WICImagingFactory);
   std::map<std::wstring, Bitmap> known;
   for (auto& e : old) known[e.target] = e.icon;

@@ -6,7 +6,9 @@
 #include <searchapi.h>
 #include <shlobj.h>
 #include <shlwapi.h>
+#include <userenv.h>
 #pragma comment(lib, "shlwapi.lib")
+#pragma comment(lib, "userenv.lib")
 #include <algorithm>
 #include <cmath>
 #include <condition_variable>
@@ -105,39 +107,72 @@ static std::pair<std::wstring, std::wstring> SplitCommand(std::wstring_view q) {
 static struct {
   std::mutex lock;
   std::vector<size_t> names;  // sorted
+  size_t state = 0;           // hash of the PATH folders and their times when names was made
 } s_commands;
 static size_t Stem(std::wstring name) {
   CharLowerBuffW(name.data(), DWORD(name.size()));
   if (name.ends_with(L".exe") || name.ends_with(L".msc") || name.ends_with(L".cpl")) name.resize(name.size() - 4);
   return std::hash<std::wstring>{}(name);
 }
+// The PATH of a new sign-in: this process keeps the one it was started with, without the folders installers added since.
+static void RefreshPath() {
+  HANDLE token;
+  void* block = nullptr;
+  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &token)) return;
+  if (CreateEnvironmentBlock(&block, token, FALSE)) {
+    for (auto e = static_cast<wchar_t const*>(block); *e; e += wcslen(e) + 1)
+      if (!_wcsnicmp(e, L"PATH=", 5)) SetEnvironmentVariableW(L"PATH", e + 5);  // programs started from the menu get it too
+    DestroyEnvironmentBlock(block);
+  }
+  CloseHandle(token);
+}
 void LoadCommands() {
+  RefreshPath();
   std::wstring path(32767, L'\0');
   path.resize(GetEnvironmentVariableW(L"PATH", path.data(), DWORD(path.size())));
   wchar_t dir[MAX_PATH];
   if (GetSystemDirectoryW(dir, MAX_PATH)) path = std::wstring(dir) + L";" + path;
   if (GetWindowsDirectoryW(dir, MAX_PATH)) path = std::wstring(dir) + L";" + path;
-  std::vector<size_t> names;
+  std::vector<std::wstring> dirs;
+  std::wstring state = path;  // the folders and when each last changed
   for (size_t i = 0; i < path.size();) {
     const size_t end = std::min(path.find(L';', i), path.size());
     std::wstring in = path.substr(i, end - i);
     i = end + 1;
     std::erase(in, L'"');
     if (in.empty()) continue;
-    for (auto ext : {L"\\*.exe", L"\\*.msc", L"\\*.cpl"}) {
-      WIN32_FIND_DATAW fd;
-      HANDLE h = FindFirstFileExW((in + ext).c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
-      if (h == INVALID_HANDLE_VALUE) continue;
-      do names.push_back(Stem(fd.cFileName));
-      while (FindNextFileW(h, &fd));
-      FindClose(h);
-    }
+    FILETIME changed{};
+    const HANDLE h = CreateFileW(in.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                                 FILE_FLAG_BACKUP_SEMANTICS, nullptr);  // opened, so a link gives its target's time
+    if (h == INVALID_HANDLE_VALUE) continue;
+    GetFileTime(h, nullptr, nullptr, &changed);
+    CloseHandle(h);
+    state += L"|" + std::to_wstring(uint64_t(changed.dwHighDateTime) << 32 | changed.dwLowDateTime);
+    dirs.push_back(std::move(in));
+  }
+  const size_t now = std::hash<std::wstring>{}(state);
+  {
+    std::lock_guard l(s_commands.lock);
+    if (now == s_commands.state) return;
+  }
+  std::vector<size_t> names;
+  for (auto& in : dirs) {
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileExW((in + L"\\*").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
+    if (h == INVALID_HANDLE_VALUE) continue;
+    do {
+      const size_t n = wcslen(fd.cFileName);
+      if (n > 4)
+        for (auto ext : {L".exe", L".msc", L".cpl"})
+          if (!_wcsicmp(fd.cFileName + n - 4, ext)) names.push_back(Stem(fd.cFileName));
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
   }
   std::ranges::sort(names);
   names.erase(std::unique(names.begin(), names.end()), names.end());
   names.shrink_to_fit();
   std::lock_guard l(s_commands.lock);
-  s_commands.names = std::move(names);
+  s_commands.names = std::move(names), s_commands.state = now;
 }
 
 static std::wstring Lower(std::wstring_view s);
@@ -932,6 +967,10 @@ int SelfCheck() {
   }
   for (auto q : {L"disk", L"disx", L"discx"}) check(Search(q, ChipApps, {{L"Discord", L"a"}}, {}).empty());  // short, and only the last letter is off
   check(Search(L"ping", ChipAll, {{L"Pinta", L"a"}}, {})[0].kind == Kind::Run && IsCommand(L"more.com") != Cmd::None);
+  SetEnvironmentVariableW(L"PATH", L"");
+  LoadCommands();  // brings PATH back from the registry and lists its programs
+  check(GetEnvironmentVariableW(L"PATH", nullptr, 0) > 1 && s_commands.names.size() > 100);
+  check(IsCommand(L"cmd") == Cmd::Program && IsCommand(L"services.msc") == Cmd::Program && IsCommand(L"nosuchprogram") == Cmd::None);
   Settings hidden;
   hidden.hide = L"Disc*";
   SetSearchOptions(hidden);

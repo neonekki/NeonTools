@@ -35,6 +35,7 @@ namespace winrt::NeonHub::implementation
         ToolRuntimeState GetToolRuntimeState(HubApp const& app, LRESULT status) const;
         int HomeColumns();
         void QueueShowPage(bool animate);
+        void RefreshStatus();
         winrt::Microsoft::UI::Xaml::Controls::Grid SettingRow(std::wstring const& label,
                                                               winrt::Microsoft::UI::Xaml::UIElement const& control);
         void AddCardEntranceAnimation(winrt::Microsoft::UI::Xaml::FrameworkElement const& card, int index) const;
@@ -57,6 +58,7 @@ namespace winrt::NeonHub::implementation
         bool m_resizing{ false };
         bool m_closed{ false };
         int m_homeColumns{ 0 };
+        LRESULT m_status{ 0 };   // Neond's, as the page shows it
         std::function<void()> m_infoBarRetry;
         winrt::Microsoft::UI::Xaml::Controls::TextBlock m_updateStatus{ nullptr };   // on the About page
         winrt::Microsoft::UI::Xaml::Shapes::Ellipse m_neonStartDot{ nullptr };

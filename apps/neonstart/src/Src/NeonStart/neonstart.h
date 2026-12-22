@@ -54,7 +54,7 @@ struct Entry {
   uint64_t time = 0;  // FILETIME of the last use, for Recent
   int use = 0;        // 0 to 300: how often and how lately Windows saw the app started, for search
 };
-std::vector<Entry> LoadApps(std::vector<Entry> const& old, int iconPx, uint64_t since);  // reuses old icons by target. since: see Settings::since
+std::vector<Entry> LoadApps(std::vector<Entry> const& old, int iconPx, uint64_t since, bool full);  // reuses old icons by target. since: see Settings::since. Not full: old with new run counts
 std::vector<Entry> LoadRecent(size_t count, int iconPx);
 // Classic's first page, as in Windows 7: the Start menu's Programs folders (the user's and all users', merged), shortcuts
 // before folders, each A to Z, with Store apps (packaged `apps`) among the top-level shortcuts. Reuses old names and icons by target.

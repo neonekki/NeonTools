@@ -191,14 +191,8 @@ static void Export(const Settings& s, OverlayAction action, const Image& img, co
 
     HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     EncodedImage file = {};
-    if (save) {
-        HRESULT hr = EncodeImage(&img, s.format, s.jpegQuality, &file);
-        if (FAILED(hr)) {
-            NotifyUser(NEONSNIP_NOTIFY_ERROR, L"Screenshot not saved: encoding failed (0x%08lX).", (unsigned long)hr);
-        } else {
-            out->saved = SaveCapture(s, file, tokens, out->path);
-        }
-    }
+    HRESULT encoded = save ? EncodeImage(&img, s.format, s.jpegQuality, &file) : E_FAIL;
+    // The clipboard comes before the file: a slow or full disk must not hold up a paste.
     if (copy) {
         // PNG bytes made for the file are reused for the clipboard.
         const EncodedImage* png = (save && s.format == FORMAT_PNG && file.mem) ? &file : nullptr;
@@ -208,6 +202,12 @@ static void Export(const Settings& s, OverlayAction action, const Image& img, co
             NotifyUser(NEONSNIP_NOTIFY_ERROR, L"Screenshot not copied: another program is holding the clipboard.");
         else if (r == CLIP_FAILED)
             NotifyUser(NEONSNIP_NOTIFY_ERROR, L"Screenshot not copied: the clipboard did not accept the image.");
+    }
+    if (save) {
+        if (FAILED(encoded))
+            NotifyUser(NEONSNIP_NOTIFY_ERROR, L"Screenshot not saved: encoding failed (0x%08lX).", (unsigned long)encoded);
+        else
+            out->saved = SaveCapture(s, file, tokens, out->path);
     }
     EncodedFree(&file);
     if (SUCCEEDED(co)) CoUninitialize();

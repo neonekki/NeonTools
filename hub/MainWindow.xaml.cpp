@@ -16,7 +16,7 @@
 #include "ExplorerService.h"
 #include "resource.h"
 #include "../installer/version.h"
-#include "ini.h"
+#include "ini_values.h"
 #include "../apps/neonsnip/src/common/protocol.h"
 
 using namespace winrt;
@@ -132,11 +132,18 @@ static std::wstring IniValue(IniDoc const& doc, std::wstring const& section, std
     return IniGet(&doc, section.c_str(), key.c_str(), buf, _countof(buf)) ? buf : def;
 }
 
+static bool AppInstalled(HubApp const& app)
+{
+    return GetFileAttributesW((InstallDir() + L"\\" + app.exe).c_str()) != INVALID_FILE_ATTRIBUTES;
+}
+
+// Read as the apps and Neond read it: any case, and with no value only NeonSnip is on.
 static bool AppEnabled(HubApp const& app)
 {
+    if (!AppInstalled(app)) return false;
     IniDoc doc;
-    const bool ok = ReadIni(app, &doc);
-    const bool on = ok && IniValue(doc, L"general", L"enabled", L"false") == L"true";
+    bool on = app.on == NEONSNIP_CMD_ENABLE;
+    if (ReadIni(app, &doc)) IniGetBool(&doc, L"general", L"enabled", &on);
     IniFree(&doc);
     return on;
 }
@@ -325,10 +332,26 @@ namespace winrt::NeonHub::implementation
         SetTitleBar(TitleBarDragRegion());
         UpdateTitleBarInsets();
         UpdateTitleBarVisuals();
-        Activated([this](IInspectable const&, WindowActivatedEventArgs const&) { if (!m_closed) UpdateTitleBarVisuals(); });
+        Activated([this](IInspectable const&, WindowActivatedEventArgs const& e) {
+            if (m_closed) return;
+            UpdateTitleBarVisuals();
+            if (e.WindowActivationState() != WindowActivationState::Deactivated) RefreshStatus();
+        });
         AppWindow().Changed([this](Microsoft::UI::Windowing::AppWindow const&, Microsoft::UI::Windowing::AppWindowChangedEventArgs const&) {
             if (!m_closed) UpdateTitleBarInsets();
         });
+    }
+
+    // Coming back to the window shows what changed meanwhile (tray menu, a crash). Rebuilt only then: a rebuild on
+    // every activation would remove the control being clicked.
+    void MainWindow::RefreshStatus()
+    {
+        const LRESULT status = Neond(NEONSNIP_CMD_GET_STATUS);
+        if (status == m_status) return;
+        if (m_page != L"about") return QueueShowPage(false);   // About may be showing an update's progress
+        m_status = status;
+        UpdateNavigationIndicators(status);
+        TitleBarStateText().Text(status ? L"Connected" : L"Not connected");
     }
 
     // Rebuilds the page after the running event returns: a rebuild removes the control that raised it.
@@ -346,8 +369,9 @@ namespace winrt::NeonHub::implementation
     void MainWindow::UpdateTitleBarInsets()
     {
         const auto titleBar = AppWindow().TitleBar();
-        TitleBarLeftInsetColumn().Width(GridLengthHelper::FromValueAndType(titleBar.LeftInset(), GridUnitType::Pixel));
-        TitleBarRightInsetColumn().Width(GridLengthHelper::FromValueAndType(titleBar.RightInset(), GridUnitType::Pixel));
+        // Negative while minimized; a negative width throws, which ended the Hub.
+        TitleBarLeftInsetColumn().Width(GridLengthHelper::FromValueAndType(std::max(0, titleBar.LeftInset()), GridUnitType::Pixel));
+        TitleBarRightInsetColumn().Width(GridLengthHelper::FromValueAndType(std::max(0, titleBar.RightInset()), GridUnitType::Pixel));
     }
 
     void MainWindow::UpdateTitleBarVisuals()
@@ -533,7 +557,7 @@ namespace winrt::NeonHub::implementation
     {
         m_page = id;
         Body().Children().Clear();
-        const LRESULT status = Neond(NEONSNIP_CMD_GET_STATUS);
+        const LRESULT status = m_status = Neond(NEONSNIP_CMD_GET_STATUS);
         UpdateNavigationIndicators(status);
         TitleBarStateText().Text(status ? L"Connected" : L"Not connected");
         if (id == L"home") return ShowHome(status);
@@ -545,7 +569,7 @@ namespace winrt::NeonHub::implementation
     UIElement MainWindow::EnabledSwitch(HubApp const& app)
     {
         ToggleSwitch ts;
-        if (GetFileAttributesW((InstallDir() + L"\\" + app.exe).c_str()) == INVALID_FILE_ATTRIBUTES) {
+        if (!AppInstalled(app)) {
             ts.OffContent(box_value(L"Not installed. Run NeonToolsSetup.exe again to add it."));
             ts.IsEnabled(false);
             return ts;

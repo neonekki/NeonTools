@@ -11,6 +11,7 @@
 #include <oleacc.h>
 #include <psapi.h>
 #include <shellscalingapi.h>
+#include <shlobj.h>
 #include <windowsx.h>
 #include <DispatcherQueue.h>
 #include <windows.graphics.effects.interop.h>
@@ -33,7 +34,7 @@
 using namespace std::chrono_literals;
 using ms = std::chrono::milliseconds;
 
-constexpr UINT WM_APP_LOADED = WM_APP + 1, WM_APP_REBUILD = WM_APP + 2, WM_APP_FILES = WM_APP + 3, WM_APP_TRAY = WM_APP + 4;
+constexpr UINT WM_APP_LOADED = WM_APP + 1, WM_APP_REBUILD = WM_APP + 2, WM_APP_FILES = WM_APP + 3, WM_APP_TRAY = WM_APP + 4, WM_APP_APPS = WM_APP + 5;
 // Sizes in DIPs: panel, padding, corner radius, content area beside the search bar (and above the footer in Modern).
 // SetLayout() fills them for the Modern or Classic layout and the Compact view at each Build().
 static float W, H, PAD, R, CW, CH, LIST_Y, LIST_H, TILE_W, RES_H;
@@ -100,6 +101,7 @@ struct Loaded {
   std::vector<Node> tree;  // Classic only
   std::vector<Usage> usage;
   std::vector<Entry> tasks;  // Control Panel tasks, for search
+  bool full = false;         // the app list was read again, not only run counts and recent files
 };
 struct PopItem {
   wchar_t const* glyph;
@@ -196,7 +198,8 @@ static struct {
   bool showOnLoad = false, hc = false;  // hc: Windows high contrast is on
   bool child = false;  // -child: run by Neond, which owns the tray icon, startup and on/off
   bool saveUsed = false;   // set.used changed and is not on disk yet
-  ULONGLONG loadedAt = 0;  // tick count of the last app list load
+  ULONGLONG loadedAt = 0, listedAt = 0;  // tick counts of the last load and the last full one
+  bool stale = false, again = false;     // Windows reported an app change since; a load was asked for during another
   bool closing = false, hoverOn = false;  // close animation running; the window is still on screen
   int closeGen = 0;
   SIZE panelPx{};  // window region: the panel in pixels and its corner radius
@@ -349,7 +352,7 @@ static Theme const& T() { return g.t; }
 // drops the least recently used pages first, so what the last rebuild touched (surfaces, drawing code) stays and the next
 // open finds it in RAM. The cap counts shared system DLL pages too, so it is set from the private figure, not a fixed size.
 // The floor then becomes the soft minimum working set: Windows keeps it resident unless memory runs short.
-// A check every minute while closed trims again if something grew it back (CPU: one call).
+// A check a minute later trims again if something grew it back, until it stays down.
 constexpr SIZE_T kIdleFloor = 8 << 20;
 static SIZE_T PrivateMemory(SIZE_T* total = nullptr) {
   PROCESS_MEMORY_COUNTERS_EX2 m{sizeof m};
@@ -406,9 +409,9 @@ static int AppIndex(std::wstring const& target) {
   return -1;
 }
 
-// Recent lists apps opened from NeonStart too: debloated PCs often turn Windows' recent files off. Kept local, 8 at most.
+// For the search ranking, and Recent and most used when shown: debloated PCs often turn Windows' recent files off. Kept local.
 void Used(std::wstring const& target) {
-  if (!(Classic() ? g.set.mostUsed : g.set.recent) || !target.starts_with(L"shell:AppsFolder\\")) return;
+  if (!target.starts_with(L"shell:AppsFolder\\")) return;
   FILETIME now;
   GetSystemTimeAsFileTime(&now);
   auto& used = g.set.used;
@@ -417,7 +420,7 @@ void Used(std::wstring const& target) {
   if (used.size() > 40) used.resize(40);  // search ranks by it
   if (g.shown || g.closing) g.saveUsed = true;  // written once the menu has closed, so the disk never delays a launch
   else SaveState(g.set);
-  if (!Bar()) g.dirty = true;     // rebuilt while hidden, see WM_TIMER; Bar shows no list of these
+  if (!Bar() && (Classic() ? g.set.mostUsed : g.set.recent)) g.dirty = true;  // rebuilt while hidden, see WM_TIMER
 }
 
 static std::vector<Entry> RecentItems() {  // used apps and Windows' recent files, newest first, 4 at most
@@ -2941,10 +2944,26 @@ static void Enter(bool reopening) {
   });
 }
 
+// Windows says when an app is added, removed or updated, Store apps included. Registered once per explorer, which sends these.
+static void WatchApps() {
+  static DWORD watched = 0;
+  DWORD pid = 0;
+  GetWindowThreadProcessId(FindWindowW(L"Shell_TrayWnd", nullptr), &pid);
+  PIDLIST_ABSOLUTE folder = nullptr;
+  if ((pid && pid == watched) || FAILED(SHGetKnownFolderIDList(FOLDERID_AppsFolder, 0, nullptr, &folder))) return;
+  const SHChangeNotifyEntry entry{folder, FALSE};
+  if (SHChangeNotifyRegister(g.hwnd, SHCNRF_ShellLevel | SHCNRF_NewDelivery, SHCNE_UPDATEDIR | SHCNE_UPDATEITEM | SHCNE_CREATE | SHCNE_DELETE,
+                             WM_APP_APPS, 1, &entry))
+    watched = pid;
+  else LOG(L"no app change notices; the app list reloads hourly");
+  CoTaskMemFree(folder);
+}
+
 static void StartLoad() {
-  if (g.loading) return;
+  if (g.loading) return void(g.again = true);
   g.loading = true;
-  std::thread([old = g.apps, tasks = g.tasks, oldTree = Classic() ? g.tree : std::vector<Node>{}, classic = Classic(), px = g.iconPx, hwnd = g.hwnd, since = g.set.since,
+  const bool full = std::exchange(g.stale, false) || g.apps.empty();  // else only run counts and recent files
+  std::thread([full, old = g.apps, tasks = g.tasks, oldTree = Classic() ? g.tree : std::vector<Node>{}, classic = Classic(), px = g.iconPx, hwnd = g.hwnd, since = g.set.since,
                recent = g.set.recent && g.set.layout == 0, urgent = g.showOnLoad]() mutable {
     if (!urgent && !old.empty()) {  // a reload while closed runs slowly on an efficient core; idle priority could starve it while it holds the heap's lock
       SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
@@ -2956,8 +2975,9 @@ static void StartLoad() {
     try {
       auto prev = std::move(old);  // released before the apartment closes
       auto prevTree = std::move(oldTree);
-      loaded.reset(new Loaded{LoadApps(prev, px, since), recent && !classic ? LoadRecent(4, px) : std::vector<Entry>{}});
-      if (classic) loaded->tree = LoadPrograms(prevTree, loaded->apps, px), loaded->usage = LoadUsage();
+      loaded.reset(new Loaded{LoadApps(prev, px, since, full), recent && !classic ? LoadRecent(4, px) : std::vector<Entry>{}});
+      loaded->full = full;
+      if (classic) loaded->tree = full || prevTree.empty() ? LoadPrograms(prevTree, loaded->apps, px) : std::move(prevTree), loaded->usage = LoadUsage();
       loaded->tasks = tasks.empty() ? LoadTasks() : std::move(tasks);  // Windows' list does not change
     } catch (...) {
     }
@@ -2988,9 +3008,11 @@ static void Hide(bool back) {
     FullRate(false);
     Reset();
     if (std::exchange(g.saveUsed, false)) SaveState(g.set);
-    // Reloads apps once the Win key spam stops, at most once a minute unless something is known to have changed.
-    const ULONGLONG age = GetTickCount64() - g.loadedAt;
-    SetTimer(g.hwnd, 7, g.dirty || age > 55'000 ? 5000 : UINT(60'000 - age), nullptr);
+    // Run counts and recent files once the Win key spam stops, at most once a minute unless something is known to have changed.
+    // The app list only after a notice from Windows, or hourly in case one was missed.
+    const ULONGLONG now = GetTickCount64(), age = now - g.loadedAt;
+    if (now - g.listedAt > 3600'000) g.stale = true;
+    SetTimer(g.hwnd, 7, g.stale ? 3000 : g.dirty || age > 55'000 ? 5000 : UINT(60'000 - age), nullptr);
     SetTimer(g.hwnd, 8, kTrimAfter, nullptr);
     if (g.dirty) SetTimer(g.hwnd, 14, 200, nullptr);  // after a launch: rebuild now, so the next open does not have to
   };
@@ -3199,6 +3221,11 @@ static void Toggle(HMONITOR mon, WPARAM how) {
   LOG(L"toggle %llu from the hook, menu was %s", static_cast<unsigned long long>(how), open ? L"open" : L"closed");  // after: the disk never delays the menu
 }
 
+static void DropInjection() {
+  if (g.inject) UnhookWindowsHookEx(g.inject);
+  if (g.dll) FreeLibrary(g.dll);
+  g.inject = nullptr, g.dll = nullptr;
+}
 static void Inject() {  // loads NeonHook.dll into explorer's taskbar thread
   HWND tray = FindWindowW(L"Shell_TrayWnd", nullptr);
   DWORD pid = 0;
@@ -3224,10 +3251,7 @@ static void Inject() {  // loads NeonHook.dll into explorer's taskbar thread
 static LRESULT CALLBACK HookWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   if (msg == WM_CLEAR && g.inject) {
     LOG(L"the hook is in explorer; injection hook removed");
-    UnhookWindowsHookEx(g.inject);
-    FreeLibrary(g.dll);
-    g.inject = nullptr;
-    g.dll = nullptr;
+    DropInjection();
     return 0;
   }
   return DefWindowProcW(hwnd, msg, wp, lp);
@@ -3316,6 +3340,8 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   if (msg == taskbarCreated) {  // explorer restarted: the tray icon and explorer's copy of the DLL are gone
     LOG(L"explorer restarted");
     Tray(NIM_ADD);
+    WatchApps();
+    DropInjection();  // explorer may have died before the DLL answered
     if (g.set.enabled) Inject();
     return 0;
   }
@@ -3341,7 +3367,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         g.page = Home, Build(), SetTimer(hwnd, 8, kTrimAfter, nullptr);
       if (wp == 13) KillTimer(hwnd, 13), CheckFocus();
       if (wp == 12 && g.shown) KillTimer(hwnd, 12);
-      else if (wp == 12 && PrivateMemory() > kIdleFloor + (2 << 20)) Trim();  // grew back while closed
+      else if (wp == 12) PrivateMemory() > kIdleFloor + (2 << 20) ? Trim() : void(KillTimer(hwnd, 12));  // grew back while closed
       return 0;
     case WM_HOTKEY:
       g.shown ? Hide(true) : Show();
@@ -3474,6 +3500,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       return 0;  // while closed, nothing: Show() sizes the window for its monitor
     case WM_SYSCOLORCHANGE:
     case WM_SETTINGCHANGE: {  // sent often; redraws only when the contrast theme, colors or transparency changed
+      if (lp && !wcscmp(LPCWSTR(lp), L"Environment")) std::thread(LoadCommands).detach();  // PATH may have changed
       if (wp == SPI_SETWORKAREA) Reposition();  // the taskbar moves after WM_DISPLAYCHANGE
       const bool wasHc = g.hc;
       g.hc = HighContrast();
@@ -3488,11 +3515,13 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       std::unique_ptr<Loaded> loaded(reinterpret_cast<Loaded*>(lp));
       if (wp == 1) return StartLoad(), 0;  // Recent was turned on: load it
       g.loading = false;
+      if (std::exchange(g.again, false)) PostMessageW(hwnd, WM_APP_LOADED, 1, 0);
       if (!loaded) return 0;
       g.loadedAt = GetTickCount64();
+      if (loaded->full) g.listedAt = g.loadedAt;
       // Busy with a drag, popup, rename or search: keep the lists the rows point into; the reload after closing brings the news.
       const bool searching = g.shown && !g.query.empty() && !g.apps.empty();  // no apps yet: the first load must land
-      if (!g.showOnLoad && (g.dragging || g.popup || g.renaming >= 0 || searching)) return g.dirty = true, 0;
+      if (!g.showOnLoad && (g.dragging || g.popup || g.renaming >= 0 || searching)) return g.dirty = true, g.stale |= loaded->full, 0;
       auto same = [](std::vector<Entry> const& a, std::vector<Entry> const& b) {
         return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](Entry const& x, Entry const& y) { return x.name == y.name && x.target == y.target && x.when == y.when; });
       };
@@ -3508,7 +3537,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       g.usage = std::move(loaded->usage);  // kept fresh for when the most used list is turned on
       if (!changed && !g.showOnLoad) {  // All apps rows point into the current lists
         for (size_t i = 0; i < g.apps.size(); ++i) g.apps[i].use = loaded->apps[i].use;
-        if (!g.shown) SetTimer(hwnd, 8, kTrimAfter, nullptr);  // the reload touched pages all the same
+        if (!g.shown) loaded->full ? SetTimer(hwnd, 8, kTrimAfter, nullptr) : SetTimer(hwnd, 12, 60 * 1000, nullptr);  // the reload touched pages all the same
         return 0;
       }
       g.apps = std::move(loaded->apps);
@@ -3526,6 +3555,11 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       if (!g.shown) SetTimer(hwnd, 8, kTrimAfter, nullptr);  // the reload and rebuild touched new pages
       return 0;
     }
+    case WM_APP_APPS:
+      if (const HANDLE lock = SHChangeNotification_Lock(HANDLE(wp), DWORD(lp), nullptr, nullptr)) SHChangeNotification_Unlock(lock);  // frees the notice
+      // Installers cause several: one load 3 s after the first. While open, closing the menu starts it.
+      if (!std::exchange(g.stale, true) && !g.shown && !g.closing) SetTimer(hwnd, 7, 3000, nullptr);
+      return 0;
     case WM_APP_REBUILD:
       g.dirty = true;
       if (g.shown) Build();
@@ -3651,6 +3685,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
     g.iconPx = 30 * 1.25f * maxScale <= 48 ? 48 : int(std::ceil(48 * maxScale));
     g.scale = ScaleFor(MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY));
     Build();
+    WatchApps();
     StartLoad();
     const UINT toggleMsg = RegisterWindowMessageW(L"NeonStart.Toggle");
     ChangeWindowMessageFilterEx(g.hwnd, toggleMsg, MSGFLT_ALLOW, nullptr);

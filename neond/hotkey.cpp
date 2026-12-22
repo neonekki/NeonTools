@@ -11,19 +11,20 @@ static HWND g_target;
 static bool g_registered;
 static UINT g_mods, g_vk;
 
-// Key state seen by the hook. Left and right are tracked apart so releasing one Shift
-// while the other is held keeps Shift down.
-static bool g_lwin, g_rwin, g_lshift, g_rshift, g_lctrl, g_rctrl, g_lalt, g_ralt;
 static bool g_swallowing;   // the trigger key went down inside the combo; swallow until it goes up
 static bool g_comboUsed;    // inject the dummy key before Win or Alt goes up
 
+static bool KeyDown(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
+
+// Asked from Windows at each press. A state tracked from the hook's own events goes wrong when a key goes up on
+// the lock screen (Win+L), which the hook never sees: Win then counted as held.
 static UINT CurrentMods()
 {
     UINT m = 0;
-    if (g_lwin || g_rwin) m |= MOD_WIN;
-    if (g_lshift || g_rshift) m |= MOD_SHIFT;
-    if (g_lctrl || g_rctrl) m |= MOD_CONTROL;
-    if (g_lalt || g_ralt) m |= MOD_ALT;
+    if (KeyDown(VK_LWIN) || KeyDown(VK_RWIN)) m |= MOD_WIN;
+    if (KeyDown(VK_SHIFT)) m |= MOD_SHIFT;
+    if (KeyDown(VK_CONTROL)) m |= MOD_CONTROL;
+    if (KeyDown(VK_MENU)) m |= MOD_ALT;
     return m;
 }
 
@@ -53,19 +54,9 @@ static LRESULT CALLBACK HookProc(int code, WPARAM wp, LPARAM lp)
     case VK_LWIN: case VK_RWIN: case VK_LMENU: case VK_RMENU:
         if (!down && g_comboUsed) {
             SendDummyKey();
-            bool otherHeld = (vk == VK_LWIN ? g_rwin : vk == VK_RWIN ? g_lwin : false)
-                          || (vk == VK_LMENU ? g_ralt : vk == VK_RMENU ? g_lalt : false);
-            if (!otherHeld) g_comboUsed = false;
+            g_comboUsed = KeyDown(vk == VK_LWIN ? VK_RWIN : vk == VK_RWIN ? VK_LWIN : vk == VK_LMENU ? VK_RMENU : VK_LMENU);
         }
-        if (vk == VK_LWIN) g_lwin = down;
-        else if (vk == VK_RWIN) g_rwin = down;
-        else if (vk == VK_LMENU) g_lalt = down;
-        else g_ralt = down;
         break;
-    case VK_LSHIFT: g_lshift = down; break;
-    case VK_RSHIFT: g_rshift = down; break;
-    case VK_LCONTROL: g_lctrl = down; break;
-    case VK_RCONTROL: g_rctrl = down; break;
     default:
         if (vk == g_vk) {
             if (down && CurrentMods() == g_mods) {
@@ -84,8 +75,6 @@ static LRESULT CALLBACK HookProc(int code, WPARAM wp, LPARAM lp)
     return CallNextHookEx(g_hook, code, wp, lp);
 }
 
-static bool KeyDown(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
-
 HotkeyArmResult HotkeyArm(HWND hwnd, const HotkeySpec* spec, bool takeover, DWORD* win32Error)
 {
     HotkeyDisarm(hwnd);
@@ -94,10 +83,6 @@ HotkeyArmResult HotkeyArm(HWND hwnd, const HotkeySpec* spec, bool takeover, DWOR
     g_mods = spec->mods;
     g_vk = spec->vk;
     if (takeover) {
-        g_lwin = KeyDown(VK_LWIN); g_rwin = KeyDown(VK_RWIN);
-        g_lshift = KeyDown(VK_LSHIFT); g_rshift = KeyDown(VK_RSHIFT);
-        g_lctrl = KeyDown(VK_LCONTROL); g_rctrl = KeyDown(VK_RCONTROL);
-        g_lalt = KeyDown(VK_LMENU); g_ralt = KeyDown(VK_RMENU);
         g_swallowing = g_comboUsed = false;
         g_hook = SetWindowsHookExW(WH_KEYBOARD_LL, HookProc, GetModuleHandleW(nullptr), 0);
         if (!g_hook) { *win32Error = GetLastError(); return ARM_HOOK_FAILED; }
