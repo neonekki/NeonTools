@@ -175,6 +175,31 @@ void Image(DC* dc, IWICBitmapSource* bmp, D2D1_RECT_F r) {
     dc->DrawBitmap(b.get(), r, 1, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, nullptr, nullptr);
 }
 
+uint32_t Dominant(uint32_t const* px, size_t n) {
+  struct { float w, r, g, b; } bins[12]{};  // by hue, so a two-color icon gives one of its colors, not their gray average
+  for (size_t i = 0; i < n; ++i) {
+    const float a = float(px[i] >> 24);
+    if (a < 128) continue;
+    const float r = ((px[i] >> 16) & 255) / a, g = ((px[i] >> 8) & 255) / a, b = (px[i] & 255) / a;
+    const float hi = std::max({r, g, b}), span = hi - std::min({r, g, b});
+    if (span < .15f) continue;
+    const float hue = hi == r ? (g - b) / span + 6 : hi == g ? (b - r) / span + 2 : (r - g) / span + 4;  // sixths of the wheel
+    auto& bin = bins[int(hue * 2) % 12];
+    bin.w += span, bin.r += r * span, bin.g += g * span, bin.b += b * span;
+  }
+  auto const& top = *std::max_element(std::begin(bins), std::end(bins), [](auto const& x, auto const& y) { return x.w < y.w; });
+  if (top.w <= n * .01f) return 0;
+  auto byte = [&](float v) { return uint32_t(std::lround(std::min(1.f, v / top.w) * 255)); };
+  return byte(top.r) << 16 | byte(top.g) << 8 | byte(top.b);
+}
+
+uint32_t IconColor(IWICBitmapSource* bmp) {
+  UINT w = 0, h = 0;
+  if (!bmp || FAILED(bmp->GetSize(&w, &h))) return 0;
+  std::vector<uint32_t> px(size_t(w) * h);
+  return SUCCEEDED(bmp->CopyPixels(nullptr, w * 4, w * h * 4, reinterpret_cast<BYTE*>(px.data()))) ? Dominant(px.data(), px.size()) : 0;
+}
+
 void CircleImage(DC* dc, IWICBitmapSource* bmp, D2D1_RECT_F r) {
   com_ptr<ID2D1Bitmap1> b;
   com_ptr<ID2D1BitmapBrush> brush;

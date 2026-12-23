@@ -46,6 +46,8 @@ void Image(DC* dc, IWICBitmapSource* bmp, D2D1_RECT_F r);
 void CircleImage(DC* dc, IWICBitmapSource* bmp, D2D1_RECT_F r);
 Bitmap IconOf(IWICImagingFactory* wic, IShellItem* item, int px);
 Bitmap LoadImageFile(std::wstring const& path);
+uint32_t Dominant(uint32_t const* px, size_t n);  // the most vivid hue among premultiplied BGRA pixels; 0 when they are all gray
+uint32_t IconColor(IWICBitmapSource* bmp);         // the same for an icon
 
 // shell.cpp: apps, recent files, launching, power and the signed-in user.
 struct Entry {
@@ -124,7 +126,7 @@ struct Settings {
   uint32_t accent = 0x3dc4ff, custom = 0x808080;
   bool winAccent = false;  // the accent follows Windows' accent color
   bool compact = false;    // Compact view: less padding, like File Explorer's compact mode
-  bool underline = true;   // the accent line under the search box
+  bool underline = false;  // the accent line under the search box
   bool recent = true, top = true, files = true, settings = true;
   bool folders = true, commands = true, actions = true;  // Search: folders among the files, run rows, power and lock rows
   int web = 0;                                           // Search: 0 the default browser's engine, then kWebEngines in search.cpp

@@ -918,6 +918,9 @@ int SelfCheck() {
   };
   auto calc = [](wchar_t const* q) { return Calc(q).value_or(-12345); };
   check(calc(L"2+3*4") == 14);
+  const uint32_t folder[] = {0xffffcc00, 0xffffcc00, 0xffffcc00, 0xff0066ff, 0xff808080, 0x00000000}, gray[] = {0xff808080, 0xffffffff, 0x40400000};
+  check(Dominant(folder, 6) == 0xffcc00);  // the larger color, not a mix
+  check(Dominant(gray, 3) == 0 && Dominant(gray, 0) == 0);
   check(calc(L"(2+3)*4") == 20);
   check(calc(L"-3+5") == 2);
   check(calc(L"10/4") == 2.5);

@@ -41,6 +41,9 @@ static float W, H, PAD, R, CW, CH, LIST_Y, LIST_H, TILE_W, RES_H;
 // Spacing that Compact view tightens, like File Explorer's compact mode: gaps between the search bar, content and footer;
 // search bar and footer heights; pinned tile, card (search rows, Recent, settings rows), list row and popup row heights.
 static float GAP, BAR, FOOT, TILE_H, CARD, LROW, POPROW;
+static float ICON;  // Modern: pinned icon
+static int PROWS;   // Modern: rows of pinned tiles, 1 or 2
+constexpr float INNER = 16, ROW_R = 12;  // corners: surfaces a padding inside the panel (R - PAD in every layout), and rows inside those
 static float RROW;  // search result row: CARD, or Bar's shorter one-line rows
 static float LW;   // Classic: the left column (All apps); Modern: the whole content width
 static float SBW;  // search bar width: Modern the content width; Classic what the footer's cog and power buttons leave
@@ -78,6 +81,7 @@ struct Live {
   wuc::Visual icon{nullptr};
   float3 base{};      // body's resting offset
   float turn = 0;     // the settings cog: degrees it turns while hovered
+  Bitmap art;         // its color tints the highlight
 };
 struct Hot {
   D2D1_RECT_F r;  // panel DIPs; settings rows before scrolling
@@ -121,6 +125,8 @@ static struct {
   bool sideOn = true;
   wuc::ShapeVisual hover{nullptr};
   wuc::CompositionRoundedRectangleGeometry hoverShape{nullptr};
+  wuc::CompositionColorBrush hoverFill{nullptr};
+  bool hoverLow = false;  // the highlight is behind the contents
   std::vector<std::pair<wuc::Visual, float3>> tiles;  // visual and resting offset, for the open spring
   float3 recentBase{};
   std::vector<Hot> hots;
@@ -233,6 +239,8 @@ static void UpdateResults();
 static void UpdateSearchBar(bool typed = false);
 static void UpdatePill();
 static void PaintLens(DC* dc);
+static int AppIndex(std::wstring const& target);
+static std::vector<Entry> RecentItems();
 static Page Visible() { return g.query.empty() ? g.page : Find; }
 static bool Classic() { return g.set.layout == 1; }
 static bool Bar() { return g.set.layout == 2; }
@@ -251,11 +259,18 @@ static float BarMaxH() { return PAD + BAR + GAP + std::max(480.f, 12 * (RROW + 2
 static void SetLayout() {  // Classic keeps Modern's padding, radii, footer and headers; it is narrower and taller, in two columns
   const bool c = Classic(), k = g.set.compact;
   PAD = k ? 12.f : 18.f, GAP = k ? 6.f : 10.f, BAR = k ? 38.f : 46.f, FOOT = k ? 40.f : 48.f;
-  TILE_H = k ? 70.f : 86.f, CARD = k ? 44.f : 54.f, LROW = k ? 32.f : 40.f, POPROW = k ? 28.f : 34.f;
+  TILE_H = k ? 78.f : 94.f, ICON = k ? 32.f : 36.f, CARD = k ? 44.f : 54.f, LROW = k ? 32.f : 40.f, POPROW = k ? 28.f : 34.f;
   W = c ? (k ? 450.f : 480.f) : (k ? 580.f : 620.f), H = c ? (k ? 500.f : 560.f) : (k ? 466.f : 560.f), R = k ? 28.f : 34.f;
   CW = W - 2 * PAD, CH = c ? H - 2 * PAD - FOOT - GAP : H - 2 * PAD - BAR - FOOT - 2 * GAP;  // Classic: the search bar sits in the footer row
   SBW = CW;  // BuildChrome narrows it in Classic
   LW = c ? (k ? 260.f : 274.f) : CW;
+  if (!c && !Bar()) {  // Modern is as tall as its pins and recent items, but keeps room for search results
+    const auto found = std::ranges::count_if(g.set.pins, [](Pin const& p) { return std::ranges::any_of(p.apps, [](auto const& t) { return AppIndex(t) >= 0; }); });
+    const float recent = g.set.recent ? float((RecentItems().size() + 1) / 2) : 0;
+    PROWS = found > 6 ? 2 : 1;
+    CH = std::max(k ? 280.f : 320.f, 38 + PROWS * (TILE_H + 4) + (recent ? 8 + 34 + recent * CARD + 8 : 0));
+    H = PAD + BAR + GAP + CH + GAP + FOOT + 16;
+  }
   RROW = CARD;
   if (Bar()) {  // one row: search, settings and power; results open below it, in shorter one-line rows
     W = k ? 600.f : 660.f, RROW = k ? 38.f : 46.f;
@@ -266,10 +281,11 @@ static void SetLayout() {  // Classic keeps Modern's padding, radii, footer and 
     H = BarH();
   }
   LIST_Y = 38, LIST_H = CH - 38, TILE_W = (CW - 5 * 4) / 6, RES_H = CH - ChipsH();  // search rows scroll below the chips
+  if (!Bar()) RES_H = std::floor((RES_H + 2) / (RROW + 2)) * (RROW + 2) - 2;  // whole rows
 }
 
 static float ContentY() { return Top() ? PAD + BAR + GAP : PAD; }  // content top
-static float FooterY() { return H - PAD - FOOT; }
+static float FooterY() { return Classic() ? H - PAD - FOOT : H - 8 - FOOT; }  // Modern: in the middle of its strip
 static float SearchY() { return Top() ? PAD : Classic() ? FooterY() + (FOOT - BAR) / 2 : PAD + CH + GAP; }  // search bar top
 static float PrefTop() { return ContentY() + 38; }                   // settings list top
 static float HomeViewH() { return CH - LROW - 10; }                 // Classic's program list, above the All apps row
@@ -385,10 +401,10 @@ static D2D1_COLOR_F OnAccent() { return Rgb(T().onAccent); }
 static D2D1_COLOR_F Layer() { return !g.glass ? Rgb(T().card) : T().light ? Rgb(0xffffff, .5f) : Rgb(T().tint, .055f); }
 static D2D1_COLOR_F Stroke() { return g.hc ? Rgb(T().text) : T().light ? Rgb(0, .09f) : Rgb(T().tint, .11f); }
 static D2D1_COLOR_F Raised() { return T().light ? Rgb(0, .06f) : Rgb(T().tint, .09f); }  // on a Layer(), which is opaque without glass
-static D2D1_COLOR_F GlyphColor(uint32_t rgb) {
-  auto c = Rgb(rgb);
-  if (T().light) c.r *= .58f, c.g *= .58f, c.b *= .58f;  // darker on light backgrounds for contrast
-  return c;
+static D2D1_COLOR_F HoverColor() { return g.hc || T().light ? Rgb(0x808080, .17f) : Rgb(T().tint, .1f); }
+static D2D1_COLOR_F Lit(Bitmap const& art, D2D1_COLOR_F plain) {  // a highlight in the color of the app under it
+  const uint32_t c = g.hc ? 0 : IconColor(art.get());
+  return !c ? plain : T().light ? Rgb(c, .2f) : Rgb(Mix(c, 0xffffff, .2f), .22f);
 }
 
 static winrt::Windows::UI::Color WinColor(D2D1_COLOR_F c) {
@@ -665,7 +681,7 @@ static bool FocusRect(D2D1_RECT_F& r, float& radius) {
     r = Move(g.rows[g.row].r, PAD, ContentY() + LIST_Y - g.scroll);
     r.top = std::max(r.top, ContentY() + LIST_Y);
     r.bottom = std::min(r.bottom, ContentY() + LIST_Y + LIST_H);
-    radius = 16;
+    radius = ROW_R;
   } else {
     return false;
   }
@@ -694,10 +710,28 @@ static void SetRing(bool on) {
   }
 }
 
+// An app's color glows from behind its icon and name. Neutral highlights stay on top: cards, opaque without glass, and popups would hide them.
+static void LayerHover(bool low) {
+  if (low == g.hoverLow) return;
+  g.hoverLow = low;
+  g.hover.Parent().Children().Remove(g.hover);
+  if (low) g.panel.Children().InsertAbove(g.hover, g.frame.back());
+  else g.focusRing.Parent().Children().InsertBelow(g.hover, g.focusRing);
+}
+
 // The hover highlight fades in where it first appears, then slides from item to item.
 static void ShowHover(D2D1_RECT_F r, float radius) {
   const float2 at{r.left, r.top}, size{r.right - r.left, r.bottom - r.top};
   g.hoverShape.CornerRadius({radius, radius});
+  LayerHover(g.excited.art && g.glass);
+  const auto color = WinColor(Lit(g.excited.art, HoverColor()));
+  if (g.motion && g.hoverOn) {  // melts from one app's color to the next as it slides
+    auto a = g.comp.CreateColorKeyFrameAnimation();
+    a.InsertKeyFrame(1, color, Ease(0, 0, .2f, 1));
+    Start(g.hoverFill, L"Color", a, 140ms, 0ms);
+  } else {
+    g.hoverFill.StopAnimation(L"Color"), g.hoverFill.Color(color);
+  }
   if (!g.motion) {
     g.hoverShape.Offset(at);
     g.hoverShape.Size(size);
@@ -775,9 +809,8 @@ static void Select(int i) {  // moves the accent pill to search row i
   for (int k : {old, i})
     if (size_t(k) < g.resLive.size()) Excite(g.resLive[k], k == i);
   UpdatePill();
-  if (Bar())  // the kind label makes room for the buttons on the new row and goes back on the old one
-    for (int k : {old, i})
-      if (size_t(k) < g.resPainted) PaintResRow(k);
+  for (int k : {old, i})  // the text makes room for the buttons on the new row and goes back on the old one
+    if (size_t(k) < g.resPainted) PaintResRow(k);
   const float3 to = Snap(0, i * (RROW + 2));
   if (g.motion)
     Go(g.pill, L"Offset", std::nullopt, to, Look().move);
@@ -852,6 +885,7 @@ static void OpenPopup(std::vector<PopItem> items, bool keyboard, float above = -
   shadow.Color(WinColor(Rgb(0, .45f)));
   g.popup.Shadow(shadow);
   g.popup.Offset(Snap(x, y));
+  LayerHover(false);
   g.hover.Parent().Children().InsertBelow(g.popup, g.hover);
   if (Bar()) SetRegion(true);  // the popup may be outside the panel's region
   g.popFirst = g.hots.size();
@@ -1223,7 +1257,7 @@ static void PaintLens(DC* dc) {
   Text(dc, g.renaming >= 0 ? L"\xE8AC" : L"\xE721", 15, Font::Icon, {0, 0, 24, 24}, Sub(), DWRITE_TEXT_ALIGNMENT_CENTER);
 }
 static void PaintSearchBar(DC* dc) {
-  if (!Bar()) Fill(dc, {0, 0, SBW, BAR}, 14, Layer());  // Bar: the text sits on the panel, as in Raycast
+  if (!Bar()) Fill(dc, {0, 0, SBW, BAR}, INNER, Layer());  // Bar: the text sits on the panel, as in Raycast
   if (const float tw = TagW()) {  // Bar: the filter Tab picked, at the right end
     const D2D1_RECT_F tag{SBW - tw, BAR / 2 - 13, SBW - 8, BAR / 2 + 13};
     Fill(dc, tag, 13, Accent());
@@ -1234,7 +1268,7 @@ static void PaintSearchBar(DC* dc) {
     auto hint = Ink();
     hint.a = .62f;
     Text(dc, g.renaming >= 0 ? L"Folder name, then press Enter" : !Classic() ? L"Search for apps, settings, and files" : SBW >= 230 ? L"Search programs and files" : L"Search",
-         QS(), Font::Text, {QX(), 0, SBW - 18 - TagW(), BAR}, hint);
+         QS(), Font::Text, {QX() + 3, 0, SBW - 18 - TagW(), BAR}, hint);  // clear of the caret
   } else {
     DWORD a = 0, b = 0;
     SendMessageW(g.edit, EM_GETSEL, WPARAM(&a), LPARAM(&b));
@@ -1248,7 +1282,7 @@ static void PaintSearchBar(DC* dc) {
     Text(dc, q, QS(), Font::Text, {x, 0, x + 10000, BAR}, Ink());
     dc->PopAxisAlignedClip();
   }
-  if (!Bar()) Outline(dc, {0, 0, SBW, BAR}, 14, Stroke(), 1);
+  if (!Bar() && g.hc) Outline(dc, {0, 0, SBW, BAR}, INNER, Stroke(), 1);
 }
 
 static void Blink() {  // caret blink runs on the compositor; stopped in Hide()
@@ -1301,30 +1335,29 @@ static void PaintRow(DC* dc, size_t i) {  // one result, at 0
   if (g.results.empty()) return Text(dc, L"No matches", 14, Font::Text, {18, 0, CW, RROW}, Sub());
   Result const& r = g.results[i];
   const float top = 0, mid = RROW / 2;
+  const float half = Bar() ? 11.f : g.set.compact ? 12.f : 14.f;
+  const D2D1_RECT_F tile{30 - half, mid - half, 30 + half, mid + half};
   if (r.icon) {
-    Image(dc, r.icon.get(), {19, mid - 11, 41, mid + 11});
+    Image(dc, r.icon.get(), tile);
   } else {
-    if (Bar()) Fill(dc, {19, mid - 11, 41, mid + 11}, 7, Raised());  // a tile, so glyph rows weigh the same as app icons
-    static constexpr std::pair<wchar_t const*, uint32_t> kGlyphs[] = {
-        {L"\xE8EF", 0x4fd6c0}, {L"\xE756", 0xd6d9e6}, {L"\xE71D", 0xc9d4f5}, {L"\xE713", 0xc9d4f5}, {L"\xE8A5", 0x6fb1ff}, {L"\xE774", 0x5cb3ff}, {L"\xE7E8", 0xd6d9e6}};
-    auto [glyph, color] = kGlyphs[int(r.kind)];  // Calc, Run, App, Setting, File, Web, Power
-    Text(dc, glyph, Bar() ? 13.f : 20.f, Font::Icon, {18, top, 42, top + RROW}, Bar() ? Ink() : GlyphColor(color), DWRITE_TEXT_ALIGNMENT_CENTER);
+    Fill(dc, tile, half * .6f, Raised());  // a tile, so glyph rows weigh the same as app icons
+    static constexpr wchar_t const* kGlyphs[] = {L"\xE8EF", L"\xE756", L"\xE71D", L"\xE713", L"\xE8A5", L"\xE774", L"\xE7E8"};  // Calc, Run, App, Setting, File, Web, Power
+    Text(dc, kGlyphs[int(r.kind)], half + 2, Font::Icon, tile, Ink(), DWRITE_TEXT_ALIGNMENT_CENTER);
   }
+  // The selected row's More and Enter buttons (PaintPill) sit at the right end: its text ends left of them.
+  const float right = int(i) != g.sel ? CW - 14 : r.kind == Kind::App || r.kind == Kind::File ? CW - 90 : CW - 50;
   if (Bar()) {  // one line, as in Raycast: name, its detail in gray after it, the kind at the far right
     static constexpr wchar_t const* kKinds[] = {L"Copy result", L"Command", L"Application", L"Settings", L"File", L"Web", L"System"};
-    // The selected row's More and Enter buttons (PaintPill) sit at the right end: its kind moves left of them.
-    const float kindR = int(i) != g.sel ? CW - 14 : r.kind == Kind::App || r.kind == Kind::File ? CW - 90 : CW - 50;
-    const float kindX = kindR - TextWidth(kKinds[int(r.kind)], 12, Font::Text), nameR = std::min(58 + TextWidth(r.name, 14, Font::Text) + 2, kindX - 16);
+    const float kindX = right - TextWidth(kKinds[int(r.kind)], 12, Font::Text), nameR = std::min(58 + TextWidth(r.name, 14, Font::Text) + 2, kindX - 16);
     TextHit(dc, r.name, 14, {58, top, nameR, top + RROW}, Ink(), r.hit, r.hitLen, Ink());
     // The calculator's, web's and most apps' and settings' detail repeats the kind: the kind at the right says it once.
     if (!r.sub.empty() && r.kind != Kind::Calc && r.kind != Kind::Web && r.sub != kKinds[int(r.kind)] && nameR + 10 < kindX - 16) Text(dc, r.sub, 12, Font::Text, {nameR + 10, top, kindX - 16, top + RROW}, Sub());
-    return Text(dc, kKinds[int(r.kind)], 12, Font::Text, {kindX, top, kindR, top + RROW}, Sub());
+    return Text(dc, kKinds[int(r.kind)], 12, Font::Text, {kindX, top, right, top + RROW}, Sub());
   }
-  const float right = CW - 92;
   if (r.sub.empty()) {
-    TextHit(dc, r.name, 14, {58, top, right, top + RROW}, Ink(), r.hit, r.hitLen, Accent());
+    TextHit(dc, r.name, 14, {58, top, right, top + RROW}, Ink(), r.hit, r.hitLen, Ink());
   } else {
-    TextHit(dc, r.name, 14, {58, mid - 19, right, mid + 1}, Ink(), r.hit, r.hitLen, Accent());
+    TextHit(dc, r.name, 14, {58, mid - 19, right, mid + 1}, Ink(), r.hit, r.hitLen, Ink());
     Text(dc, r.sub, 12, Font::Text, {58, mid + 2, right, mid + 19}, Sub());
   }
 }
@@ -1336,7 +1369,7 @@ static void PaintResRow(size_t i) {
     Result const& r = g.results[i];
     sig = std::format(L"{}\n{}\n{}\n{} {} {} {} {} {} {}", r.name, r.sub, r.target, int(r.kind), r.hitLen ? r.hit : 0, r.hitLen,
                       static_cast<void const*>(r.icon.get()), T().text, T().sub, T().accent) +
-          (Bar() && int(i) == g.sel ? L"*" : L"");
+          (int(i) == g.sel ? L"*" : L"");
   }
   const Draw draw = [i](DC* dc) { PaintRow(dc, i); };
   if (i == g.resRows.size()) {
@@ -1368,14 +1401,14 @@ static void PaintRows() {
 
 static void PaintPill(DC* dc) {
   const float mid = RROW / 2;
-  Fill(dc, {0, 0, CW, RROW}, Bar() ? R - PAD : 20.f, Layer());
-  if (!Bar()) Fill(dc, {0, mid - 9, 3, mid + 7}, 1.5f, Accent());
   const size_t i = std::min<size_t>(g.sel, g.results.size() - 1);
+  Fill(dc, {0, 0, CW, RROW}, INNER, g.results.empty() ? Layer() : Lit(g.results[i].icon, Layer()));
+  if (g.hc) Outline(dc, {0, 0, CW, RROW}, INNER, Stroke(), 1);
   if (!g.results.empty() && (g.results[i].kind == Kind::App || g.results[i].kind == Kind::File))
     Text(dc, L"\xE712", 16, Font::Icon, {CW - 84, mid - 17, CW - 50, mid + 17}, Ink(), DWRITE_TEXT_ALIGNMENT_CENTER);  // More
-  const D2D1_RECT_F key = Bar() ? D2D1_RECT_F{CW - 38, mid - 12, CW - 8, mid + 12} : D2D1_RECT_F{CW - 46, mid - 12, CW - 12, mid + 12};  // an Enter keycap: Enter or a click opens the row
-  Fill(dc, key, Bar() ? 8.f : 6.f, Bar() ? Raised() : Layer());
-  if (!Bar() || g.hc) Outline(dc, key, Bar() ? 8.f : 6.f, Stroke(), 1);
+  const D2D1_RECT_F key{CW - 38, mid - 12, CW - 8, mid + 12};  // an Enter keycap: Enter or a click opens the row
+  Fill(dc, key, 8, Raised());
+  if (g.hc) Outline(dc, key, 8, Stroke(), 1);
   Text(dc, L"\xE751", 13, Font::Icon, key, Ink(), DWRITE_TEXT_ALIGNMENT_CENTER);
 }
 
@@ -1668,55 +1701,57 @@ static void BuildHome(wuc::ContainerVisual const& page) {
     const auto r = SlotRect(k);
     Entry const& first = g.apps[found[0]];
     auto tile = g.comp.CreateContainerVisual();
-    const float top = (TILE_H - 56) / 2;  // the 30 px icon, a 10 px gap and the 16 px label, centered
+    const float top = (TILE_H - ICON - 24) / 2;  // the icon, an 8 px gap and the 16 px label, centered
     tile.Size({TILE_W, TILE_H});
     tile.CenterPoint({TILE_W / 2, TILE_H / 2, 0});
-    auto lift = g.comp.CreateContainerVisual();  // the icon, 30 px
-    lift.Size({30, 30});
-    if (folder) {  // 2 × 2 preview of the first 4 apps, 40 px box
-      Place(lift, Paint(40, 40, s, [&](DC* dc) {
-              Fill(dc, {0, 0, 40, 40}, 12, Layer());
+    auto lift = g.comp.CreateContainerVisual();
+    lift.Size({ICON, ICON});
+    if (folder) {  // 2 × 2 preview of the first 4 apps, 5 px larger than an icon on each side
+      const float box = ICON + 10, cell = (box - 14) / 2;
+      Place(lift, Paint(box, box, s, [&](DC* dc) {
+              Fill(dc, {0, 0, box, box}, ROW_R, Layer());
               for (size_t i = 0; i < found.size() && i < 4; ++i) {
-                const float x = 5 + (i % 2) * 17.f, y = 5 + (i / 2) * 17.f;
-                Image(dc, g.apps[found[i]].icon.get(), {x, y, x + 13, y + 13});
+                const float x = 5 + (i % 2) * (cell + 4), y = 5 + (i / 2) * (cell + 4);
+                Image(dc, g.apps[found[i]].icon.get(), {x, y, x + cell, y + cell});
               }
             }),
             -5, -5);
     } else {
-      Place(lift, Paint(30, 30, s, [&](DC* dc) { Image(dc, first.icon.get(), {0, 0, 30, 30}); }), 0, 0);
+      Place(lift, Paint(ICON, ICON, s, [&](DC* dc) { Image(dc, first.icon.get(), {0, 0, ICON, ICON}); }), 0, 0);
     }
-    Place(tile, lift, (TILE_W - 30) / 2, top);
+    Place(tile, lift, (TILE_W - ICON) / 2, top);
     const std::wstring label = folder ? pin.folder : first.name;
     Place(tile, Paint(TILE_W, 16, s, [&](DC* dc) {
             Text(dc, label, 12, Font::Text, {2, 0, TILE_W - 2, 16}, Ink(), DWRITE_TEXT_ALIGNMENT_CENTER);
           }),
-          0, top + 40);
+          0, top + ICON + 8);
     Place(page, tile, r.left, r.top);
     g.tiles.push_back({tile, tile.Offset()});
-    Hot& h = folder ? AddHot(Move(r, PAD, cy), 24, Home, [p] { OpenFolder(p, g.ring); })
-                    : AddHot(Move(r, PAD, cy), 24, Home, Opener(first.target));
+    Hot& h = folder ? AddHot(Move(r, PAD, cy), INNER, Home, [p] { OpenFolder(p, g.ring); })
+                    : AddHot(Move(r, PAD, cy), INNER, Home, Opener(first.target));
     h.slot = int(k);
-    lift.CenterPoint({15, 15, 0});
+    lift.CenterPoint({ICON / 2, ICON / 2, 0});
     h.live.icon = lift;
+    if (!folder) h.live.art = first.icon;
     h.name = folder ? label + L", folder" : label;
     h.menu = folder ? std::function<void()>([p] { FolderMenu(p, g.ring); }) : [t = first.target] { AppMenu(t, g.ring); };
   }
 
-  const float ry = 38 + 2 * TILE_H + 4 + 8, cw = (CW - 6) / 2;
+  const float ry = 38 + PROWS * (TILE_H + 4) + 8, cw = (CW - 8) / 2;  // one card; its rows sit 4 inside it
   auto card = [&](size_t i) {
-    const float x = float(i % 2) * (cw + 6), y = 34.f + float(i / 2) * (CARD + 6);
+    const float x = 4 + float(i % 2) * cw, y = 34.f + 4 + float(i / 2) * CARD;
     return D2D1_RECT_F{x, y, x + cw, y + CARD};
   };
   const auto recent = RecentItems();
-  g.recentCards = Paint(CW, 34 + 2 * CARD + 6, s, [&](DC* dc) {
+  g.recentCards = Paint(CW, 34 + 2 * CARD + 8, s, [&](DC* dc) {
     if (recent.empty() || !g.set.recent) return;  // nothing to show, or Recent is turned off
     Text(dc, L"Recent", 14, Font::Semibold, {8, 0, CW, 28}, Ink());
+    Fill(dc, {0, 34, CW, 34 + 8 + float((recent.size() + 1) / 2) * CARD}, INNER, Layer());
     for (size_t i = 0; i < recent.size(); ++i) {
       auto r = card(i);
       const float mid = (r.top + r.bottom) / 2;
       Entry const& e = recent[i];
-      Fill(dc, r, 20, Layer());
-      Image(dc, e.icon.get(), {r.left + 14, mid - 11, r.left + 36, mid + 11});
+      Image(dc, e.icon.get(), {r.left + 12, mid - 12, r.left + 36, mid + 12});
       Text(dc, e.name, 13, Font::Text, {r.left + 48, mid - 18, r.right - 14, mid}, Ink());
       Text(dc, e.when, 12, Font::Text, {r.left + 48, mid + 1, r.right - 14, mid + 18}, Sub());
     }
@@ -1725,8 +1760,11 @@ static void BuildHome(wuc::ContainerVisual const& page) {
   g.recentBase = g.recentCards.Offset();
   g.recentCards.CenterPoint({CW / 2, g.recentCards.Size().y / 2, 0});
   if (g.set.recent)
-    for (size_t i = 0; i < recent.size(); ++i)
-      AddHot(Move(card(i), PAD, cy + ry), 20, Home, Opener(recent[i].target)).name = recent[i].name + L", " + recent[i].when;
+    for (size_t i = 0; i < recent.size(); ++i) {
+      Hot& h = AddHot(Move(card(i), PAD, cy + ry), ROW_R, Home, Opener(recent[i].target));
+      h.name = recent[i].name + L", " + recent[i].when;
+      h.live.art = recent[i].icon;
+    }
 
   g.dropBar = g.comp.CreateSpriteVisual();  // where a dragged tile will land
   g.dropBar.Size({3, TILE_H - 26});
@@ -1769,7 +1807,7 @@ static void FillList() {
   const auto all = Paint(LW, std::clamp(g.listH, 1.f, 16000 / g.scale), g.scale, PaintList);
   g.list = g.comp.CreateContainerVisual();
   for (auto& [top, letter] : g.letters) Place(g.list, Slice(all, {0, Snap(0, top).y, 34, Snap(0, top + LROW).y}), 0, top);
-  for (auto& row : g.rows) row.live = Lift(all, g.list, row.r, row.r.left + 7, row.r.left + 35);
+  for (auto& row : g.rows) row.live = Lift(all, g.list, row.r, row.r.left + 7, row.r.left + 35), row.live.art = row.e->icon;
   Place(g.listClip, g.list, 0, 0);
   g.thumb = nullptr;
   if (g.listH > LIST_H) {
@@ -1964,6 +2002,7 @@ static void BuildClassicHome(wuc::ContainerVisual const& page) {
     const float edge = l.arrow ? LW - 30 : LW - 4;
     if (l.gap) Place(g.homeList, Slice(all, {0, Snap(0, l.y - 8).y, LW, Snap(0, l.y - 2).y}), 0, l.y - 8);
     lives.push_back(Lift(all, g.homeList, {0, l.y, edge, l.y + rowH}, l.indent + 6, l.indent + 38));
+    lives.back().art = l.icon;
     if (l.node) g.treeLive.push_back({l.node, lives.back()});
     if (!l.arrow) continue;
     const float3 a = Snap(edge, l.y), b = Snap(LW - 10, l.y + rowH);
@@ -1983,21 +2022,23 @@ static void BuildClassicHome(wuc::ContainerVisual const& page) {
   Place(page, clip, 0, 0);
   Place(page, Paint(LW, allY - view, g.scale, [&](DC* dc) { Fill(dc, {10, allY - view - 6, LW - 10, allY - view - 5}, 0, Stroke()); }), 0, view);
   const auto allApps = Paint(LW, rowH, g.scale, [&](DC* dc) {
-    Text(dc, L"\xE76C", 9, Font::Icon, {12, 0, 28, rowH}, Ink(), DWRITE_TEXT_ALIGNMENT_CENTER);
-    Text(dc, L"All apps", 13, Font::Semibold, {36, 0, LW - 8, rowH}, Ink());
+    Fill(dc, {10, rowH / 2 - 12, 34, rowH / 2 + 12}, 7, Raised());  // a tile in the column of the app icons
+    Text(dc, L"\xE71D", 13, Font::Icon, {10, 0, 34, rowH}, Ink(), DWRITE_TEXT_ALIGNMENT_CENTER);
+    Text(dc, L"All apps", 13, Font::Text, {46, 0, LW - 30, rowH}, Ink());
+    Text(dc, L"\xE76C", 9, Font::Icon, {LW - 28, 0, LW - 12, rowH}, Sub(), DWRITE_TEXT_ALIGNMENT_CENTER);
   });
   const auto foot = g.comp.CreateContainerVisual();
   Place(page, foot, 0, allY);
   for (size_t i = 0; i < lines.size(); ++i) {
     auto& l = lines[i];
-    Hot& h = AddHot({PAD, cy + l.y, PAD + LW, cy + l.y + rowH}, 16, Home, l.act);
+    Hot& h = AddHot({PAD, cy + l.y, PAD + LW - 8, cy + l.y + rowH}, ROW_R, Home, l.act);
     h.live = lives[i];
     h.scrolls = true;
     h.name = l.arrow ? l.name + L", folder" : l.name;
     h.menu = l.menu;
   }
-  AddHot({PAD, cy + allY, PAD + LW, cy + allY + rowH}, 16, Home, [] { ShowPage(All); }).name = L"All apps";
-  g.hots.back().live = Lift(allApps, foot, {0, 0, LW, rowH}, 8, 32);
+  AddHot({PAD, cy + allY, PAD + LW - 8, cy + allY + rowH}, ROW_R, Home, [] { ShowPage(All); }).name = L"All apps";
+  g.hots.back().live = Lift(allApps, foot, {0, 0, LW, rowH}, 6, 38);
   SetHomeScroll(g.homeScroll);
   g.tiles.clear();
   g.slots.clear();
@@ -2386,7 +2427,7 @@ static void BuildSide(wuc::ContainerVisual const& panel) {
   const float pitch = (CH - top - 8) / std::size(kPlaces);  // the card ends level with the All apps row, rows spread evenly
   const D2D1_RECT_F user{0, 0, sw, 46}, av{3, 3, 43, 43};
   const float cardH = CH - top;
-  g.side = Paint(sw, CH, g.scale, [&](DC* dc) { Fill(dc, {0, top, sw, top + cardH}, 20, Layer()); });
+  g.side = Paint(sw, CH, g.scale, [&](DC* dc) { Fill(dc, {0, top, sw, top + cardH}, INNER, Layer()); });
   const auto rows = Paint(sw, CH, g.scale, [&](DC* dc) {
     if (g.avatar) {
       CircleImage(dc, g.avatar.get(), av);
@@ -2407,9 +2448,10 @@ static void BuildSide(wuc::ContainerVisual const& panel) {
   Hot& me = AddHot(Move(user, x0, cy), 23, SIDE, Opener(L"ms-settings:yourinfo"));
   me.name = g.user + L", account settings";
   me.live = Lift(rows, g.side, user, 0, 46);
+  me.live.art = g.avatar;
   for (size_t i = 0; i < std::size(kPlaces); ++i) {
     const float y = top + 4 + i * pitch;
-    AddHot(Move({4, y, sw - 4, y + pitch - 2}, x0, cy), 16, SIDE, Opener(std::get<2>(kPlaces[i]))).name = std::get<1>(kPlaces[i]);
+    AddHot(Move({4, y, sw - 4, y + pitch - 2}, x0, cy), ROW_R, SIDE, Opener(std::get<2>(kPlaces[i]))).name = std::get<1>(kPlaces[i]);
     g.hots.back().live = Lift(rows, g.side, {4, y, sw - 4, y + pitch}, 8, 36);
   }
 }
@@ -2425,9 +2467,11 @@ static void BuildChrome(wuc::ContainerVisual const& panel) {
     if (on) power.push_back({glyph, p});
   const bool menu = power.empty();
   if (menu) power = {{L"\xE7E8", Power::ShutDown}};  // one button that opens the power menu
-  const float p0 = CW - power.size() * 44 + 4, cogX = p0 - (Bar() ? 44 : 57), nameW = std::min(TextWidth(g.user, 13, Font::Text), cogX - 64);
+  const float p0 = CW - power.size() * 44 + 4, cogX = p0 - 44, nameW = std::min(TextWidth(g.user, 13, Font::Text), cogX - 64);
   if (Classic() || Bar()) SBW = cogX - 10;  // Classic: the search bar fills the footer row up to the cog, so fewer power buttons give it more room
   const float sy = SearchY();
+  if (!Classic() && !Bar())  // the footer's strip runs edge to edge
+    Place(panel, Paint(W, FOOT + 16, s, [](DC* dc) { Fill(dc, {0, 0, W, FOOT + 16}, 0, T().light ? Rgb(0, .035f) : Rgb(T().tint, .04f)); }), 0, fy - 8);
   g.searchBar = Paint(SBW, BAR, s, PaintSearchBar);
   Place(panel, g.searchBar, PAD, sy);
   g.lens = Paint(24, 24, s, PaintLens);
@@ -2435,7 +2479,7 @@ static void BuildChrome(wuc::ContainerVisual const& panel) {
   Place(panel, g.lens, PAD + (Bar() ? 18 : 13.5f), sy + BAR / 2 - 12);
   g.underline = nullptr;
   if (!g.hc && g.set.underline && !Bar()) {  // focused Windows 11 text box: a solid accent bottom edge that follows the rounded corners
-    g.underline = Paint(SBW, 2, s, [](DC* dc) { Fill(dc, {0, 2 - BAR, SBW, 2}, 14, Accent()); });
+    g.underline = Paint(SBW, 2, s, [](DC* dc) { Fill(dc, {0, 2 - BAR, SBW, 2}, INNER, Accent()); });
     Place(panel, g.underline, PAD, sy + BAR - 2);
   }
   g.caret = g.comp.CreateSpriteVisual();
@@ -2467,7 +2511,6 @@ static void BuildChrome(wuc::ContainerVisual const& panel) {
             }
             Text(dc, g.user, 13, Font::Text, {48, m - 20, 49 + nameW, m + 20}, Ink());
           }
-          if (!Bar()) Fill(dc, {p0 - 9, m - 10, p0 - 8, m + 10}, 0, Stroke());
         }),
         PAD, fy);
   if (!Classic() && !Bar()) AddHot({PAD, fy + m - 20, PAD + 61 + nameW, fy + m + 20}, 20, -1, Opener(L"ms-settings:yourinfo")).name = g.user + L", account settings";
@@ -2487,12 +2530,12 @@ static void BuildChrome(wuc::ContainerVisual const& panel) {
   for (size_t i = 0; i < power.size(); ++i) {
     const D2D1_RECT_F r{PAD + p0 + i * 44, fy + m - 20, PAD + p0 + i * 44 + 40, fy + m + 20};
     if (menu)
-      AddHot(r, Bar() ? 20.f : 16.f, -1, [r] {
+      AddHot(r, 20, -1, [r] {
         g.anchor = {r.right, Bar() ? 2 * PAD + BAR + 6 : r.top - 8};  // Bar: drops clear of the closed bar
         PowerMenu();
       }).name = L"Power";
     else
-      AddHot(r, Bar() ? 20.f : 16.f, -1, [p = power[i].second] {
+      AddHot(r, 20, -1, [p = power[i].second] {
         Hide();
         DoPower(p);
       }).name = kPowerNames[int(power[i].second)];
@@ -2629,7 +2672,18 @@ static void Build() {
   auto stroke = c.CreateSpriteShape(edge);
   auto rim = Stroke();
   if (!g.hc) rim.a *= 1.35f;  // a touch more solid than the inner strokes
-  stroke.StrokeBrush(c.CreateColorBrush(WinColor(rim)));
+  if (g.hc || T().light) {
+    stroke.StrokeBrush(c.CreateColorBrush(WinColor(rim)));
+  } else {  // glass lit from above
+    auto light = c.CreateLinearGradientBrush();
+    light.StartPoint({0, 0}), light.EndPoint({0, 1});
+    for (auto [at, k] : {std::pair{0.f, 1.9f}, {.35f, .9f}, {1.f, .7f}}) {
+      auto tone = rim;
+      tone.a *= k;
+      light.ColorStops().Append(c.CreateColorGradientStop(at, WinColor(tone)));
+    }
+    stroke.StrokeBrush(light);
+  }
   stroke.StrokeThickness(px);
   border.Shapes().Append(stroke);
   panel.Children().InsertAtTop(border);
@@ -2654,10 +2708,11 @@ static void Build() {
   g.hover.Size({W, H});
   g.hoverShape = c.CreateRoundedRectangleGeometry();
   auto fill = c.CreateSpriteShape(g.hoverShape);
-  fill.FillBrush(c.CreateColorBrush(WinColor(g.hc || T().light ? Rgb(0x808080, .17f) : Rgb(T().tint, .1f))));
+  g.hoverFill = c.CreateColorBrush(WinColor(HoverColor()));
+  fill.FillBrush(g.hoverFill);
   g.hover.Shapes().Append(fill);
   g.hover.Opacity(0);
-  g.hoverOn = false;
+  g.hoverOn = g.hoverLow = false;
   panel.Children().InsertAtTop(g.hover);
 
   g.focusRing = c.CreateShapeVisual();  // visible focus ring for keyboard use
@@ -2687,6 +2742,7 @@ static void Build() {
   g.root = root;
   UpdateResults();
   UpdateSearchBar();
+  if (g.shown && !Bar() && g.panelPx.cy != std::lround(H * g.scale)) Fit(MonitorFromWindow(g.hwnd, MONITOR_DEFAULTTOPRIMARY), false);  // Modern: other rows, another height
 }
 
 // ---- dragging pinned tiles: drop between tiles to reorder, on a tile's center to make a folder
@@ -2743,10 +2799,10 @@ static void Drag(float x, float y) {
   }
   if (g.merge) {
     g.dropBar.IsVisible(false);
-    return ShowHover(Move(SlotRect(g.dropAt), PAD, ContentY()), 24);
+    return ShowHover(Move(SlotRect(g.dropAt), PAD, ContentY()), INNER);
   }
   HideHover();
-  const int row = std::clamp(int((py - 38) / (TILE_H + 4)), 0, 1), col = std::clamp(int(std::lround(px / step)), 0, 6);
+  const int row = std::clamp(int((py - 38) / (TILE_H + 4)), 0, PROWS - 1), col = std::clamp(int(std::lround(px / step)), 0, 6);
   g.dropAt = std::clamp(row * 6 + col, 0, int(g.slots.size()));
   const float bx = std::clamp(col * step - 3.5f, 0.f, CW - 3);
   g.dropBar.Offset(Snap(bx, 38 + row * (TILE_H + 4) + 13));
@@ -3707,7 +3763,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
           best = std::max(best, dx / 96.f);
           return TRUE;
         }, LPARAM(&maxScale));
-    // The largest icon drawn is 30 DIPs, at Menu size 125% at most. Above 48 px the shell keeps its 256 px icon list in this process: 23 MB for 134 apps.
+    // Pinned icons are the largest drawn: 36 DIPs, sharp up to 125%, a little soft with Menu size 125% on top. Above 48 px the shell keeps its 256 px icon list in this process: 23 MB for 134 apps.
     g.iconPx = 30 * 1.25f * maxScale <= 48 ? 48 : int(std::ceil(48 * maxScale));
     g.scale = ScaleFor(MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY));
     Build();
