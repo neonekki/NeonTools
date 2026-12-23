@@ -47,7 +47,7 @@ static float SBW;  // search bar width: Modern the content width; Classic what t
 constexpr float EDGE = 12;
 constexpr float ROOM = 32;  // free window space around the panel, so springy motion can overshoot without being cut off
 constexpr size_t MAX_PINS = 12;  // Modern: 2 rows of 6
-constexpr float POP_ROOM = 240;  // Bar: window space under the panel, where the power menu drops down
+constexpr float POP_ROOM = 290;  // Bar: window space under the panel, where the power menu (7 rows with Hibernate) drops down
 
 struct Theme {
   uint32_t base, card, pop, text, sub, accent, onAccent;
@@ -238,6 +238,7 @@ static bool Classic() { return g.set.layout == 1; }
 static bool Bar() { return g.set.layout == 2; }
 static bool Top() { return Bar() || (g.set.top && !Classic()); }  // Classic keeps Windows 7's search box at the bottom
 static float QS() { return Bar() ? 16.f : 14.f; }  // search text size
+static float QX() { return Bar() ? 58.f : 45.f; }  // search text left: in Bar the same column as the result names
 static float ChipsH() { return Bar() ? 0.f : 38.f; }  // Bar has no filter chips: Tab cycles them, shown as a tag in the bar
 // Bar's content height: none on the first page, as many rows as there are results (up to the Result rows setting), or settings.
 static float BarCH() {
@@ -256,8 +257,10 @@ static void SetLayout() {  // Classic keeps Modern's padding, radii, footer and 
   SBW = CW;  // BuildChrome narrows it in Classic
   LW = c ? (k ? 260.f : 274.f) : CW;
   RROW = CARD;
-  if (Bar()) {  // one row: search, settings and power; results open below it. Modern's padding and corners, shorter one-line rows
+  if (Bar()) {  // one row: search, settings and power; results open below it, in shorter one-line rows
     W = k ? 600.f : 660.f, RROW = k ? 38.f : 46.f;
+    PAD = k ? 8.f : 10.f, BAR = k ? 44.f : 52.f, R = PAD + 16;
+    GAP = 2 * PAD;  // the divider in its middle is where the closed bar ends
     CW = SBW = LW = W - 2 * PAD;
     CH = BarCH();
     H = BarH();
@@ -381,6 +384,7 @@ static D2D1_COLOR_F Accent() { return Rgb(T().accent); }
 static D2D1_COLOR_F OnAccent() { return Rgb(T().onAccent); }
 static D2D1_COLOR_F Layer() { return !g.glass ? Rgb(T().card) : T().light ? Rgb(0xffffff, .5f) : Rgb(T().tint, .055f); }
 static D2D1_COLOR_F Stroke() { return g.hc ? Rgb(T().text) : T().light ? Rgb(0, .09f) : Rgb(T().tint, .11f); }
+static D2D1_COLOR_F Raised() { return T().light ? Rgb(0, .06f) : Rgb(T().tint, .09f); }  // on a Layer(), which is opaque without glass
 static D2D1_COLOR_F GlyphColor(uint32_t rgb) {
   auto c = Rgb(rgb);
   if (T().light) c.r *= .58f, c.g *= .58f, c.b *= .58f;  // darker on light backgrounds for contrast
@@ -1230,12 +1234,12 @@ static void PaintSearchBar(DC* dc) {
     auto hint = Ink();
     hint.a = .62f;
     Text(dc, g.renaming >= 0 ? L"Folder name, then press Enter" : !Classic() ? L"Search for apps, settings, and files" : SBW >= 230 ? L"Search programs and files" : L"Search",
-         QS(), Font::Text, {45, 0, SBW - 18 - TagW(), BAR}, hint);
+         QS(), Font::Text, {QX(), 0, SBW - 18 - TagW(), BAR}, hint);
   } else {
     DWORD a = 0, b = 0;
     SendMessageW(g.edit, EM_GETSEL, WPARAM(&a), LPARAM(&b));
-    const float x = 45 + g.queryShift;
-    dc->PushAxisAlignedClip({45, 0, SBW - 18 - TagW(), BAR}, D2D1_ANTIALIAS_MODE_ALIASED);
+    const float x = QX() + g.queryShift;
+    dc->PushAxisAlignedClip({QX(), 0, SBW - 18 - TagW(), BAR}, D2D1_ANTIALIAS_MODE_ALIASED);
     if (a != b) {
       auto sel = Accent();
       sel.a = .35f;
@@ -1270,10 +1274,10 @@ static size_t Caret() {  // caret position: the end of the selection the user is
 
 static void UpdateSearchBar(bool typed) {  // typed: the caret keeps up with the text instead of gliding after it
   const size_t caret = std::min(Caret(), Field().size());
-  const float box = SBW - 18 - TagW() - 45 - 2, caretX = TextWidth(std::wstring_view(Field()).substr(0, caret), QS(), Font::Text);
+  const float box = SBW - 18 - TagW() - QX() - 2, caretX = TextWidth(std::wstring_view(Field()).substr(0, caret), QS(), Font::Text);
   g.queryShift = std::min(0.f, box - caretX);
   Repaint(g.searchBar, g.scale, PaintSearchBar);
-  const float3 at = Snap(PAD + 45 + g.queryShift + caretX, SearchY() + BAR / 2 - 10);
+  const float3 at = Snap(PAD + QX() + g.queryShift + caretX, SearchY() + BAR / 2 - 10);
   if (g.motion && g.shown && !typed) Animate(g.caret, L"Offset", std::nullopt, at, 60ms, Ease(.2f, .8f, .3f, 1));
   else g.caret.StopAnimation(L"Offset"), g.caret.Offset(at);
   Blink();
@@ -1282,7 +1286,7 @@ static void UpdateSearchBar(bool typed) {  // typed: the caret keeps up with the
 static D2D1_RECT_F TextBox() { return {PAD + 40, SearchY(), PAD + SBW - 12, SearchY() + BAR}; }  // mouse area of the search text
 
 static size_t CharAt(float x) {  // nearest character boundary to a panel x
-  return TextCharAt(Field(), QS(), Font::Text, x - (PAD + 45 + g.queryShift));
+  return TextCharAt(Field(), QS(), Font::Text, x - (PAD + QX() + g.queryShift));
 }
 
 
@@ -1300,19 +1304,20 @@ static void PaintRow(DC* dc, size_t i) {  // one result, at 0
   if (r.icon) {
     Image(dc, r.icon.get(), {19, mid - 11, 41, mid + 11});
   } else {
+    if (Bar()) Fill(dc, {19, mid - 11, 41, mid + 11}, 7, Raised());  // a tile, so glyph rows weigh the same as app icons
     static constexpr std::pair<wchar_t const*, uint32_t> kGlyphs[] = {
         {L"\xE8EF", 0x4fd6c0}, {L"\xE756", 0xd6d9e6}, {L"\xE71D", 0xc9d4f5}, {L"\xE713", 0xc9d4f5}, {L"\xE8A5", 0x6fb1ff}, {L"\xE774", 0x5cb3ff}, {L"\xE7E8", 0xd6d9e6}};
     auto [glyph, color] = kGlyphs[int(r.kind)];  // Calc, Run, App, Setting, File, Web, Power
-    Text(dc, glyph, 20, Font::Icon, {18, top, 42, top + RROW}, GlyphColor(color), DWRITE_TEXT_ALIGNMENT_CENTER);
+    Text(dc, glyph, Bar() ? 13.f : 20.f, Font::Icon, {18, top, 42, top + RROW}, Bar() ? Ink() : GlyphColor(color), DWRITE_TEXT_ALIGNMENT_CENTER);
   }
   if (Bar()) {  // one line, as in Raycast: name, its detail in gray after it, the kind at the far right
-    static constexpr wchar_t const* kKinds[] = {L"Calculator", L"Command", L"Application", L"Settings", L"File", L"Web", L"System"};
+    static constexpr wchar_t const* kKinds[] = {L"Copy result", L"Command", L"Application", L"Settings", L"File", L"Web", L"System"};
     // The selected row's More and Enter buttons (PaintPill) sit at the right end: its kind moves left of them.
-    const float kindR = int(i) != g.sel ? CW - 14 : r.kind == Kind::App || r.kind == Kind::File ? CW - 94 : CW - 56;
+    const float kindR = int(i) != g.sel ? CW - 14 : r.kind == Kind::App || r.kind == Kind::File ? CW - 90 : CW - 50;
     const float kindX = kindR - TextWidth(kKinds[int(r.kind)], 12, Font::Text), nameR = std::min(58 + TextWidth(r.name, 14, Font::Text) + 2, kindX - 16);
-    TextHit(dc, r.name, 14, {58, top, nameR, top + RROW}, Ink(), r.hit, r.hitLen, Accent());
-    // An app's or setting's detail repeats its kind ("Application"): the kind at the right says it once.
-    if (!r.sub.empty() && r.sub != kKinds[int(r.kind)] && nameR + 10 < kindX - 16) Text(dc, r.sub, 13, Font::Text, {nameR + 10, top, kindX - 16, top + RROW}, Sub());
+    TextHit(dc, r.name, 14, {58, top, nameR, top + RROW}, Ink(), r.hit, r.hitLen, Ink());
+    // The calculator's, web's and most apps' and settings' detail repeats the kind: the kind at the right says it once.
+    if (!r.sub.empty() && r.kind != Kind::Calc && r.kind != Kind::Web && r.sub != kKinds[int(r.kind)] && nameR + 10 < kindX - 16) Text(dc, r.sub, 12, Font::Text, {nameR + 10, top, kindX - 16, top + RROW}, Sub());
     return Text(dc, kKinds[int(r.kind)], 12, Font::Text, {kindX, top, kindR, top + RROW}, Sub());
   }
   const float right = CW - 92;
@@ -1363,14 +1368,14 @@ static void PaintRows() {
 
 static void PaintPill(DC* dc) {
   const float mid = RROW / 2;
-  Fill(dc, {0, 0, CW, RROW}, Bar() ? 12.f : 20.f, Layer());
-  Fill(dc, {0, mid - 9, 3, mid + 7}, 1.5f, Accent());
+  Fill(dc, {0, 0, CW, RROW}, Bar() ? R - PAD : 20.f, Layer());
+  if (!Bar()) Fill(dc, {0, mid - 9, 3, mid + 7}, 1.5f, Accent());
   const size_t i = std::min<size_t>(g.sel, g.results.size() - 1);
   if (!g.results.empty() && (g.results[i].kind == Kind::App || g.results[i].kind == Kind::File))
     Text(dc, L"\xE712", 16, Font::Icon, {CW - 84, mid - 17, CW - 50, mid + 17}, Ink(), DWRITE_TEXT_ALIGNMENT_CENTER);  // More
-  const D2D1_RECT_F key{CW - 46, mid - 12, CW - 12, mid + 12};  // an Enter keycap: Enter or a click opens the row
-  Fill(dc, key, 6, Layer());
-  Outline(dc, key, 6, Stroke(), 1);
+  const D2D1_RECT_F key = Bar() ? D2D1_RECT_F{CW - 38, mid - 12, CW - 8, mid + 12} : D2D1_RECT_F{CW - 46, mid - 12, CW - 12, mid + 12};  // an Enter keycap: Enter or a click opens the row
+  Fill(dc, key, Bar() ? 8.f : 6.f, Bar() ? Raised() : Layer());
+  if (!Bar() || g.hc) Outline(dc, key, Bar() ? 8.f : 6.f, Stroke(), 1);
   Text(dc, L"\xE751", 13, Font::Icon, key, Ink(), DWRITE_TEXT_ALIGNMENT_CENTER);
 }
 
@@ -2059,7 +2064,7 @@ static void BuildPrefs(wuc::ContainerVisual const& page) {
   for (int v : kSpeeds) speeds.push_back(std::to_wstring(v) + L"%");
   const int speed = int(std::find(std::begin(kSpeeds), std::end(kSpeeds), g.set.speed) - std::begin(kSpeeds));
   auto toggle = [](wchar_t const* glyph, wchar_t const* label, wchar_t const* hint, bool Settings::*flag) {
-    return Item{Toggle, glyph, label, hint, flag, g.set.*flag ? L"On" : L"Off", [flag] {
+    return Item{Toggle, glyph, label, hint, flag, L"", [flag] {
                   g.set.*flag = !(g.set.*flag);
                   g.flip = flag;
                   if (flag == &Settings::recent && g.set.recent && g.recent.empty()) PostMessageW(g.hwnd, WM_APP_LOADED, 1, 0);
@@ -2069,27 +2074,27 @@ static void BuildPrefs(wuc::ContainerVisual const& page) {
   };
   std::vector<Item> items{
       {Heading, nullptr, L"Layout"},
-      choice(L"\xECA5", L"Layout style", L"Pinned grid, Windows 7 list or search bar", {L"Modern", L"Classic", L"Bar"}, g.set.layout, [](int i) {
+      choice(L"\xECA5", L"Layout style", L"", {L"Modern", L"Classic", L"Bar"}, g.set.layout, [](int i) {
         g.set.layout = i;
         PostMessageW(g.hwnd, WM_APP_LOADED, 1, 0);  // loads what the new layout lists: Classic's programs tree, Modern's recent files
         Changed();
         Fit(MonitorFromWindow(g.hwnd, MONITOR_DEFAULTTOPRIMARY), false);
         Enter(false);
       }),
-      choice(L"\xE740", L"Menu size", L"Percent of the Windows scale", zooms, zoom < int(std::size(kZooms)) ? zoom : 2, [](int i) {
+      choice(L"\xE740", L"Menu size", L"", zooms, zoom < int(std::size(kZooms)) ? zoom : 2, [](int i) {
         g.set.zoom = kZooms[i];
         const HMONITOR mon = MonitorFromWindow(g.hwnd, MONITOR_DEFAULTTOPRIMARY);
         g.scale = ScaleFor(mon);
         Changed();
         Fit(mon, false);
       }),
-      toggle(L"\xE14C", L"Compact view", L"Less padding, shorter rows", &Settings::compact),
+      toggle(L"\xE14C", L"Compact view", L"", &Settings::compact),
   };
   // Each layout lists only what it has.
   if (Classic())
     items.push_back(toggle(L"\xE823", L"Show recent apps", L"Most used, above the folders", &Settings::mostUsed));
   else if (Bar())
-    items.push_back(choice(L"\xE8FD", L"Result rows", L"Shown before the list scrolls", {L"4", L"5", L"6", L"7", L"8", L"9", L"10", L"11", L"12"},
+    items.push_back(choice(L"\xE8FD", L"Result rows", L"", {L"4", L"5", L"6", L"7", L"8", L"9", L"10", L"11", L"12"},
                            g.set.rows - 4, [](int i) {
                              g.set.rows = i + 4;
                              Changed();
@@ -2105,19 +2110,19 @@ static void BuildPrefs(wuc::ContainerVisual const& page) {
       {Heading, nullptr, L"Appearance"},
       {Surfaces, L"\xE771", L"Theme"},
       {Accents, L"\xE790", L"Accent color"},
-      choice(L"\xE727", L"Backdrop", L"What shows through the menu", {std::begin(kBackdrops), std::end(kBackdrops)}, g.set.backdrop,
+      choice(L"\xE727", L"Backdrop", L"", {std::begin(kBackdrops), std::end(kBackdrops)}, g.set.backdrop,
              [](int i) {
                g.set.backdrop = i;
                Changed();
              }),
-      toggle(L"\xE738", L"Search bar line", L"Accent line under the box", &Settings::underline),
-      choice(L"\xE945", L"Animations", L"Opening, hovers and pages", motions, g.set.anim, [](int i) {
+      toggle(L"\xE738", L"Search bar line", L"", &Settings::underline),
+      choice(L"\xE945", L"Animations", L"", motions, g.set.anim, [](int i) {
         g.set.anim = i;
         g.motion = AnimationsOn();
         Changed();
         Enter(false);  // shows the new style at once
       }),
-      choice(L"\xEC4A", L"Animation speed", L"Lower is slower", speeds, speed < int(std::size(kSpeeds)) ? speed : 2, [](int i) {
+      choice(L"\xEC4A", L"Animation speed", L"", speeds, speed < int(std::size(kSpeeds)) ? speed : 2, [](int i) {
         g.set.speed = kSpeeds[i];
         Changed();
         Enter(false);
@@ -2161,11 +2166,12 @@ static void BuildPrefs(wuc::ContainerVisual const& page) {
     return D2D1_RECT_F{x, y + mid - 15, x + 30, y + mid + 15};
   };
   const float RH = CARD + 2, mid = RH / 2;  // settings row height and its middle
+  constexpr float INSET = 4;  // a section's rows sit this far inside its card
   float y = 0;
   for (auto& it : items) {
-    if (it.kind == Heading) y += &it == &items[0] ? 4 : 10;
+    if (it.kind == Heading) y += &it == &items[0] ? 4 : 18;
     it.y = y;
-    y += it.kind == Heading ? 22 : RH + 4;
+    y += it.kind == Heading ? 22 + INSET : RH;
   }
   g.prefH = y;
 
@@ -2192,17 +2198,19 @@ static void BuildPrefs(wuc::ContainerVisual const& page) {
   };
 
   auto list = g.comp.CreateContainerVisual();
-  list.Size({CW + 4, CH - 38});
-  list.Clip(g.comp.CreateInsetClip());
+  list.Size({CW, CH - 38});
+  auto rounded = g.comp.CreateRoundedRectangleGeometry();  // cards cut by scrolling keep corners that follow the panel's
+  rounded.Size({CW, CH - 38});
+  rounded.CornerRadius({R - PAD, R - PAD});
+  list.Clip(g.comp.CreateGeometricClip(rounded));
   const auto cards = Paint(CW, g.prefH, g.scale, [&](DC* dc) {
     for (auto& it : items) {
       const float y = it.y;
       if (it.kind == Heading) {
-        Text(dc, it.label, 13, Font::Semibold, {4, y, CW, y + 20}, Ink());
+        Text(dc, it.label, 13, Font::Semibold, {8, y, CW, y + 20}, Ink());
         continue;
       }
       const float m = y + mid;
-      Fill(dc, {0, y, CW, y + RH}, 20, Layer());
       if (it.kind == Powers) {
         const float right = powerRect(0, y).left - 8;
         Text(dc, it.label, 13, Font::Text, {46, m - 19, right, m}, Ink());
@@ -2210,28 +2218,44 @@ static void BuildPrefs(wuc::ContainerVisual const& page) {
         continue;
       }
       if (*it.hint) {
-        Text(dc, it.label, 13, Font::Text, {46, m - 19, CW - 160, m}, Ink());
-        Text(dc, it.hint, 12, Font::Text, {46, m, CW - 160, m + 18}, Sub());
+        Text(dc, it.label, 13, Font::Text, {46, m - 19, CW - 170, m}, Ink());
+        Text(dc, it.hint, 12, Font::Text, {46, m, CW - 170, m + 18}, Sub());
       } else {
         Text(dc, it.label, 13, Font::Text, {46, y, CW - 260, y + RH}, Ink());
       }
       if (it.kind == Toggle) {
-        const D2D1_RECT_F track{CW - 54, m - 10, CW - 14, m + 10};  // its accent and knob are separate visuals
-        Text(dc, it.state, 13, Font::Text, {CW - 120, y, CW - 64, y + RH}, Ink(), DWRITE_TEXT_ALIGNMENT_TRAILING);
-        if (!(g.set.*it.flag)) Outline(dc, track, 10, Sub(), 1);
+        const D2D1_RECT_F track{CW - 50, m - 10, CW - 14, m + 10};  // its accent and knob are separate visuals
+        auto off = Sub();
+        off.a = .28f;
+        if (g.hc) Outline(dc, track, 10, Sub(), 1);
+        else if (!(g.set.*it.flag)) Fill(dc, track, 10, off);
       } else if (it.kind == Button) {
-        const D2D1_RECT_F b{CW - 14 - 92, m - 15, CW - 14, m + 15};
-        Fill(dc, b, 15, Layer());
+        const D2D1_RECT_F b{CW - 14 - 72, m - 15, CW - 14, m + 15};
         if (it.choices.empty()) {
+          Fill(dc, b, 15, Raised());
           Text(dc, it.state, 12, Font::Text, b, Ink(), DWRITE_TEXT_ALIGNMENT_CENTER);
         } else {  // a dropdown: the value, then a chevron
-          Text(dc, it.state, 12, Font::Text, {b.left + 12, b.top, b.right - 26, b.bottom}, Ink());
-          Text(dc, L"\xE70D", 9, Font::Icon, {b.right - 24, b.top, b.right - 12, b.bottom}, Sub(), DWRITE_TEXT_ALIGNMENT_CENTER);
+          Text(dc, it.state, 12, Font::Text, {CW - 170, b.top, b.right - 18, b.bottom}, Sub(), DWRITE_TEXT_ALIGNMENT_TRAILING);
+          Text(dc, L"\xE70D", 9, Font::Icon, {b.right - 12, b.top, b.right, b.bottom}, Sub(), DWRITE_TEXT_ALIGNMENT_CENTER);
         }
       }
     }
   });
   g.prefView = g.comp.CreateContainerVisual();
+  auto sections = g.comp.CreateShapeVisual();  // one card behind each section: it stays put while a row on it is pressed
+  sections.Size({CW, g.prefH});
+  for (size_t k = 0, end; k < items.size(); k = end) {
+    for (end = k + 1; end < items.size() && items[end].kind != Heading; ++end) {}
+    if (end == k + 1) continue;  // the credit line has no rows
+    auto shape = g.comp.CreateRoundedRectangleGeometry();
+    shape.Offset({0, items[k + 1].y - INSET});
+    shape.Size({CW, (end - k - 1) * RH + 2 * INSET});
+    shape.CornerRadius({R - PAD, R - PAD});
+    auto card = g.comp.CreateSpriteShape(shape);
+    card.FillBrush(g.comp.CreateColorBrush(WinColor(Layer())));
+    sections.Shapes().Append(card);
+  }
+  Place(g.prefView, sections, 0, 0);
   std::vector<std::vector<Live>> parts(items.size());  // each card's glyph, swatches or power buttons, in the order of its hots
   for (size_t k = 0; k < items.size(); ++k) {
     Item const& it = items[k];
@@ -2242,12 +2266,12 @@ static void BuildPrefs(wuc::ContainerVisual const& page) {
     if (it.kind == Toggle || it.kind == Button) parts[k].push_back(Live{row.body, glyph.icon, row.base});
     if (it.kind == Toggle) {
       const bool on = g.set.*it.flag, flip = it.flag == g.flip && g.motion && g.shown;
-      auto fill = Paint(40, 20, g.scale, [](DC* dc) { Fill(dc, {0, 0, 40, 20}, 10, Accent()); });
-      auto knob = Paint(12, 12, g.scale, [on](DC* dc) { Fill(dc, {0, 0, 12, 12}, 6, on ? OnAccent() : Sub()); });
+      auto fill = Paint(36, 20, g.scale, [](DC* dc) { Fill(dc, {0, 0, 36, 20}, 10, Accent()); });
+      auto knob = Paint(14, 14, g.scale, [on](DC* dc) { Fill(dc, {0, 0, 14, 14}, 7, on ? OnAccent() : T().light ? Rgb(0xffffff) : Ink()); });
       fill.Opacity(on ? 1.f : 0.f);
-      Place(row.body, fill, CW - 54, mid - 10);
-      const float3 left = Snap(CW - 50, mid - 6), right = Snap(CW - 30, mid - 6);
-      Place(row.body, knob, on ? CW - 30 : CW - 50, mid - 6);
+      Place(row.body, fill, CW - 50, mid - 10);
+      const float3 left = Snap(CW - 47, mid - 7), right = Snap(CW - 31, mid - 7);
+      Place(row.body, knob, on ? CW - 31 : CW - 47, mid - 7);
       if (flip) {
         Animate(fill, L"Opacity", on ? 0.f : 1.f, on ? 1.f : 0.f, 160ms, Ease(0, 0, .2f, 1));
         Go(knob, L"Offset", on ? left : right, on ? right : left, Look().page);
@@ -2257,7 +2281,7 @@ static void BuildPrefs(wuc::ContainerVisual const& page) {
         const auto r = powerRect(i, 0);
         const bool on = g.set.*powers[i].flag;
         parts[k].push_back(IconSprite(row.body, r.left, r.top, 30, [&](DC* dc) {
-          Fill(dc, {0, 0, 30, 30}, 15, on ? Accent() : Layer());
+          Fill(dc, {0, 0, 30, 30}, 15, on ? Accent() : Raised());
           Text(dc, powers[i].glyph, 14, Font::Icon, {0, 0, 30, 30}, on ? OnAccent() : Ink(), DWRITE_TEXT_ALIGNMENT_CENTER);
         }));
       }
@@ -2267,8 +2291,10 @@ static void BuildPrefs(wuc::ContainerVisual const& page) {
         const auto at = swatch(i, sw.size(), 0);
         parts[k].push_back(IconSprite(row.body, at.left, at.top, 26, [&](DC* dc) {
           const D2D1_RECT_F r{0, 0, 26, 26};
-          Fill(dc, r, 13, Rgb(sw[i].first));
-          Outline(dc, r, 13, sw[i].second ? Accent() : Stroke(), 2);
+          const float in = sw[i].second ? 4.f : 1.f;  // the picked one: a ring around a smaller disc, visible on its own color too
+          Fill(dc, {in, in, 26 - in, 26 - in}, 13 - in, Rgb(sw[i].first));
+          Outline(dc, {in, in, 26 - in, 26 - in}, 13 - in, Stroke(), 1);
+          if (sw[i].second) Outline(dc, r, 13, Ink(), 2);
           const auto mark = Rgb(Contrast(sw[i].first, 0) > 4.5f ? 0 : 0xffffff);
           if (i == 0) Text(dc, L"\xE770", 11, Font::Icon, r, mark, DWRITE_TEXT_ALIGNMENT_CENTER);  // Windows: a monitor mark
           if (i + 1 == sw.size()) Text(dc, L"\xE70F", 11, Font::Icon, r, mark, DWRITE_TEXT_ALIGNMENT_CENTER);  // custom: an edit mark
@@ -2287,7 +2313,7 @@ static void BuildPrefs(wuc::ContainerVisual const& page) {
       it.act = [b = D2D1_RECT_F{PAD + CW - 14 - 92, top + it.y + mid - 15, PAD + CW - 14, top + it.y + mid + 15}, choices = it.choices, pick = it.pick,
                 choose = it.choose] { Dropdown(Move(b, 0, -g.prefScroll), choices, pick, choose); };
     if (it.kind == Toggle || it.kind == Button) {
-      Hot& h = AddHot({PAD, top + it.y, PAD + CW, top + it.y + RH}, 20, Prefs, it.act);
+      Hot& h = AddHot({PAD + INSET, top + it.y, PAD + CW - INSET, top + it.y + RH}, R - PAD - INSET, Prefs, it.act);
       h.live = parts[k][0];
       h.scrolls = true;
       h.name = it.kind == Toggle ? it.label : it.label + std::wstring(L", ") + it.state;
@@ -2399,14 +2425,14 @@ static void BuildChrome(wuc::ContainerVisual const& panel) {
     if (on) power.push_back({glyph, p});
   const bool menu = power.empty();
   if (menu) power = {{L"\xE7E8", Power::ShutDown}};  // one button that opens the power menu
-  const float p0 = CW - power.size() * 44 + 4, cogX = p0 - (Bar() ? 50 : 57), nameW = std::min(TextWidth(g.user, 13, Font::Text), cogX - 64);
+  const float p0 = CW - power.size() * 44 + 4, cogX = p0 - (Bar() ? 44 : 57), nameW = std::min(TextWidth(g.user, 13, Font::Text), cogX - 64);
   if (Classic() || Bar()) SBW = cogX - 10;  // Classic: the search bar fills the footer row up to the cog, so fewer power buttons give it more room
   const float sy = SearchY();
   g.searchBar = Paint(SBW, BAR, s, PaintSearchBar);
   Place(panel, g.searchBar, PAD, sy);
   g.lens = Paint(24, 24, s, PaintLens);
   g.lens.CenterPoint({12, 12, 0});
-  Place(panel, g.lens, PAD + 13.5f, sy + BAR / 2 - 12);
+  Place(panel, g.lens, PAD + (Bar() ? 18 : 13.5f), sy + BAR / 2 - 12);
   g.underline = nullptr;
   if (!g.hc && g.set.underline && !Bar()) {  // focused Windows 11 text box: a solid accent bottom edge that follows the rounded corners
     g.underline = Paint(SBW, 2, s, [](DC* dc) { Fill(dc, {0, 2 - BAR, SBW, 2}, 14, Accent()); });
@@ -2415,7 +2441,7 @@ static void BuildChrome(wuc::ContainerVisual const& panel) {
   g.caret = g.comp.CreateSpriteVisual();
   g.caret.Size({1.5f, 20});
   g.caret.Brush(g.comp.CreateColorBrush(WinColor(g.hc ? Ink() : Accent())));
-  Place(panel, g.caret, PAD + 45, sy + BAR / 2 - 10);
+  Place(panel, g.caret, PAD + QX(), sy + BAR / 2 - 10);
   g.side = nullptr;
   if (Classic()) BuildSide(panel);
   g.divider = nullptr;
@@ -2441,12 +2467,12 @@ static void BuildChrome(wuc::ContainerVisual const& panel) {
             }
             Text(dc, g.user, 13, Font::Text, {48, m - 20, 49 + nameW, m + 20}, Ink());
           }
-          Fill(dc, {p0 - 9, m - 10, p0 - 8, m + 10}, 0, Stroke());
+          if (!Bar()) Fill(dc, {p0 - 9, m - 10, p0 - 8, m + 10}, 0, Stroke());
         }),
         PAD, fy);
   if (!Classic() && !Bar()) AddHot({PAD, fy + m - 20, PAD + 61 + nameW, fy + m + 20}, 20, -1, Opener(L"ms-settings:yourinfo")).name = g.user + L", account settings";
   auto glyph = [&](float x, wchar_t const* c) {
-    return IconSprite(panel, x, fy + m - 20, 40, [&](DC* dc) { Text(dc, c, 16, Font::Icon, {0, 0, 40, 40}, Ink(), DWRITE_TEXT_ALIGNMENT_CENTER); });
+    return IconSprite(panel, x, fy + m - 20, 40, [&](DC* dc) { Text(dc, c, 16, Font::Icon, {0, 0, 40, 40}, Bar() ? Sub() : Ink(), DWRITE_TEXT_ALIGNMENT_CENTER); });
   };
   Hot& cog = AddHot({PAD + cogX, fy + m - 20, PAD + cogX + 40, fy + m + 20}, 20, -1, [] {
     SetWindowTextW(g.edit, L"");
@@ -2461,12 +2487,12 @@ static void BuildChrome(wuc::ContainerVisual const& panel) {
   for (size_t i = 0; i < power.size(); ++i) {
     const D2D1_RECT_F r{PAD + p0 + i * 44, fy + m - 20, PAD + p0 + i * 44 + 40, fy + m + 20};
     if (menu)
-      AddHot(r, 16, -1, [r] {
-        g.anchor = {r.right, Bar() ? r.bottom + 8 : r.top - 8};  // Bar: drops below the footer
+      AddHot(r, Bar() ? 20.f : 16.f, -1, [r] {
+        g.anchor = {r.right, Bar() ? 2 * PAD + BAR + 6 : r.top - 8};  // Bar: drops clear of the closed bar
         PowerMenu();
       }).name = L"Power";
     else
-      AddHot(r, 16, -1, [p = power[i].second] {
+      AddHot(r, Bar() ? 20.f : 16.f, -1, [p = power[i].second] {
         Hide();
         DoPower(p);
       }).name = kPowerNames[int(power[i].second)];
@@ -2593,7 +2619,7 @@ static void Build() {
   layer(c.CreateColorBrush(WinColor(Rgb(T().base, alpha))));
   auto border = c.CreateShapeVisual();
   border.Size({W, H});
-  const float px = std::max(1.f, std::round(1.25f * g.scale)) / g.scale;  // whole pixels: 1 at 100%, 2 at 125% and up
+  const float px = std::max(1.f, std::round((Bar() ? .75f : 1.25f) * g.scale)) / g.scale;  // whole pixels: 1 at 100%, 2 at 125% and up (Bar: 200%)
   auto edge = g.edge = c.CreateRoundedRectangleGeometry();
   g.edgePx = px;
   g.frame.push_back(border);
@@ -2785,8 +2811,8 @@ static void Fit(HMONITOR mon, bool gap) {
     SetWindowPos(g.hwnd, HWND_TOPMOST, x - room, wa.bottom - h - edge - room, w + 2 * room, room + h + edge, SWP_SHOWWINDOW);
   }
   // The edit sits under the search text so the IME candidate window opens there. It draws nothing itself.
-  MoveWindow(g.edit, room + std::lround((PAD + 45) * g.scale), room + std::lround((SearchY() + BAR / 2 - 10) * g.scale),
-             std::lround((SBW - 63) * g.scale), std::lround(20 * g.scale), FALSE);
+  MoveWindow(g.edit, room + std::lround((PAD + QX()) * g.scale), room + std::lround((SearchY() + BAR / 2 - 10) * g.scale),
+             std::lround((SBW - 18 - QX()) * g.scale), std::lround(20 * g.scale), FALSE);
 }
 
 // The display changed under the open menu: taking focus from an exclusive fullscreen game restores the desktop resolution
