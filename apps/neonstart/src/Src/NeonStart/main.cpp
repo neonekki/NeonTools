@@ -252,8 +252,8 @@ static bool Classic() { return g.set.layout == 1; }
 static bool Bar() { return g.set.layout == 2; }
 static Page Visible() { return (!g.query.empty() || (Bar() && g.barQuick && g.page == Home)) ? Find : g.page; }
 static bool Top() { return Bar() || (g.set.top && !Classic()); }  // Classic keeps Windows 7's search box at the bottom
-static float QS() { return Bar() ? (g.set.compact ? 15.5f : 17.f) : 14.f; }  // search text size
-static float QX() { return Bar() ? 54.f : 45.f; }  // search text left: aligned with the result names
+static float QS() { return Bar() ? (g.set.compact ? 15.f : 16.f) : 14.f; }  // search text size
+static float QX() { return Bar() ? 58.f : 45.f; }  // search text left: aligned with the result names
 static float ChipsH() { return Bar() ? 0.f : 38.f; }  // Bar puts filter pills in its bottom command bar
 static bool BarHero() { return Bar() && Visible() == Find && !g.results.empty() && g.results[0].kind == Kind::Calc; }
 static float HeroH() { return g.set.compact ? 76.f : 88.f; }
@@ -278,10 +278,12 @@ static float BarMaxH() {
   return PAD + BAR + GAP + std::max(480.f, HeroH() + 11 * (RROW + 2.f) + 36.f) + PAD;
 }
 static void SetLayout() {  // Classic keeps Modern's padding, radii, footer and headers; it is narrower and taller, in two columns
-  const bool c = Classic(), k = g.set.compact;
-  PAD = k ? 12.f : 18.f, GAP = k ? 6.f : 10.f, BAR = k ? 38.f : 46.f, FOOT = k ? 40.f : 48.f;
+  const bool c = Classic(), k = g.set.compact, lp = g.set.lessPadding;
+  PAD = lp ? (k ? 8.f : 10.f) : (k ? 12.f : 18.f);
+  GAP = lp ? (k ? 4.f : 6.f) : (k ? 6.f : 10.f);
+  BAR = k ? 38.f : 46.f, FOOT = k ? 40.f : 48.f;
   TILE_H = k ? 78.f : 94.f, ICON = k ? 32.f : 36.f, CARD = k ? 44.f : 54.f, LROW = k ? 32.f : 40.f, POPROW = k ? 28.f : 34.f;
-  W = c ? (k ? 450.f : 480.f) : (k ? 580.f : 620.f), H = c ? (k ? 500.f : 560.f) : (k ? 466.f : 560.f), R = k ? 28.f : 34.f;
+  W = c ? (k ? 450.f : 480.f) : (k ? 580.f : 620.f), H = c ? (k ? 500.f : 560.f) : (k ? 466.f : 560.f), R = PAD + INNER;
   CW = W - 2 * PAD, CH = c ? H - 2 * PAD - FOOT - GAP : H - 2 * PAD - BAR - FOOT - 2 * GAP;  // Classic: the search bar sits in the footer row
   SBW = CW;  // BuildChrome narrows it in Classic
   LW = c ? (k ? 260.f : 274.f) : CW;
@@ -293,10 +295,12 @@ static void SetLayout() {  // Classic keeps Modern's padding, radii, footer and 
     H = PAD + BAR + GAP + CH + GAP + FOOT + 16;
   }
   RROW = CARD;
-  if (Bar()) {  // Raycast / PowerToys-style command bar: crisp squircle, tall input, Hero calc & bottom action footer
+  if (Bar()) {  // Uniform nested corners (R = PAD + INNER) and symmetric padding (GAP = 2 * PAD)
     W = k ? 620.f : 680.f, RROW = k ? 40.f : 46.f;
-    PAD = k ? 8.f : 10.f, BAR = k ? 46.f : 54.f, R = k ? 15.f : 18.f;
-    GAP = k ? 12.f : 14.f;  // hairline sits in the middle between command input and results
+    PAD = lp ? (k ? 6.f : 8.f) : (k ? 10.f : 12.f);
+    BAR = k ? 44.f : 52.f;
+    R = PAD + INNER;
+    GAP = 2 * PAD;  // hairline sits dead-center with equal PAD above row 0 and below the last row
     CW = SBW = LW = W - 2 * PAD;
     CH = BarCH();
     H = BarH();
@@ -1388,36 +1392,30 @@ static float TagW() {
 }
 static void PaintLens(DC* dc) {
   if (g.renaming >= 0) return Text(dc, L"\xE8AC", 15, Font::Icon, {0, 0, 24, 24}, Sub(), DWRITE_TEXT_ALIGNMENT_CENTER);
+  wchar_t const* glyph = L"\xE721";
   if (Bar()) {
     const Prefix p = ParsePrefix(g.query).prefix;
-    wchar_t const* glyph = L"\xE721";
     if (p == Prefix::Run) glyph = L"\xE756";
     else if (p == Prefix::Calc) glyph = L"\xE8EF";
     else if (p == Prefix::Web) glyph = L"\xE774";
     else if (p == Prefix::Files) glyph = L"\xE8B7";
     else if (p == Prefix::Settings) glyph = L"\xE713";
-    const auto color = p != Prefix::None ? Accent() : Sub();
-    return Text(dc, glyph, 16, Font::Icon, {0, 0, 24, 24}, color, DWRITE_TEXT_ALIGNMENT_CENTER);
   }
-  Text(dc, L"\xE721", 15, Font::Icon, {0, 0, 24, 24}, Sub(), DWRITE_TEXT_ALIGNMENT_CENTER);
+  Text(dc, glyph, 15, Font::Icon, {0, 0, 24, 24}, Sub(), DWRITE_TEXT_ALIGNMENT_CENTER);
 }
 static void PaintBarAction(DC* dc) {
   if (!Bar() || g.page == Prefs) return;
   const wchar_t* glyph = !g.query.empty() ? L"\xE711" : g.barQuick ? L"\xE70E" : L"\xE70D";
-  Text(dc, glyph, !g.query.empty() ? 12.f : 11.f, Font::Icon, {0, 0, 34, 34}, Sub(), DWRITE_TEXT_ALIGNMENT_CENTER);
+  Text(dc, glyph, !g.query.empty() ? 13.f : 11.f, Font::Icon, {0, 0, 40, 40}, Sub(), DWRITE_TEXT_ALIGNMENT_CENTER);
 }
 static void PaintSearchBar(DC* dc) {
   if (!Bar()) Fill(dc, {0, 0, SBW, BAR}, INNER, Layer());  // Bar: the text sits on the panel, as in Raycast
-  if (const wchar_t* label = BarTagLabel()) {  // Bar: sleek tinted mode/scope badge at the right end of the input
-    const float w = 22.f + TextWidth(label, 11.5f, Font::Semibold);
+  if (const wchar_t* label = BarTagLabel()) {  // Bar: clean uniform mode/scope badge at the right end of the input
+    const float w = 22.f + TextWidth(label, 11.5f, Font::Text);
     const D2D1_RECT_F tag{SBW - w - 6.f, BAR / 2 - 12.f, SBW - 6.f, BAR / 2 + 12.f};
-    auto bg = Accent();
-    bg.a = T().light ? .14f : .18f;
-    auto rim = Accent();
-    rim.a = .45f;
-    Fill(dc, tag, 8.f, bg);
-    Outline(dc, tag, 8.f, rim, 1.f);
-    Text(dc, label, 11.5f, Font::Semibold, tag, T().light ? Accent() : Ink(), DWRITE_TEXT_ALIGNMENT_CENTER);
+    Fill(dc, tag, 12.f, Raised());
+    if (g.hc) Outline(dc, tag, 12.f, Stroke(), 1.f);
+    Text(dc, label, 11.5f, Font::Text, tag, Ink(), DWRITE_TEXT_ALIGNMENT_CENTER);
   }
   std::wstring_view q = Field();
   if (q.empty()) {
@@ -1446,16 +1444,14 @@ static void PaintSearchBar(DC* dc) {
 }
 
 static void DrawKeycap(DC* dc, std::wstring_view label, D2D1_RECT_F r, bool icon = false) {
-  auto bg = Raised();
-  bg.a = T().light ? .08f : .12f;
-  Fill(dc, r, 5.f, bg);
-  Outline(dc, r, 5.f, Stroke(), 1.f);
-  Text(dc, label, icon ? 10.5f : 10.5f, icon ? Font::Icon : Font::Semibold, r, Ink(), DWRITE_TEXT_ALIGNMENT_CENTER);
+  Fill(dc, r, 6.f, Raised());
+  if (g.hc) Outline(dc, r, 6.f, Stroke(), 1.f);
+  Text(dc, label, 10.5f, icon ? Font::Icon : Font::Text, r, Sub(), DWRITE_TEXT_ALIGNMENT_CENTER);
 }
 
 static void PaintBarFoot(DC* dc) {
-  const float fh = g.set.compact ? 32.f : 36.f, mid = fh / 2.f;
-  Fill(dc, {0, 0, W, fh}, 0, T().light ? Rgb(0, .035f) : Rgb(0, .24f));
+  const float fh = g.set.compact ? 32.f : 36.f, mid = (1.f + fh) / 2.f;
+  Fill(dc, {0, 0, W, fh}, 0, T().light ? Rgb(0, .035f) : Rgb(T().tint, .035f));
   Fill(dc, {0, 0, W, 1}, 0, Stroke());
   for (auto& r : g.footChips) r = {};
   g.footPrimary = {}, g.footActions = {};
@@ -1463,25 +1459,20 @@ static void PaintBarFoot(DC* dc) {
   // Left: interactive scope pills (All · Apps · Files · Settings) or active prefix/Quick Access status
   const Prefix pref = ParsePrefix(g.query).prefix;
   if (!g.query.empty() && pref == Prefix::None) {
-    float x = 12.f;
+    float x = PAD + 4.f;
     for (int c = 0; c < 4; ++c) {
       const bool on = c == g.chip;
-      const float tw = TextWidth(kChips[c], 11.5f, on ? Font::Semibold : Font::Text) + 16.f;
+      const float tw = TextWidth(kChips[c], 11.5f, Font::Text) + 16.f;
       const D2D1_RECT_F pill{x, mid - 10.f, x + tw, mid + 10.f};
       g.footChips[c] = pill;
-      if (on) {
-        auto bg = Accent();
-        bg.a = T().light ? .16f : .20f;
-        Fill(dc, pill, 6.f, bg);
-        Outline(dc, pill, 6.f, Rgb(T().accent, .4f), 1.f);
-      }
-      Text(dc, kChips[c], 11.5f, on ? Font::Semibold : Font::Text, pill, on ? (T().light ? Accent() : Ink()) : Sub(), DWRITE_TEXT_ALIGNMENT_CENTER);
+      if (on) Fill(dc, pill, 10.f, Raised());
+      if (on && g.hc) Outline(dc, pill, 10.f, Stroke(), 1.f);
+      Text(dc, kChips[c], 11.5f, on ? Font::Semibold : Font::Text, pill, on ? Ink() : Sub(), DWRITE_TEXT_ALIGNMENT_CENTER);
       x += tw + 4.f;
     }
     const D2D1_RECT_F tabCap{x + 4.f, mid - 9.f, x + 32.f, mid + 9.f};
     DrawKeycap(dc, L"Tab", tabCap);
   } else {
-    Fill(dc, {14.f, mid - 3.5f, 21.f, mid + 3.5f}, 3.5f, Accent());
     std::wstring status;
     if (g.query.empty()) status = L"Quick Access  \x2022  > Run   = Calc   ? Web   : System";
     else if (pref == Prefix::Run) status = L"Run Command";
@@ -1491,25 +1482,25 @@ static void PaintBarFoot(DC* dc) {
     else status = L"System & Settings";
     if (!g.query.empty() && !g.results.empty())
       status += std::format(L"  \x2022  {} {}", g.results.size(), g.results.size() == 1 ? L"result" : L"results");
-    Text(dc, status, 11.5f, Font::Text, {28.f, 0, W - 220.f, fh}, Sub());
+    Text(dc, status, 11.5f, Font::Text, {PAD + 8.f, mid - 10.f, W - 220.f, mid + 10.f}, Sub());
   }
 
   // Right: dynamic Primary Action + Enter keycap, and Actions + Ctrl+K keycaps
   if (g.results.empty()) return;
   Result const& sel = g.results[std::clamp<size_t>(g.sel, 0, g.results.size() - 1)];
-  float rx = W - 12.f;
+  float rx = W - PAD - 4.f;
   const bool hasActions = sel.kind == Kind::App || sel.kind == Kind::File || sel.kind == Kind::Calc || sel.kind == Kind::Run;
   if (hasActions) {
     const D2D1_RECT_F kCap{rx - 18.f, mid - 9.f, rx, mid + 9.f};
     const D2D1_RECT_F ctrlCap{kCap.left - 30.f, mid - 9.f, kCap.left - 3.f, mid + 9.f};
     const float lw = TextWidth(L"Actions", 11.5f, Font::Text);
     const float left = ctrlCap.left - lw - 6.f;
-    g.footActions = {left - 4.f, mid - 12.f, rx + 2.f, mid + 12.f};
-    Text(dc, L"Actions", 11.5f, Font::Text, {left, 0, ctrlCap.left - 4.f, fh}, Sub());
+    g.footActions = {left - 4.f, mid - 11.f, rx + 2.f, mid + 11.f};
+    Text(dc, L"Actions", 11.5f, Font::Text, {left, mid - 10.f, ctrlCap.left - 4.f, mid + 10.f}, Sub());
     DrawKeycap(dc, L"Ctrl", ctrlCap);
     DrawKeycap(dc, L"K", kCap);
     rx = left - 12.f;
-    Fill(dc, {rx, mid - 7.f, rx + 1.f, mid + 7.f}, 0, Stroke());
+    Fill(dc, {rx, mid - 6.f, rx + 1.f, mid + 6.f}, 0, Stroke());
     rx -= 10.f;
   }
   wchar_t const* verb = sel.kind == Kind::Calc   ? L"Copy Answer"
@@ -1518,10 +1509,10 @@ static void PaintBarFoot(DC* dc) {
                       : sel.kind == Kind::Prefix ? L"Use"
                                                  : L"Open";
   const D2D1_RECT_F enterCap{rx - 22.f, mid - 9.f, rx, mid + 9.f};
-  const float vw = TextWidth(verb, 11.5f, Font::Semibold);
+  const float vw = TextWidth(verb, 11.5f, Font::Text);
   const float vLeft = enterCap.left - vw - 6.f;
-  g.footPrimary = {vLeft - 4.f, mid - 12.f, rx + 2.f, mid + 12.f};
-  Text(dc, verb, 11.5f, Font::Semibold, {vLeft, 0, enterCap.left - 4.f, fh}, Ink());
+  g.footPrimary = {vLeft - 4.f, mid - 11.f, rx + 2.f, mid + 11.f};
+  Text(dc, verb, 11.5f, Font::Text, {vLeft, mid - 10.f, enterCap.left - 4.f, mid + 10.f}, Ink());
   DrawKeycap(dc, L"\xE751", enterCap, true);
 }
 
@@ -1584,66 +1575,48 @@ static void PaintRow(DC* dc, size_t i) {  // one result, at 0
   if (g.results.empty()) return Text(dc, L"No matches", 14, Font::Text, {18, 0, CW, RROW}, Sub());
   Result const& r = g.results[i];
   const float rh = RowH(i), mid = rh / 2.f;
-  // Bar: Raycast-style Hero Calculator Card when row 0 is a math evaluation!
+  // Bar: clean Raycast-style split Calculator Hero Card when row 0 is a math evaluation
   if (Bar() && i == 0 && r.kind == Kind::Calc) {
     const std::wstring expr(ParsePrefix(g.query).body);
     const float halfW = CW / 2.f;
-    // Left half: expression + label
     auto exprCol = Ink();
-    exprCol.a = .82f;
+    exprCol.a = .8f;
     Text(dc, expr, 17, Font::Text, {24, mid - 22, halfW - 26, mid + 4}, exprCol, DWRITE_TEXT_ALIGNMENT_CENTER);
     Text(dc, L"Expression", 11.5f, Font::Text, {24, mid + 8, halfW - 26, mid + 26}, Sub(), DWRITE_TEXT_ALIGNMENT_CENTER);
-    // Center: subtle chevron divider badge
     const D2D1_RECT_F badge{halfW - 13, mid - 13, halfW + 13, mid + 13};
     Fill(dc, badge, 13, Raised());
     Text(dc, L"\xE72A", 11, Font::Icon, badge, Sub(), DWRITE_TEXT_ALIGNMENT_CENTER);
-    // Right half: giant crisp answer + copy caption
     Text(dc, r.name, 25, Font::Semibold, {halfW + 24, mid - 26, CW - 20, mid + 6}, Ink(), DWRITE_TEXT_ALIGNMENT_CENTER);
-    auto cap = Accent();
-    cap.a = .9f;
-    Text(dc, L"Answer  \x2022  Enter to copy", 11.5f, Font::Text, {halfW + 24, mid + 8, CW - 20, mid + 26}, T().light ? Accent() : Sub(), DWRITE_TEXT_ALIGNMENT_CENTER);
+    Text(dc, L"Answer  \x2022  Enter to copy", 11.5f, Font::Text, {halfW + 24, mid + 8, CW - 20, mid + 26}, Sub(), DWRITE_TEXT_ALIGNMENT_CENTER);
     return;
   }
-  const float half = Bar() ? 12.f : g.set.compact ? 12.f : 14.f;
-  const float iconCx = Bar() ? 29.f : 30.f;
-  const D2D1_RECT_F tile{iconCx - half, mid - half, iconCx + half, mid + half};
+  const float half = Bar() ? 11.f : g.set.compact ? 12.f : 14.f;
+  const D2D1_RECT_F tile{30.f - half, mid - half, 30.f + half, mid + half};
   if (r.icon) {
     Image(dc, r.icon.get(), tile);
   } else {
-    // Tinted rounded icon tiles give command/setting/web/power rows cohesive visual polish
-    static constexpr uint32_t kTints[] = {0x4fe0b0, 0x3dc4ff, 0xb79bff, 0x8ea4ff, 0xffb35c, 0x5cc8ff, 0xff7a90, 0xb79bff};
-    static constexpr wchar_t const* kGlyphs[] = {L"\xE8EF", L"\xE756", L"\xE71D", L"\xE713", L"\xE8A5", L"\xE774", L"\xE7E8", L"\xE945"};
-    const uint32_t tint = kTints[std::min<size_t>(size_t(r.kind), 7)];
-    auto bg = Bar() && !g.hc ? Rgb(tint, T().light ? .16f : .18f) : Raised();
-    Fill(dc, tile, Bar() ? 7.f : half * .6f, bg);
-    if (Bar() && !g.hc) Outline(dc, tile, 7.f, Rgb(tint, .32f), 1.f);
+    Fill(dc, tile, half * .6f, Raised());  // uniform neutral icon tile matching Modern & Classic
+    static constexpr wchar_t const* kGlyphs[] = {L"\xE8EF", L"\xE756", L"\xE71D", L"\xE713", L"\xE8A5", L"\xE774", L"\xE7E8", L"\xE756"};
     const wchar_t* glyph = r.kind == Kind::Prefix ? (r.target.starts_with(L">") ? L"\xE756" : r.target.starts_with(L"=") ? L"\xE8EF" : r.target.starts_with(L"?") ? L"\xE774" : L"\xE713")
                                                   : kGlyphs[int(r.kind)];
-    Text(dc, glyph, half + 1.5f, Font::Icon, tile, Bar() && !g.hc && !T().light ? Rgb(Mix(tint, 0xffffff, .45f)) : Ink(), DWRITE_TEXT_ALIGNMENT_CENTER);
+    Text(dc, glyph, half + 2, Font::Icon, tile, Ink(), DWRITE_TEXT_ALIGNMENT_CENTER);
   }
-  if (Bar()) {  // Raycast / PowerToys command row: name + inline detail/breadcrumb + subtle kind tag (+ inline ••• on selected)
+  if (Bar()) {  // Uniform clean one-line command row: name, muted inline detail/breadcrumb, plain kind label on the right
     const bool hasMore = int(i) == g.sel && (r.kind == Kind::App || r.kind == Kind::File);
-    const float rightEdge = hasMore ? CW - 44.f : CW - 14.f;
-    static constexpr wchar_t const* kKinds[] = {L"Calculator", L"Command", L"Application", L"Settings", L"File", L"Web", L"System", L"Shortcut"};
+    const float right = hasMore ? CW - 44.f : CW - 14.f;
+    static constexpr wchar_t const* kKinds[] = {L"Copy result", L"Command", L"Application", L"Settings", L"File", L"Web", L"System", L"Shortcut"};
     std::wstring kindLabel = r.kind == Kind::File && !r.sub.empty() ? r.sub : kKinds[int(r.kind)];
-    const float kindW = TextWidth(kindLabel, 11.5f, Font::Text) + 14.f;
-    const D2D1_RECT_F kindPill{rightEdge - kindW, mid - 10.f, rightEdge, mid + 10.f};
-    auto pillBg = Raised();
-    pillBg.a = T().light ? .055f : .075f;
-    Fill(dc, kindPill, 6.f, pillBg);
-    Text(dc, kindLabel, 11.5f, Font::Text, kindPill, Sub(), DWRITE_TEXT_ALIGNMENT_CENTER);
-    if (hasMore)
-      Text(dc, L"\xE712", 15, Font::Icon, {CW - 40.f, mid - 15.f, CW - 10.f, mid + 15.f}, Sub(), DWRITE_TEXT_ALIGNMENT_CENTER);
-
-    const float textL = 54.f, textMaxR = kindPill.left - 12.f;
-    const float nameR = std::min(textL + TextWidth(r.name, 14, Font::Semibold) + 4.f, textMaxR);
-    const D2D1_COLOR_F hitColor = g.hc ? Ink() : T().light ? Accent() : Rgb(Mix(T().accent, 0xffffff, .55f));
-    TextHit(dc, r.name, 14, {textL, 0, nameR, rh}, Ink(), r.hit, r.hitLen, hitColor);
+    const float kindX = right - TextWidth(kindLabel, 12, Font::Text);
+    const float nameR = std::min(58.f + TextWidth(r.name, 14, Font::Semibold) + 3.f, kindX - 16.f);
+    TextHit(dc, r.name, 14, {58.f, 0, nameR, rh}, Ink(), r.hit, r.hitLen, Ink());
     std::wstring detail;
     if (r.kind == Kind::File) detail = ShortFolder(r.target);
     else if (!r.sub.empty() && r.kind != Kind::Calc && r.kind != Kind::Web && r.sub != kindLabel) detail = r.sub;
-    if (!detail.empty() && nameR + 10.f < textMaxR)
-      Text(dc, detail, 12, Font::Text, {nameR + 10.f, 0, textMaxR, rh}, Sub());
+    if (!detail.empty() && nameR + 10.f < kindX - 16.f)
+      Text(dc, detail, 12, Font::Text, {nameR + 10.f, 0, kindX - 16.f, rh}, Sub());
+    Text(dc, kindLabel, 12, Font::Text, {kindX, 0, right, rh}, Sub());
+    if (hasMore)
+      Text(dc, L"\xE712", 15, Font::Icon, {CW - 40.f, 0, CW - 10.f, rh}, Ink(), DWRITE_TEXT_ALIGNMENT_CENTER);
     return;
   }
   // Modern & Classic: selected row's More and Enter buttons (PaintPill) sit at the right end.
@@ -1707,7 +1680,10 @@ static void PaintRows() {
       g.resLive.push_back(Lift(g.resRows[i], g.resultsView, {0, 0, CW, rh}, hero ? 0.f : 14.f, hero ? 0.f : 46.f));
     }
     g.resLive[i].base = Snap(0, RowY(i));
+    g.resLive[i].body.StopAnimation(L"Offset");
+    g.resLive[i].body.StopAnimation(L"Opacity");
     g.resLive[i].body.Offset(g.resLive[i].base);
+    g.resLive[i].body.Opacity(1.f);
     g.resLive[i].body.IsVisible(true);
   }
 }
@@ -1715,20 +1691,10 @@ static void PaintRows() {
 static void PaintPill(DC* dc) {
   const size_t i = g.results.empty() ? 0 : std::min<size_t>(g.sel, g.results.size() - 1);
   const float ph = RowH(i), mid = ph / 2.f;
-  if (Bar()) {
-    const float r = (i == 0 && BarHero()) ? 12.f : 10.f;
-    const D2D1_COLOR_F bg = g.results.empty() ? Layer() : Lit(g.results[i].icon, Layer());
-    Fill(dc, {0, 0, CW, ph}, r, bg);
-    auto rim = Stroke();
-    if (!g.hc && i == 0 && BarHero()) rim = Rgb(T().accent, .38f);
-    Outline(dc, {0, 0, CW, ph}, r, rim, 1.f);
-    // Signature PowerToys / Raycast left vertical accent indicator bar
-    const float barH = std::min(ph - 16.f, (i == 0 && BarHero()) ? 44.f : 22.f);
-    Fill(dc, {3.f, mid - barH / 2.f, 6.f, mid + barH / 2.f}, 1.5f, Accent());
-    return;
-  }
+  // Uniform clean borderless highlight pill across Modern, Classic, and Bar (matches Classic hover)
   Fill(dc, {0, 0, CW, ph}, INNER, g.results.empty() ? Layer() : Lit(g.results[i].icon, Layer()));
   if (g.hc) Outline(dc, {0, 0, CW, ph}, INNER, Stroke(), 1);
+  if (Bar()) return;  // Bar shows Enter & Actions cleanly in its bottom command bar
   if (!g.results.empty() && (g.results[i].kind == Kind::App || g.results[i].kind == Kind::File))
     Text(dc, L"\xE712", 16, Font::Icon, {CW - 84, mid - 17, CW - 50, mid + 17}, Ink(), DWRITE_TEXT_ALIGNMENT_CENTER);  // More
   const D2D1_RECT_F key{CW - 38, mid - 12, CW - 8, mid + 12};  // an Enter keycap: Enter or a click opens the row
@@ -1848,6 +1814,7 @@ static void UpdateResults() {
     while (g.resRows.size() > size_t(std::max(1.f, RES_H / (RROW + 2))) + 1) {
       g.resultsView.Children().Remove(g.resLive.back().body);
       g.resRows.pop_back(), g.resRowH.pop_back(), g.resLive.pop_back();
+      if (g.resSig.size() > g.resRows.size()) g.resSig.resize(g.resRows.size());
     }
     return;
   }
@@ -1885,14 +1852,14 @@ static void UpdateResults() {
     if (it != before.end()) {
       const float oldY = beforeY[size_t(it - before.begin())];
       if (std::fabs(oldY - l.base.y) > .5f) Go(l.body, L"Offset", Snap(0, oldY), l.base, Look().move);
-      l.body.Opacity(1.f);
+      else l.body.StopAnimation(L"Offset"), l.body.Offset(l.base);
+      l.body.StopAnimation(L"Opacity"), l.body.Opacity(1.f);
       continue;
     }
     if (!slide) {
-      // Immediate readability on frame 1 (starts at 0.35 opacity) with a silky 6px micro-glide like Vain Start!
-      const ms at = ms(std::min<size_t>(fresh++, 5) * 6);
-      Go(l.body, L"Offset", l.base + float3{0, 6.f, 0}, l.base, Look().move, at);
-      Animate(l.body, L"Opacity", .35f, 1.f, 75ms, Ease(0, 0, .2f, 1), at);
+      // Keep rows vertically locked to their exact slot (never misaligned with g.pill) with a crisp fade-in
+      l.body.StopAnimation(L"Offset"), l.body.Offset(l.base);
+      Animate(l.body, L"Opacity", .45f, 1.f, 65ms, Ease(0, 0, .2f, 1));
       continue;
     }
     const ms at = ms(std::min<size_t>(fresh++, 8) * 8);
@@ -2514,7 +2481,7 @@ static void BuildPrefs(wuc::ContainerVisual const& page) {
                   g.flip = flag;
                   if (flag == &Settings::recent && g.set.recent && g.recent.empty()) PostMessageW(g.hwnd, WM_APP_LOADED, 1, 0);
                   Changed();
-                  if (flag == &Settings::compact) Fit(MonitorFromWindow(g.hwnd, MONITOR_DEFAULTTOPRIMARY), false);  // a new panel size
+                  if (flag == &Settings::compact || flag == &Settings::lessPadding) Fit(MonitorFromWindow(g.hwnd, MONITOR_DEFAULTTOPRIMARY), false);  // a new panel size
                 }};
   };
   std::vector<Item> items{
@@ -2534,6 +2501,7 @@ static void BuildPrefs(wuc::ContainerVisual const& page) {
         Fit(mon, false);
       }),
       toggle(L"\xE14C", L"Compact view", L"", &Settings::compact),
+      toggle(L"\xE745", L"Less padding", L"Tighter margins in all styles", &Settings::lessPadding),
   };
   // Each layout lists only what it has.
   if (Classic())
@@ -2871,7 +2839,7 @@ static void BuildChrome(wuc::ContainerVisual const& panel) {
     if (on) power.push_back({glyph, p});
   const bool menu = power.empty();
   if (menu) power = {{L"\xE7E8", Power::ShutDown}};  // one button that opens the power menu
-  const float p0 = CW - power.size() * 44 + 4, cogX = p0 - 44, actX = cogX - 40, nameW = std::min(TextWidth(g.user, 13, Font::Text), cogX - 64);
+  const float p0 = CW - power.size() * 44 + 4, cogX = p0 - 44, actX = cogX - 44, nameW = std::min(TextWidth(g.user, 13, Font::Text), cogX - 64);
   if (Bar()) SBW = actX - 8;
   else if (Classic()) SBW = cogX - 10;  // Classic: the search bar fills the footer row up to the cog, so fewer power buttons give it more room
   const float sy = SearchY();
@@ -2881,22 +2849,22 @@ static void BuildChrome(wuc::ContainerVisual const& panel) {
   Place(panel, g.searchBar, PAD, sy);
   g.lens = Paint(24, 24, s, PaintLens);
   g.lens.CenterPoint({12, 12, 0});
-  Place(panel, g.lens, PAD + (Bar() ? 16 : 13.5f), sy + BAR / 2 - 12);
+  Place(panel, g.lens, PAD + (Bar() ? 18 : 13.5f), sy + BAR / 2 - 12);
   g.underline = nullptr;
   if (!g.hc && g.set.underline && !Bar()) {  // focused Windows 11 text box: a solid accent bottom edge that follows the rounded corners
     g.underline = Paint(SBW, 2, s, [](DC* dc) { Fill(dc, {0, 2 - BAR, SBW, 2}, INNER, Accent()); });
     Place(panel, g.underline, PAD, sy + BAR - 2);
   }
   g.caret = g.comp.CreateSpriteVisual();
-  g.caret.Size({Bar() ? 2.f : 1.5f, Bar() ? 22.f : 20.f});
+  g.caret.Size({1.5f, 20.f});
   g.caret.Brush(g.comp.CreateColorBrush(WinColor(g.hc ? Ink() : Accent())));
-  Place(panel, g.caret, PAD + QX(), sy + BAR / 2 - (Bar() ? 11.f : 10.f));
+  Place(panel, g.caret, PAD + QX(), sy + BAR / 2 - 10.f);
   g.side = nullptr;
   if (Classic()) BuildSide(panel);
   g.divider = nullptr;
   g.barFoot = nullptr;
   g.barAction = nullptr;
-  if (Bar()) {  // hairline under the search row + Raycast-style bottom action footer
+  if (Bar()) {  // hairline under the search row + bottom action bar
     g.divider = Paint(W, 1, s, [](DC* dc) { Fill(dc, {0, 0, W, 1}, 0, Stroke()); });
     Place(panel, g.divider, 0, PAD + BAR + GAP / 2);
     g.divider.Opacity(CH > 0 ? 1.f : 0.f);
@@ -2908,11 +2876,11 @@ static void BuildChrome(wuc::ContainerVisual const& panel) {
   }
 
   const float m = FOOT / 2;  // footer row middle: buttons are 40 high around it
-  if (Bar()) {  // contextual Clear (×) when typing, Quick Access toggle (⌄) when empty
-    g.barAction = Paint(34, 34, s, PaintBarAction);
-    g.barAction.CenterPoint({17, 17, 0});
-    Place(panel, g.barAction, PAD + actX + 3, fy + m - 17);
-    Hot& act = AddHot({PAD + actX, fy + m - 18, PAD + actX + 36, fy + m + 18}, 18, -1, [] {
+  if (Bar()) {  // contextual Clear (×) when typing, Quick Access toggle (⌄) when empty — exact 40×40 matching Settings & Power
+    g.barAction = Paint(40, 40, s, PaintBarAction);
+    g.barAction.CenterPoint({20, 20, 0});
+    Place(panel, g.barAction, PAD + actX, fy + m - 20);
+    Hot& act = AddHot({PAD + actX, fy + m - 20, PAD + actX + 40, fy + m + 20}, 20, -1, [] {
       if (g.page == Prefs) return;
       if (!g.query.empty()) {
         SetWindowTextW(g.edit, L"");

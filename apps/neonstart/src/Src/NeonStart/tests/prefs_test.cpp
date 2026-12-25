@@ -25,7 +25,7 @@ static bool Same(Settings const& a, Settings const& b) {
   for (size_t i = 0; pins && i < a.pins.size(); i++) pins = a.pins[i].folder == b.pins[i].folder && a.pins[i].apps == b.pins[i].apps;
   return pins && a.used == b.used && a.hasPins == b.hasPins && a.theme == b.theme && a.backdrop == b.backdrop && a.anim == b.anim && a.speed == b.speed &&
          a.zoom == b.zoom && a.layout == b.layout && a.accent == b.accent && a.custom == b.custom && a.winAccent == b.winAccent &&
-         a.compact == b.compact && a.underline == b.underline && a.recent == b.recent && a.top == b.top && a.files == b.files &&
+         a.compact == b.compact && a.lessPadding == b.lessPadding && a.underline == b.underline && a.recent == b.recent && a.top == b.top && a.files == b.files &&
          a.settings == b.settings && a.mostUsed == b.mostUsed && a.pLock == b.pLock && a.pSignOut == b.pSignOut &&
          a.pSleep == b.pSleep && a.pHibernate == b.pHibernate && a.pRestart == b.pRestart && a.pShutDown == b.pShutDown &&
          a.enabled == b.enabled;

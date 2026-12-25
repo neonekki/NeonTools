@@ -133,6 +133,7 @@ struct Settings {
   uint32_t accent = 0x3dc4ff, custom = 0x808080;
   bool winAccent = false;  // the accent follows Windows' accent color
   bool compact = false;    // Compact view: less padding, like File Explorer's compact mode
+  bool lessPadding = false;  // Less padding: tighter outer & inner margins uniformly across all styles
   bool underline = false;  // the accent line under the search box
   bool recent = true, top = true, files = true, settings = true;
   bool folders = true, commands = true, actions = true;  // Search: folders among the files, run rows, power and lock rows

@@ -104,6 +104,7 @@ Settings LoadSettings() {
   IniGetBool(&d, L"look", L"use_windows_accent", &s.winAccent);
   IniGetColor(&d, L"look", L"custom_color", &s.custom);
   IniGetBool(&d, L"look", L"compact", &s.compact);
+  IniGetBool(&d, L"look", L"less_padding", &s.lessPadding);
   IniGetBool(&d, L"look", L"search_underline", &s.underline);
   IniGetBool(&d, L"general", L"enabled", &s.enabled);
   IniGetBool(&d, L"menu", L"search_on_top", &s.top);
@@ -158,6 +159,7 @@ static bool SaveIni(std::wstring const& file, Settings const& s) {
   ok = IniSetBool(&d, L"look", L"use_windows_accent", s.winAccent) && ok;
   ok = IniSetColor(&d, L"look", L"custom_color", s.custom) && ok;
   ok = IniSetBool(&d, L"look", L"compact", s.compact) && ok;
+  ok = IniSetBool(&d, L"look", L"less_padding", s.lessPadding) && ok;
   ok = IniSetBool(&d, L"look", L"search_underline", s.underline) && ok;
   ok = IniSetBool(&d, L"menu", L"search_on_top", s.top) && ok;
   ok = IniSetBool(&d, L"menu", L"show_recent", s.recent) && ok;
