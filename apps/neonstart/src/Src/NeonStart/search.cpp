@@ -93,10 +93,9 @@ ParsedQuery ParsePrefix(std::wstring_view query) {
   if (a == query.npos) return {};
   std::wstring_view q = query.substr(a, b - a + 1);
   Prefix p = Prefix::None;
-  if (q[0] == L'>') p = Prefix::Run;
+  if (q[0] == L'/') p = Prefix::Run;
   else if (q[0] == L'=') p = Prefix::Calc;
   else if (q[0] == L'?') p = Prefix::Web;
-  else if (q[0] == L'/') p = Prefix::Files;
   else if (q[0] == L':') p = Prefix::Settings;
   else return {Prefix::None, q};
   q.remove_prefix(1);
@@ -528,7 +527,7 @@ std::vector<Result> Search(std::wstring_view query, Chip chip, std::vector<Entry
     std::lock_guard l(s_opt.lock);
     commands = s_opt.commands, actions = s_opt.actions, folders = s_opt.folders;
   }
-  // Command bar prefixes (> Run, = Calc, ? Web, / Files, : Settings & Power)
+  // Command bar prefixes (/ Run, = Calc, ? Web, : Settings & Power)
   if (parsed.prefix == Prefix::Run) {
     if (!q.empty()) out.push_back({Kind::Run, q, L"Run command", q});
     else {
@@ -1104,11 +1103,11 @@ int SelfCheck() {
   }
   // Command bar prefixes and extended calculator operators
   check(calc(L"2^10") == 1024 && calc(L"200*15%") == 30);
-  check(ParsePrefix(L">ipconfig /all").prefix == Prefix::Run && ParsePrefix(L">ipconfig /all").body == L"ipconfig /all");
+  check(ParsePrefix(L"/ipconfig /all").prefix == Prefix::Run && ParsePrefix(L"/ipconfig /all").body == L"ipconfig /all");
   check(ParsePrefix(L"=42").prefix == Prefix::Calc && ParsePrefix(L"?rust").prefix == Prefix::Web);
   r = Search(L"=42", ChipAll, apps, {});
   check(r.size() == 1 && r[0].kind == Kind::Calc && r[0].name == L"42");
-  r = Search(L">echo hi", ChipAll, apps, {});
+  r = Search(L"/echo hi", ChipAll, apps, {});
   check(r.size() == 1 && r[0].kind == Kind::Run && r[0].target == L"echo hi");
   r = Search(L"?neon", ChipAll, apps, {});
   check(r.size() == 1 && r[0].kind == Kind::Web && r[0].target == L"neon");

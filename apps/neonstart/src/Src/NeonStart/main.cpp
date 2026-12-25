@@ -564,6 +564,26 @@ static void Go(wuc::CompositionObject const& v, wchar_t const* prop, std::type_i
   a.FinalValue(to);
   Start(v, prop, a, ms(c.period), delay);
 }
+// Replaces any running SpringNaturalMotionAnimation in DWM without freezing mid-flight
+// (WinRT drops direct property writes that match its client-side cache, leaving DWM stuck at the stopped mid-flight value).
+static void SetNow(wuc::CompositionObject const& v, wchar_t const* prop, float3 to) {
+  auto a = g.comp.CreateVector3KeyFrameAnimation();
+  a.InsertKeyFrame(1.f, to);
+  a.Duration(1ms);
+  v.StartAnimation(prop, a);
+}
+static void SetNow(wuc::CompositionObject const& v, wchar_t const* prop, float2 to) {
+  auto a = g.comp.CreateVector2KeyFrameAnimation();
+  a.InsertKeyFrame(1.f, to);
+  a.Duration(1ms);
+  v.StartAnimation(prop, a);
+}
+static void SetNow(wuc::CompositionObject const& v, wchar_t const* prop, float to) {
+  auto a = g.comp.CreateScalarKeyFrameAnimation();
+  a.InsertKeyFrame(1.f, to);
+  a.Duration(1ms);
+  v.StartAnimation(prop, a);
+}
 static void Shake(wuc::Visual const& v, float3 base) {  // "no": nothing found
   if (!g.motion || !v) return;
   auto a = g.comp.CreateVector3KeyFrameAnimation();
@@ -655,13 +675,13 @@ static void Refit() {
   const float line = CH > 0 ? 1.f : 0.f, footH = g.set.compact ? 32.f : 36.f;
   const float3 footAt = Snap(0, footOn ? H - footH : H);
   if (!g.motion || !g.shown || g.closing) {
-    for (auto& v : g.frame) v.StopAnimation(L"Size"), v.Size(size);
-    g.outline.StopAnimation(L"Size"), g.outline.Size(size);
-    g.edge.StopAnimation(L"Size"), g.edge.Size(edge);
+    for (auto& v : g.frame) v.Size(size), SetNow(v, L"Size", size);
+    g.outline.Size(size), SetNow(g.outline, L"Size", size);
+    g.edge.Size(edge), SetNow(g.edge, L"Size", edge);
     g.divider.StopAnimation(L"Opacity"), g.divider.Opacity(line);
-    g.content.StopAnimation(L"Size"), g.content.Size({CW, CH});
-    if (g.resClip) g.resClip.StopAnimation(L"Size"), g.resClip.Size({CW, RES_H});
-    if (g.barFoot) g.barFoot.StopAnimation(L"Offset"), g.barFoot.StopAnimation(L"Opacity"), g.barFoot.Offset(footAt), g.barFoot.Opacity(footOn ? 1.f : 0.f);
+    g.content.Size({CW, CH}), SetNow(g.content, L"Size", float2{CW, CH});
+    if (g.resClip) g.resClip.Size({CW, RES_H}), SetNow(g.resClip, L"Size", float2{CW, RES_H});
+    if (g.barFoot) g.barFoot.Offset(footAt), SetNow(g.barFoot, L"Offset", footAt), g.barFoot.StopAnimation(L"Opacity"), g.barFoot.Opacity(footOn ? 1.f : 0.f);
     if (g.shown && !g.closing && !g.popup) SetRegion(false);
     return;
   }
@@ -778,10 +798,10 @@ static void ShowHover(D2D1_RECT_F r, float radius) {
     Go(g.hoverShape, L"Offset", std::nullopt, at, Look().move);
     Go(g.hoverShape, L"Size", std::nullopt, size, Look().move);
   } else {
-    g.hoverShape.StopAnimation(L"Offset");
-    g.hoverShape.StopAnimation(L"Size");
     g.hoverShape.Offset(at);
     g.hoverShape.Size(size);
+    SetNow(g.hoverShape, L"Offset", at);
+    SetNow(g.hoverShape, L"Size", size);
     Animate(g.hover, L"Opacity", std::nullopt, 1.f, 80ms, Ease(0, 0, .2f, 1));
   }
   g.hoverOn = true;
@@ -858,7 +878,7 @@ static void Select(int i) {  // moves the selection pill to search row i
   if (g.motion)
     Go(g.pill, L"Offset", std::nullopt, to, Look().move);
   else
-    g.pill.Offset(to);
+    g.pill.Offset(to), SetNow(g.pill, L"Offset", to);
 }
 
 static void OnMouse(float x, float y) {  // panel DIPs
@@ -1235,8 +1255,8 @@ static void PaintList(DC* dc) {  // the whole list; scrolling moves the surface
 // Scrolling moves a tall surface on a velocity-preserving spring (360Hz momentum scrolling).
 static void Glide(wuc::Visual const& v, float3 to, bool glide) {
   if (glide && g.motion) return Go(v, L"Offset", std::nullopt, to, Look().scroll);
-  v.StopAnimation(L"Offset");
   v.Offset(to);
+  SetNow(v, L"Offset", to);
 }
 
 static void SetPrefScroll(float y, bool glide = false) {
@@ -1266,7 +1286,7 @@ static void ListScroll(float to, bool glide = true) {
   if (g.thumb) Glide(g.thumb, Snap(LW - 4, g.scroll / (g.listH - LIST_H) * (LIST_H - ThumbH())), glide);
 }
 
-static void PaintRows();
+static void PaintRows(bool snap = true);
 static void UpdateResThumb(bool show) {
   if (!g.resThumb) return;
   const float total = TotalResH();
@@ -1286,9 +1306,9 @@ static void UpdateResThumb(bool show) {
   }
 }
 
-static void ResScroll(float to, bool glide = true) {
+static void ResScroll(float to, bool glide = true, bool snap = true) {
   g.resScroll = std::clamp(to, 0.f, std::max(0.f, TotalResH() - RES_H));
-  PaintRows();
+  PaintRows(snap);
   Glide(g.resList, Snap(0, -g.resScroll), glide);
   UpdateResThumb(glide);
 }
@@ -1474,7 +1494,7 @@ static void PaintBarFoot(DC* dc) {
     DrawKeycap(dc, L"Tab", tabCap);
   } else {
     std::wstring status;
-    if (g.query.empty()) status = L"Quick Access  \x2022  > Run   = Calc   ? Web   : System";
+    if (g.query.empty()) status = L"Quick Access  \x2022  / Run   = Calc   ? Web   : System";
     else if (pref == Prefix::Run) status = L"Run Command";
     else if (pref == Prefix::Calc) status = L"Calculator";
     else if (pref == Prefix::Web) status = L"Web Search";
@@ -1597,7 +1617,7 @@ static void PaintRow(DC* dc, size_t i) {  // one result, at 0
   } else {
     Fill(dc, tile, half * .6f, Raised());  // uniform neutral icon tile matching Modern & Classic
     static constexpr wchar_t const* kGlyphs[] = {L"\xE8EF", L"\xE756", L"\xE71D", L"\xE713", L"\xE8A5", L"\xE774", L"\xE7E8", L"\xE756"};
-    const wchar_t* glyph = r.kind == Kind::Prefix ? (r.target.starts_with(L">") ? L"\xE756" : r.target.starts_with(L"=") ? L"\xE8EF" : r.target.starts_with(L"?") ? L"\xE774" : L"\xE713")
+    const wchar_t* glyph = r.kind == Kind::Prefix ? (r.target.starts_with(L"/") ? L"\xE756" : r.target.starts_with(L"=") ? L"\xE8EF" : r.target.starts_with(L"?") ? L"\xE774" : L"\xE713")
                                                   : kGlyphs[int(r.kind)];
     Text(dc, glyph, half + 2, Font::Icon, tile, Ink(), DWRITE_TEXT_ALIGNMENT_CENTER);
   }
@@ -1663,7 +1683,7 @@ static void PaintResRow(size_t i) {
 }
 
 // A keystroke paints the rows in view, not all 60; scrolling paints the next ones as they come up.
-static void PaintRows() {
+static void PaintRows(bool snap) {
   size_t n = 1;
   if (!g.results.empty()) {
     n = 0;
@@ -1678,13 +1698,18 @@ static void PaintRows() {
     if (fresh) {
       const bool hero = Bar() && i == 0 && BarHero();
       g.resLive.push_back(Lift(g.resRows[i], g.resultsView, {0, 0, CW, rh}, hero ? 0.f : 14.f, hero ? 0.f : 46.f));
+      g.resLive[i].base = Snap(0, RowY(i));
+      g.resLive[i].body.Offset(g.resLive[i].base);
+    } else {
+      g.resLive[i].base = Snap(0, RowY(i));
+      g.resLive[i].body.IsVisible(true);
+      if (snap) {
+        g.resLive[i].body.Offset(g.resLive[i].base);
+        SetNow(g.resLive[i].body, L"Offset", g.resLive[i].base);
+        g.resLive[i].body.StopAnimation(L"Opacity");
+        g.resLive[i].body.Opacity(1.f);
+      }
     }
-    g.resLive[i].base = Snap(0, RowY(i));
-    g.resLive[i].body.StopAnimation(L"Offset");
-    g.resLive[i].body.StopAnimation(L"Opacity");
-    g.resLive[i].body.Offset(g.resLive[i].base);
-    g.resLive[i].body.Opacity(1.f);
-    g.resLive[i].body.IsVisible(true);
   }
 }
 
@@ -1728,8 +1753,10 @@ static void Turn(float3 shift, bool animate) {
     if (i == from && animate) continue;  // still arriving, or about to leave
     auto& p = g.pages[i];
     p.IsVisible(i == to);
-    p.StopAnimation(L"Offset"), p.StopAnimation(L"Opacity"), p.StopAnimation(L"Scale");
+    p.StopAnimation(L"Opacity");
     p.Offset({0, 0, 0}), p.Opacity(1), p.Scale({1, 1, 1});
+    SetNow(p, L"Offset", float3{0, 0, 0});
+    SetNow(p, L"Scale", float3{1, 1, 1});
   }
   SideFor(to);
   if (!animate || from == to) return;
@@ -1776,7 +1803,7 @@ static std::vector<Result> BuildQuickResults() {  // Bar Quick Access drawer: re
     if (int i = AppIndex(p.apps[0]); i >= 0 && !seen(p.apps[0]))
       out.push_back({Kind::App, g.apps[i].name, L"Pinned", g.apps[i].target, g.apps[i].icon});
   }
-  out.push_back({Kind::Prefix, L"Run shell command", L"Prefix >  \x2022  wt, powershell, ipconfig...", L"> "});
+  out.push_back({Kind::Prefix, L"Run shell command", L"Prefix /  \x2022  wt, powershell, ipconfig...", L"/ "});
   out.push_back({Kind::Prefix, L"Quick calculator", L"Prefix =  \x2022  math, powers (^), percentages (%)", L"= "});
   out.push_back({Kind::Prefix, L"Search the web", L"Prefix ?  \x2022  instant browser search", L"? "});
   out.push_back({Kind::Prefix, L"System & settings", L"Prefix :  \x2022  Windows settings and power actions", L": "});
@@ -1823,9 +1850,8 @@ static void UpdateResults() {
     Repaint(g.chips, g.scale, PaintChips);
     const auto r = g.chipRects[g.chip];
     const float2 at{r.left, r.top}, size{r.right - r.left, r.bottom - r.top};
-    g.chipShape.StopAnimation(L"Offset"), g.chipShape.StopAnimation(L"Size");
     if (g.motion && g.shown) Go(g.chipShape, L"Offset", std::nullopt, at, Look().page), Go(g.chipShape, L"Size", std::nullopt, size, Look().page);
-    else g.chipShape.Offset(at), g.chipShape.Size(size);
+    else g.chipShape.Offset(at), g.chipShape.Size(size), SetNow(g.chipShape, L"Offset", at), SetNow(g.chipShape, L"Size", size);
   }
   UpdatePill();
   UpdateBarFoot();
@@ -1833,32 +1859,39 @@ static void UpdateResults() {
   if (g.motion && g.shown && wasFind && hadPill) {
     Go(g.pill, L"Offset", std::nullopt, pillTo, Look().move);
   } else {
-    g.pill.StopAnimation(L"Offset");
     g.pill.Offset(pillTo);
+    SetNow(g.pill, L"Offset", pillTo);
     if (g.motion && g.shown && !g.results.empty()) Animate(g.pill, L"Opacity", 0.f, 1.f, 75ms, Ease(0, 0, .2f, 1));
     else g.pill.Opacity(1.f);
   }
-  ResScroll(g.resScroll, false);  // fewer rows than before: back in range
+  ResScroll(g.resScroll, false, false);  // fewer rows than before: back in range; loop below positions/animates every row
   const bool move = g.motion && g.shown;
-  for (size_t i = 0, fresh = 0; i < g.resPainted; ++i) {  // rows that stay glide smoothly; new rows do a zero-lag Vain-style micro-rise
+  for (size_t i = 0, fresh = 0; i < g.resPainted; ++i) {  // rows that stay glide smoothly; new rows snap to their exact slot
     Live const& l = g.resLive[i];
-    if (!move) l.body.StopAnimation(L"Offset"), l.body.StopAnimation(L"Opacity"), l.body.Offset(l.base), l.body.Opacity(1);
+    if (!move) {
+      l.body.Offset(l.base);
+      SetNow(l.body, L"Offset", l.base);
+      l.body.StopAnimation(L"Opacity");
+      l.body.Opacity(1.f);
+    }
     if (l.icon) {
       const float k = move && int(i) == g.sel ? Look().pop : 1;
-      l.icon.StopAnimation(L"Scale"), l.icon.Scale({k, k, 1});
+      l.icon.Scale({k, k, 1});
+      SetNow(l.icon, L"Scale", float3{k, k, 1});
     }
     if (!move || g.results.empty()) continue;
     const auto it = std::ranges::find(before, RowKey(g.results[i]));
     if (it != before.end()) {
       const float oldY = beforeY[size_t(it - before.begin())];
       if (std::fabs(oldY - l.base.y) > .5f) Go(l.body, L"Offset", Snap(0, oldY), l.base, Look().move);
-      else l.body.StopAnimation(L"Offset"), l.body.Offset(l.base);
+      // When oldY == l.base.y, leave any running spring to l.base untouched so fast keystrokes finish gliding into place!
       l.body.StopAnimation(L"Opacity"), l.body.Opacity(1.f);
       continue;
     }
     if (!slide) {
-      // Keep rows vertically locked to their exact slot (never misaligned with g.pill) with a crisp fade-in
-      l.body.StopAnimation(L"Offset"), l.body.Offset(l.base);
+      // New row occupying slot i: cleanly replace any prior spring on this slot and fade in at its exact position.
+      l.body.Offset(l.base);
+      SetNow(l.body, L"Offset", l.base);
       Animate(l.body, L"Opacity", .45f, 1.f, 65ms, Ease(0, 0, .2f, 1));
       continue;
     }
@@ -3408,11 +3441,12 @@ static void Enter(bool reopening) {
   for (auto prop : {L"Offset", L"Opacity", L"Scale"}) g.panel.StopAnimation(prop);
   for (auto& shape : {g.outline, g.edge}) shape.StopAnimation(L"Offset"), shape.StopAnimation(L"Size");
   if (!g.motion) {
-    g.panel.Offset({0, 0, 0});
-    g.panel.Opacity(1);
-    g.panel.Scale({1, 1, 1});
-    g.outline.Offset({0, 0}), g.outline.Size({W, H});
+    g.panel.Offset({0, 0, 0}), SetNow(g.panel, L"Offset", float3{0, 0, 0});
+    g.panel.StopAnimation(L"Opacity"), g.panel.Opacity(1);
+    g.panel.Scale({1, 1, 1}), SetNow(g.panel, L"Scale", float3{1, 1, 1});
+    g.outline.Offset({0, 0}), g.outline.Size({W, H}), SetNow(g.outline, L"Offset", float2{0, 0}), SetNow(g.outline, L"Size", float2{W, H});
     g.edge.Offset({g.edgePx / 2, g.edgePx / 2}), g.edge.Size({W - g.edgePx, H - g.edgePx});
+    SetNow(g.edge, L"Offset", float2{g.edgePx / 2, g.edgePx / 2}), SetNow(g.edge, L"Size", float2{W - g.edgePx, H - g.edgePx});
     return SetRegion(false);
   }
   Style const& s = Look();
@@ -3441,7 +3475,9 @@ static void Enter(bool reopening) {
     Go(g.edge, L"Size", from(float2{W - g.edgePx, std::max(1.f, bh - g.edgePx)}), float2{W - g.edgePx, H - g.edgePx}, clipSpring);
   } else {
     g.outline.Offset({0, 0}), g.outline.Size({W, H});
+    SetNow(g.outline, L"Offset", float2{0, 0}), SetNow(g.outline, L"Size", float2{W, H});
     g.edge.Offset({g.edgePx / 2, g.edgePx / 2}), g.edge.Size({W - g.edgePx, H - g.edgePx});
+    SetNow(g.edge, L"Offset", float2{g.edgePx / 2, g.edgePx / 2}), SetNow(g.edge, L"Size", float2{W - g.edgePx, H - g.edgePx});
   }
   Animate(g.panel, L"Opacity", from(0.f), 1.f, ms(s.fade), Ease(0, 0, .2f, 1));
   if (g.underline && !reopening) {  // the accent line draws itself from the middle
