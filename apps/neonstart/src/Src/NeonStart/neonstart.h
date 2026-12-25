@@ -86,8 +86,14 @@ bool CanHibernate();     // hibernation turned on (powercfg /hibernate on)
 std::wstring UserName();
 Bitmap UserPicture();
 
-// search.cpp: the 6 search sources and their ranking.
-enum class Kind { Calc, Run, App, Setting, File, Web, Power };  // Power: target is the Power value
+// search.cpp: the 6 search sources, command prefixes, and their ranking.
+enum class Kind { Calc, Run, App, Setting, File, Web, Power, Prefix };  // Power: target is the Power value; Prefix: Bar quick-command starter
+enum class Prefix { None, Run, Calc, Web, Files, Settings };
+struct ParsedQuery {
+  Prefix prefix = Prefix::None;
+  std::wstring_view body;  // trimmed text after the prefix
+};
+ParsedQuery ParsePrefix(std::wstring_view query);
 struct Result {
   Kind kind;
   std::wstring name, sub, target;
@@ -106,6 +112,7 @@ std::vector<Entry> LoadTasks();
 // Queries the Windows Search index on a worker thread. Posts msg with wParam = gen, lParam = new std::vector<Result>.
 void FileSearch(HWND hwnd, UINT msg, std::wstring query, unsigned gen, int iconPx);
 void Run(Result const& r);
+void CopyClipboardText(std::wstring const& text);
 void LoadCommands();  // any thread: lists the programs on PATH for the run row
 int SelfCheck();  // failed checks; `NeonStart.exe -selftest` returns it
 

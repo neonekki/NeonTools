@@ -10,26 +10,27 @@ struct Spring {
 
 struct Style {
   wchar_t const* name;
-  // The panel starts `rise` DIPs lower at `scale`. unfold: it is revealed from the taskbar up (Bar: from the middle out).
+  // The panel starts `rise` DIPs lower at (`scale`, `scaleY`). bloom: initial height fraction (1: none, 0: full unfold).
   Spring open{1, 150};
-  float rise = 0, scale = 1;
+  float rise = 0, scale = 1, scaleY = 1, bloom = 1;
   bool unfold = false;
   int fade = 0, out = 0;  // ms: opacity on open, and the whole close
   // Contents land one by one, `step` ms apart, from `dy` DIPs lower and scale `size`. 0: they come with the panel.
   int step = 0;
   float dy = 0, size = 1;
   Spring item{1, 150};
-  Spring move{1, 90}, page{1, 140};  // the highlights; pages, popups, switches and Bar's resize
-  float pop = 1;                     // scale of the hovered item's icon
+  Spring move{1, 90}, page{1, 140};    // highlights and selection pill; pages, popups, switches
+  Spring fit{1, 140}, scroll{1, 150};  // Bar's expand resize; velocity-preserving momentum scroll
+  float pop = 1;                       // scale of the hovered item's icon
 };
 
-// Order: kMotions in prefs.cpp. Everything rests within about 300 ms of the key press: longer reads as lag.
+// Order: kMotions in prefs.cpp. Fast, responsive elastic springs (Vain Start feel) that rest within ~220 ms.
 constexpr Style kStyles[kMotionCount] = {
     {L"Instant"},
-    {L"Snappy", {1, 130}, 10, .985f, false, 50, 60, 0, 0, 1, {1, 120}, {1, 70}, {1, 110}, 1.06f},
-    {L"Springy", {.7f, 200}, 14, .96f, false, 60, 80, 4, 10, .96f, {.7f, 190}, {.75f, 120}, {.75f, 170}, 1.12f},
-    {L"Cascade", {.9f, 200}, 48, 1, false, 80, 80, 7, 20, .96f, {.85f, 210}, {.9f, 100}, {.9f, 160}, 1.1f},
-    {L"Fluid", {.92f, 210}, 8, .94f, false, 80, 90, 4, 8, 1, {.9f, 200}, {.9f, 120}, {.92f, 170}, 1.08f},
-    {L"Unfold", {1, 220}, 0, 1, true, 30, 90, 5, 12, 1, {.95f, 190}, {1, 90}, {1, 150}, 1.08f},
+    {L"Snappy", {.74f, 150}, 12, .975f, .92f, .78f, false, 55, 90, 3, 6, .985f, {.80f, 140}, {.78f, 82}, {.78f, 138}, {.74f, 150}, {.95f, 150}, 1.07f},
+    {L"Springy", {.66f, 180}, 16, .955f, .89f, .72f, false, 60, 95, 5, 10, .96f, {.68f, 175}, {.70f, 100}, {.72f, 158}, {.68f, 170}, {.92f, 165}, 1.12f},
+    {L"Cascade", {.80f, 170}, 34, .985f, .95f, .82f, false, 65, 95, 6, 15, .965f, {.80f, 175}, {.82f, 92}, {.82f, 148}, {.78f, 160}, {.95f, 155}, 1.10f},
+    {L"Fluid", {.88f, 180}, 10, .95f, .94f, .84f, false, 70, 100, 4, 8, .99f, {.88f, 170}, {.86f, 98}, {.88f, 150}, {.86f, 165}, {.97f, 165}, 1.08f},
+    {L"Unfold", {.80f, 175}, 6, .985f, .96f, 0.f, true, 35, 95, 4, 10, .98f, {.82f, 160}, {.80f, 88}, {.80f, 145}, {.76f, 155}, {.95f, 155}, 1.08f},
 };
 static_assert(kStyles[kMotionCount - 1].name != nullptr);

@@ -34,25 +34,32 @@ struct Parser {
   double Atom() {
     if (Eat(L'-')) return -Atom();
     if (Eat(L'+')) return Atom();
+    double v = 0;
     if (Eat(L'(')) {
-      double v = Sum();
+      v = Sum();
       ok = ok && Eat(L')');
-      return v;
+    } else {
+      Skip();
+      size_t start = i;
+      while (i < s.size() && (iswdigit(s[i]) || s[i] == L'.')) ++i;
+      std::wstring num(s.substr(start, i - start));
+      wchar_t* end = nullptr;
+      v = num.empty() ? 0 : wcstod(num.c_str(), &end);
+      ok = ok && !num.empty() && !*end;
     }
-    Skip();
-    size_t start = i;
-    while (i < s.size() && (iswdigit(s[i]) || s[i] == L'.')) ++i;
-    std::wstring num(s.substr(start, i - start));
-    wchar_t* end = nullptr;
-    double v = num.empty() ? 0 : wcstod(num.c_str(), &end);
-    ok = ok && !num.empty() && !*end;
+    while (Eat(L'%')) v *= 0.01;
+    return v;
+  }
+  double Power() {
+    double v = Atom();
+    if (Eat(L'^')) v = std::pow(v, Power());
     return v;
   }
   double Product() {
-    double v = Atom();
+    double v = Power();
     for (;;) {
-      if (Eat(L'*')) v *= Atom();
-      else if (Eat(L'/')) v /= Atom();
+      if (Eat(L'*')) v *= Power();
+      else if (Eat(L'/')) v /= Power();
       else return v;
     }
   }
@@ -66,18 +73,35 @@ struct Parser {
   }
 };
 
-static std::optional<double> Calc(std::wstring_view q) {
-  if (q.empty() || q.size() > 200 || q.find_first_not_of(L"0123456789+-*/(). ") != q.npos) return std::nullopt;
-  bool digit = false, op = false;  // needs an operator after a digit, so "42" alone stays a search
+static std::optional<double> Calc(std::wstring_view q, bool explicitMode = false) {
+  if (q.empty() || q.size() > 200 || q.find_first_not_of(L"0123456789+-*/^%(). ") != q.npos) return std::nullopt;
+  bool digit = false, op = false;  // needs an operator after a digit unless explicit '=' mode, so "42" alone stays a search
   for (wchar_t c : q) {
     if (iswdigit(c)) digit = true;
-    else if (digit && wcschr(L"+-*/", c)) op = true;
+    else if (digit && wcschr(L"+-*/^%", c)) op = true;
   }
+  if (!digit || (!explicitMode && !op)) return std::nullopt;
   Parser p{q};
-  double v = op ? p.Sum() : 0;
+  double v = p.Sum();
   p.Skip();
-  if (!op || !p.ok || p.i != q.size() || !std::isfinite(v)) return std::nullopt;
+  if (!p.ok || p.i != q.size() || !std::isfinite(v)) return std::nullopt;
   return v;
+}
+
+ParsedQuery ParsePrefix(std::wstring_view query) {
+  const size_t a = query.find_first_not_of(L' '), b = query.find_last_not_of(L' ');
+  if (a == query.npos) return {};
+  std::wstring_view q = query.substr(a, b - a + 1);
+  Prefix p = Prefix::None;
+  if (q[0] == L'>') p = Prefix::Run;
+  else if (q[0] == L'=') p = Prefix::Calc;
+  else if (q[0] == L'?') p = Prefix::Web;
+  else if (q[0] == L'/') p = Prefix::Files;
+  else if (q[0] == L':') p = Prefix::Settings;
+  else return {Prefix::None, q};
+  q.remove_prefix(1);
+  while (!q.empty() && q.front() == L' ') q.remove_prefix(1);
+  return {p, q};
 }
 
 static std::wstring Number(double v) {
@@ -495,14 +519,46 @@ static int Boost(Entry const& e, std::vector<std::pair<std::wstring, uint64_t>> 
 
 std::vector<Result> Search(std::wstring_view query, Chip chip, std::vector<Entry> const& apps, std::vector<Result> const& files,
                            std::vector<std::pair<std::wstring, uint64_t>> const& used, bool withSettings, std::vector<Entry> const& tasks) {
-  const size_t a = query.find_first_not_of(L' '), b = query.find_last_not_of(L' ');
-  const std::wstring q(a == query.npos ? L"" : query.substr(a, b - a + 1)), lq = Lower(q);
+  const ParsedQuery parsed = ParsePrefix(query);
+  const std::wstring q(parsed.body), lq = Lower(q);
   std::vector<Result> out;
-  if (q.empty()) return out;
+  if (parsed.prefix == Prefix::None && q.empty()) return out;
   bool commands, actions, folders;
   {
     std::lock_guard l(s_opt.lock);
     commands = s_opt.commands, actions = s_opt.actions, folders = s_opt.folders;
+  }
+  // Command bar prefixes (> Run, = Calc, ? Web, / Files, : Settings & Power)
+  if (parsed.prefix == Prefix::Run) {
+    if (!q.empty()) out.push_back({Kind::Run, q, L"Run command", q});
+    else {
+      for (auto const& [cmd, desc] : {std::pair{L"wt", L"Windows Terminal"}, {L"powershell", L"Windows PowerShell"},
+                                      {L"cmd", L"Command Prompt"}, {L"regedit", L"Registry Editor"}, {L"taskmgr", L"Task Manager"}})
+        out.push_back({Kind::Run, cmd, desc, cmd});
+    }
+    return out;
+  }
+  if (parsed.prefix == Prefix::Calc) {
+    if (auto v = Calc(q, true)) out.push_back({Kind::Calc, Number(*v), q, Number(*v)});
+    return out;
+  }
+  if (parsed.prefix == Prefix::Web) {
+    if (!q.empty()) out.push_back({Kind::Web, L"Search the web for \"" + q + L"\"", L"Opens your browser", q});
+    return out;
+  }
+  if (parsed.prefix == Prefix::Files) chip = ChipFiles;
+  if (parsed.prefix == Prefix::Settings) chip = ChipSettings;
+  if (q.empty()) {
+    if (parsed.prefix == Prefix::Settings) {
+      if (actions)
+        for (auto& w : kPower)
+          if ((w.p == Power::Lock || w.p == Power::SignOut || !PowerRestricted()) && (w.p != Power::Hibernate || CanHibernate()))
+            out.push_back({Kind::Power, w.name, w.sub, std::to_wstring(int(w.p))});
+      if (withSettings)
+        for (size_t i = 0; i < 6 && i < std::size(kSettings); ++i)
+          out.push_back({Kind::Setting, kSettings[i].name, L"Settings", kSettings[i].uri});
+    }
+    return out;
   }
   if (chip == ChipAll) {
     if (auto v = Calc(q)) out.push_back({Kind::Calc, Number(*v), L"Calculator \x2022 Enter copies the result", Number(*v)});
@@ -522,14 +578,14 @@ std::vector<Result> Search(std::wstring_view query, Chip chip, std::vector<Entry
   size_t at = 0;
   auto score = [&](std::wstring_view name, int m) { return m == 0 ? name.size() == q.size() ? 1000 : 600 : m == 1 ? 450 : 250; };
   auto marked = [&](int m) { return m == 0 || m == 1 ? q.size() : 0; };  // several word starts have no single span to highlight
-  if (chip == ChipAll && actions)
+  if ((chip == ChipAll || parsed.prefix == Prefix::Settings) && actions)
     for (auto& w : kPower) {
       const int m = PowerMatch(w, lq);
       if (m < 0 || (w.p != Power::Lock && w.p != Power::SignOut && PowerRestricted()) || (w.p == Power::Hibernate && !CanHibernate())) continue;
       const bool named = Lower(w.name).starts_with(lq);
       Result r{Kind::Power, w.name, w.sub, std::to_wstring(int(w.p)), nullptr, 0, named ? q.size() : 0};
       if (m == 0) out.insert(out.begin(), std::move(r));  // first, above the run row for shutdown.exe or logoff.exe: Enter runs it
-      else if (m == 1) found.push_back({50, std::move(r)});  // under every app and setting: Enter must not restart the PC by surprise
+      else if (m == 1) found.push_back({parsed.prefix == Prefix::Settings ? 520 : 50, std::move(r)});  // under every app and setting unless in ':' system mode
     }
   if (chip == ChipAll || chip == ChipApps)
     for (auto& e : apps)
@@ -677,17 +733,21 @@ static void SearchWeb(std::wstring const& q) {
   ShellExecuteW(nullptr, nullptr, exe, args.c_str(), nullptr, SW_SHOWNORMAL);
 }
 
+void CopyClipboardText(std::wstring const& text) {
+  if (!OpenClipboard(nullptr)) return;
+  EmptyClipboard();
+  const size_t bytes = (text.size() + 1) * sizeof(wchar_t);
+  if (HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, bytes)) {
+    memcpy(GlobalLock(mem), text.c_str(), bytes);
+    GlobalUnlock(mem);
+    if (!SetClipboardData(CF_UNICODETEXT, mem)) GlobalFree(mem);
+  }
+  CloseClipboard();
+}
+
 void Run(Result const& r) {
   if (r.kind == Kind::Calc) {  // Enter copies the result
-    if (!OpenClipboard(nullptr)) return;
-    EmptyClipboard();
-    const size_t bytes = (r.target.size() + 1) * sizeof(wchar_t);
-    if (HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, bytes)) {
-      memcpy(GlobalLock(mem), r.target.c_str(), bytes);
-      GlobalUnlock(mem);
-      if (!SetClipboardData(CF_UNICODETEXT, mem)) GlobalFree(mem);
-    }
-    CloseClipboard();
+    CopyClipboardText(r.target);
   } else if (r.kind == Kind::Web) {
     SearchWeb(r.target);
   } else if (r.kind == Kind::Power) {
@@ -861,8 +921,9 @@ static bool Superseded() {  // a newer query is waiting
 }
 
 void FileSearch(HWND hwnd, UINT msg, std::wstring query, unsigned gen, int iconPx) {
-  query.erase(0, std::min(query.find_first_not_of(L' '), query.size()));  // "report " asks for the same as "report"
-  query.erase(query.find_last_not_of(L' ') + 1);
+  const ParsedQuery parsed = ParsePrefix(query);
+  if (parsed.prefix != Prefix::None && parsed.prefix != Prefix::Files) query.clear();
+  else query = std::wstring(parsed.body);
   {
     std::lock_guard l(s_files.lock);
     if (query.empty() && !s_files.started) return;
@@ -1041,5 +1102,17 @@ int SelfCheck() {
           std::any_of(r.begin(), r.end(), [](Result const& x) { return x.kind == Kind::Power && x.name == L"Sign out"; }));
     check(Search(L"reboot", ChipApps, apps, {}).empty());
   }
+  // Command bar prefixes and extended calculator operators
+  check(calc(L"2^10") == 1024 && calc(L"200*15%") == 30);
+  check(ParsePrefix(L">ipconfig /all").prefix == Prefix::Run && ParsePrefix(L">ipconfig /all").body == L"ipconfig /all");
+  check(ParsePrefix(L"=42").prefix == Prefix::Calc && ParsePrefix(L"?rust").prefix == Prefix::Web);
+  r = Search(L"=42", ChipAll, apps, {});
+  check(r.size() == 1 && r[0].kind == Kind::Calc && r[0].name == L"42");
+  r = Search(L">echo hi", ChipAll, apps, {});
+  check(r.size() == 1 && r[0].kind == Kind::Run && r[0].target == L"echo hi");
+  r = Search(L"?neon", ChipAll, apps, {});
+  check(r.size() == 1 && r[0].kind == Kind::Web && r[0].target == L"neon");
+  r = Search(L":display", ChipAll, apps, {});
+  check(!r.empty() && r[0].kind == Kind::Setting && r[0].name == L"Display");
   return failed;
 }
